@@ -24,7 +24,7 @@ import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { signInWithSiteRole, type LimitedUser } from "./support/limited-user";
 import { LOCK } from "./support/locks";
-import { fileAccount, test } from "./support/test";
+import { fileAccount, includingHidden, test } from "./support/test";
 
 const PAGE = "/settings/ai/apps";
 const LEVEL = "/admin/api/ai-access";
@@ -197,7 +197,9 @@ test("the editor role reaches it from Settings and can connect an app, with noth
   await expect(
     page.getByRole("button", { name: "Add an app by hand" })
   ).toHaveCount(0);
-  await expect(page.getByText("aiAppPassPlugins")).toHaveCount(0);
+  await expect(includingHidden(page).getByText("aiAppPassPlugins")).toHaveCount(
+    0
+  );
   await expect(page.getByRole("switch")).toHaveCount(0);
   await expectFitsAndPassesAxe(page);
 });

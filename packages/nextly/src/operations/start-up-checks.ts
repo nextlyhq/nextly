@@ -511,6 +511,30 @@ const chatMarkProblems: DefinitionCheck = op => {
   return [];
 };
 
+/** The mark for coding tools alone: a yes or left out, never with the chat door, nor without checks. */
+const codingToolsMarkProblems: DefinitionCheck = op => {
+  if (op.codingTools === undefined) return [];
+  if (op.codingTools !== true) {
+    return [
+      `its mark for coding tools is ${quoted(op.codingTools)}; it may only be true, or left out`,
+    ];
+  }
+  const kind = op.permission?.kind;
+  return [
+    ...(op.chatExposed === true ||
+    (Array.isArray(op.doors) && op.doors.includes("chat"))
+      ? [
+          "it is marked for coding tools alone, and chat apps may see it or its doors have theirs",
+        ]
+      : []),
+    ...(kind === "maintenance" || kind === "project"
+      ? [
+          `a ${kind} operation runs without access checks, so it is no agent's tool`,
+        ]
+      : []),
+  ];
+};
+
 /** Only core's fixed set of schema operations runs on the deploy door. */
 const deployDoorProblems: DefinitionCheck = op => {
   if (!Array.isArray(op.doors) || !op.doors.includes("deploy")) return [];
@@ -991,6 +1015,29 @@ function handOverProblems(op: OperationDefinition): string[] {
 }
 
 /**
+ * That its saves stay drafts, which the run path holds it to: only core's, and on the level that
+ * says so, or a run of it would be weighed as one that changes what visitors see.
+ */
+const draftsOnlyProblems: DefinitionCheck = op => {
+  if (op.savesDraftsOnly === undefined) return [];
+  const problems: string[] = [];
+  if (op.savesDraftsOnly !== true) {
+    problems.push("savesDraftsOnly is true where it is declared");
+  }
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it saves drafts only (savesDraftsOnly), which only Nextly's own operations may say"
+    );
+  }
+  if (op.level !== "draft") {
+    problems.push(
+      `it saves drafts only (savesDraftsOnly), and is declared at the ${quoted(op.level)} level`
+    );
+  }
+  return problems;
+};
+
+/**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
  */
@@ -1107,6 +1154,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   effectsProblems,
   doorsProblems,
   chatMarkProblems,
+  codingToolsMarkProblems,
   siteDataMarkProblems,
   deployDoorProblems,
   permissionProblems,
@@ -1118,6 +1166,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   personOnlyMarkProblems,
   pageOnlyMarkProblems,
   contentMarkProblems,
+  draftsOnlyProblems,
   positionalProblems,
   retiredFlagsProblems,
   exampleShapeProblems,

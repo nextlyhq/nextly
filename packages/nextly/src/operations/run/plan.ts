@@ -89,6 +89,9 @@ function draftProblem(
   if (draft.removesForGood === true && !effects.destroys) {
     return "it says it removes data for good, and its operation declares that it destroys nothing";
   }
+  if (draft.asks !== undefined && typeof draft.asks !== "string") {
+    return "what it asks a person is not text";
+  }
   if (draft.summary !== undefined && !isSummary(draft.summary)) {
     return "its summary is not an action, a whole count, a unit as one and as several, and an optional detail, each as text but the count";
   }
@@ -184,6 +187,7 @@ export function makePlan(
       ...(draft.removesForGood === undefined
         ? {}
         : { removesForGood: draft.removesForGood }),
+      ...(draft.asks === undefined ? {} : { asks: draft.asks }),
       ...(draft.summary === undefined ? {} : { summary: draft.summary }),
     })
   );

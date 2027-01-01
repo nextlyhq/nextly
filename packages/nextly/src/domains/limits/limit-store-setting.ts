@@ -99,3 +99,47 @@ export function resolveStoreTimeoutSetting(
     ],
   });
 }
+
+/**
+ * Who removes the database limit store's expired entries
+ * (`rateLimit.sweep`):
+ * - `"timer"`, the store's own timer, every five minutes (the default);
+ * - `"jobs"`, each pass of the job runner, for a site that runs one: a host
+ *   that freezes an instance between requests never fires a timer;
+ * - `"app"`, the app itself, through `nextly.rateLimit.sweep()` from a
+ *   scheduled task or a request's after-response work.
+ *
+ * Only the database store sweeps on a timer, so only it is changed by this.
+ */
+export type LimitStoreSweep = "timer" | "jobs" | "app";
+
+const LIMIT_STORE_SWEEPS: ReadonlySet<string> = new Set([
+  "timer",
+  "jobs",
+  "app",
+]);
+
+/** Whether `value` names one of the sweeps. */
+function isLimitStoreSweep(value: unknown): value is LimitStoreSweep {
+  return typeof value === "string" && LIMIT_STORE_SWEEPS.has(value);
+}
+
+/**
+ * `rateLimit.sweep`, checked, or `"timer"` when absent, so a site that sets
+ * nothing sweeps as it always has.
+ *
+ * @throws {NextlyError} `VALIDATION_ERROR` naming the setting otherwise
+ */
+export function resolveSweepSetting(value: unknown): LimitStoreSweep {
+  if (value === undefined) return "timer";
+  if (isLimitStoreSweep(value)) return value;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: "rateLimit.sweep",
+        code: "INVALID_VALUE",
+        message: 'Must be "timer", "jobs" or "app".',
+      },
+    ],
+  });
+}

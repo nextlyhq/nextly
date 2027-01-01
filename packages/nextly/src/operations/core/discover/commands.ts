@@ -289,7 +289,14 @@ function factLines(entry: OperationEntry): string[] {
     ]),
     ["Effects", effects.length > 0 ? effects.join(", ") : "none"],
     ["Doors", entry.doors.join(", ")],
-    ["AI apps", entry.chatExposed ? "may see it" : "may not see it"],
+    [
+      "AI apps",
+      entry.chatExposed
+        ? "may see it"
+        : entry.codingTools === true
+          ? "may not see it; a coding tool may use it, through nextly mcp"
+          : "may not see it",
+    ],
     ["Permission", permissionText(entry)],
     ["Dry run", entry.dryRun ? "yes (--dry-run)" : "no"],
     ["Tool name", entry.toolName],

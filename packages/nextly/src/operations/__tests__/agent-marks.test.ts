@@ -27,12 +27,16 @@ const UNCHECKED = OPERATIONS.filter(
 
 describe("the operations an agent can be served", () => {
   it("holds each one marked for agents to a check of what the person may do", () => {
-    const marked = OPERATIONS.filter(op => op.chatExposed === true);
-    // The control: the reads of content, media and review state are marked.
+    const marked = OPERATIONS.filter(
+      op => op.chatExposed === true || op.codingTools === true
+    );
+    // The control: the reads of content, media and review state are marked, and what saves drafts.
     expect(marked.map(op => op.id)).toEqual(
       expect.arrayContaining([
+        "content.create",
         "content.get",
         "content.list",
+        "content.update",
         "media.list",
         "workflows.get",
         "workflows.status",
@@ -40,6 +44,43 @@ describe("the operations an agent can be served", () => {
       ])
     );
     expect(marked.filter(op => UNCHECKED.includes(op))).toEqual([]);
+  });
+
+  it("marks what saves drafts for coding tools alone, and for no AI app", () => {
+    const alone = OPERATIONS.filter(op => op.codingTools === true);
+    expect(alone.map(op => op.id).sort()).toEqual([
+      "content.create",
+      "content.update",
+    ]);
+    for (const op of alone) {
+      expect(op.chatExposed, op.id).toBeUndefined();
+      expect(op.doors, op.id).not.toContain("chat");
+    }
+  });
+
+  it("refuses the mark for coding tools beside one for AI apps, and any but a yes", async () => {
+    const op = readOperation({ doors: ["local"], codingTools: true });
+    const problemsOf = async (change: object) =>
+      (
+        await operationListProblems([
+          {
+            source: { kind: "core" },
+            operations: [{ ...op, ...change } as OperationDefinition],
+          },
+        ])
+      ).join("\n");
+    expect(await problemsOf({})).toBe("");
+    for (const change of [
+      { doors: ["local", "chat"] },
+      { doors: ["local", "chat"], chatExposed: true },
+    ]) {
+      expect(await problemsOf(change)).toContain(
+        "it is marked for coding tools alone"
+      );
+    }
+    expect(await problemsOf({ codingTools: false })).toContain(
+      "its mark for coding tools is"
+    );
   });
 
   it("has only core's fixed set of operations that run without access checks", () => {
@@ -85,6 +126,9 @@ describe("the operations an agent can be served", () => {
       expect.stringMatching(
         new RegExp(`a ${kind} operation runs only on .*, not chat$`)
       ),
+    ]);
+    expect(await problemsOf({ codingTools: true })).toEqual([
+      `Operation "${id}" from core: a ${kind} operation runs without access checks, so it is no agent's tool`,
     ]);
     // The control: as it is declared, nothing is wrong with it.
     expect(await problemsOf({})).toEqual([]);

@@ -414,6 +414,8 @@ export interface AIRunDraftSaved {
    * (`items.price`), or by the name of what holds it where they aren't shown it. Never a value.
    */
   readonly keptBack: readonly string[];
+  /** The version of the entry the save recorded; null where it recorded none. */
+  readonly versionNo: number | null;
 }
 
 /**
@@ -426,9 +428,13 @@ export interface AISaveWithin {
   /**
    * Runs last in the save's transaction, and again on each try the save is made in, so it writes
    * through `tx` alone: the plugin's database (`PluginTransaction`) bound to that transaction. What it
-   * throws undoes the save.
+   * throws undoes the save. `versionNo` is the version of the entry the save recorded, null where it
+   * recorded none.
    */
-  write(tx: object): Promise<void>;
+  write(
+    tx: object,
+    saved: { readonly versionNo: number | null }
+  ): Promise<void>;
 }
 
 /**
@@ -446,8 +452,9 @@ export interface AIRunDraft {
    * Save the task's result, made from `answer` once core's own check passes it, as the person's
    * draft. Refused, with nothing saved, where it would change what visitors see, where the entry was
    * saved meanwhile, where nothing the person may change is left, and once the run has ended.
+   * `within` is written in the save's own transaction: both stand, or neither does.
    */
-  save(answer: unknown): Promise<AIRunDraftSaved>;
+  save(answer: unknown, within?: AISaveWithin): Promise<AIRunDraftSaved>;
 }
 
 /** @experimental A field a suggestion was made from. */

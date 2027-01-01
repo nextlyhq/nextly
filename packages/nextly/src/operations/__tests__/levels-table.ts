@@ -21,6 +21,8 @@ export interface LevelsRow {
   readonly effects: OperationEffects;
   readonly doors: readonly Door[];
   readonly chatExposed: boolean;
+  /** Whether coding tools alone are served it. */
+  readonly codingTools?: true;
   /** Whether it is an act kept for a person, refused to agents and keys. */
   readonly personOnly: boolean;
 }
@@ -298,6 +300,27 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: true,
     personOnly: false,
   },
+  // Save drafts alone, on a site's door too: nothing visitors see is changed. A stored save's event
+  // reaches webhooks.
+  "content.create": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    codingTools: true,
+    personOnly: false,
+  },
+  // A change can write over a draft's text for good, where the run asks for it.
+  "content.update": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    codingTools: true,
+    personOnly: false,
+  },
   // Says what a collection or a Single is made of, as the person may know it.
   "content.describe": {
     level: "read",
@@ -417,6 +440,7 @@ export function levelsTableProblems(
       effects: { ...op.effects },
       doors: [...op.doors].sort(),
       chatExposed: op.chatExposed,
+      ...(op.codingTools === undefined ? {} : { codingTools: op.codingTools }),
       personOnly: op.personOnly === true,
     };
     const expected: LevelsRow = {

@@ -113,12 +113,6 @@ export function startCompanionReadinessWarmUp(deps: {
     done: Promise.resolve(),
   };
   current = run;
-  // A failure is logged only while the warm-up is wanted: once its teardown stopped it, nothing
-  // reads what it would have resolved, and a failure then is the teardown's, not the database's.
-  const warn = (message: string, error: unknown): void => {
-    if (run.stopped) return;
-    deps.logger.warn(message, { code: readinessFailureCode(error) });
-  };
   // Begun once the start in flight, if any, has handed its instance over, and
   // then after that turn, as the post-start tasks are. Registration calls this
   // part way through a start, and a turn alone ends at the start's next wait
@@ -136,31 +130,71 @@ export function startCompanionReadinessWarmUp(deps: {
     stopped,
   ]).then(async () => {
     if (run.stopped) return;
-    let entities: Awaited<ReturnType<typeof storedLocalizableEntities>>;
-    try {
-      entities = await storedLocalizableEntities(deps.registries);
-    } catch (error) {
-      warn(
-        "The translated entities could not be listed to resolve their tables at boot",
-        error
-      );
-      return;
-    }
-    if (run.stopped) return;
-    // All at once: one catalogue read where the adapter lists its tables, so the start's
-    // statements do not grow with the number of translated entities.
-    try {
-      await resolveCompanionsReady(
-        deps.adapter,
-        entities.map(entity => entity.companionTable)
-      );
-    } catch (error) {
-      warn(
-        "The translation tables' readiness could not be resolved at boot",
-        error
-      );
-    }
+    await resolveEveryCompanionReadiness({
+      adapter: deps.adapter,
+      registries: deps.registries,
+      logger: deps.logger,
+      when: "at boot",
+      stopped: () => run.stopped,
+    });
   });
+}
+
+/**
+ * Every translated entity's translation table resolved, all at once, and awaited: the warm-up's
+ * step at boot (`resolveCompanionsReady`, the default `resolve`), and the registry reload's once a
+ * schema change may have made or dropped one (`replaceCompanionReadiness`, which puts every
+ * verdict in place at once), so a write inside a caller's own transaction finds them remembered.
+ * One catalogue read where the adapter lists its tables, so the statements do not grow with the
+ * number of translated entities.
+ *
+ * Never throws: a failure is logged as a code, `when` saying at which step, and answered `false`.
+ * What a failure leaves is the caller's to settle: after the warm-up's, a table not yet
+ * remembered resolves on use; after the reload's, the verdicts from before it go on answering,
+ * so the reload has to run again. Once `stopped` answers true it reads nothing more and logs
+ * nothing.
+ */
+export async function resolveEveryCompanionReadiness(deps: {
+  adapter: CompanionIntrospectAdapter;
+  registries: StoredRegistries;
+  logger: Pick<Logger, "warn">;
+  when: string;
+  stopped?: () => boolean;
+  resolve?: (
+    adapter: CompanionIntrospectAdapter,
+    companionTableNames: readonly string[]
+  ) => Promise<void>;
+}): Promise<boolean> {
+  const stopped = (): boolean => deps.stopped?.() === true;
+  // A failure is logged only while the step is wanted: once its teardown stopped it, nothing
+  // reads what it would have resolved, and a failure then is the teardown's, not the database's.
+  const warn = (message: string, error: unknown): void => {
+    if (stopped()) return;
+    deps.logger.warn(`${message} ${deps.when}`, {
+      code: readinessFailureCode(error),
+    });
+  };
+  let entities: Awaited<ReturnType<typeof storedLocalizableEntities>>;
+  try {
+    entities = await storedLocalizableEntities(deps.registries);
+  } catch (error) {
+    warn(
+      "The translated entities could not be listed to resolve their tables",
+      error
+    );
+    return false;
+  }
+  if (stopped()) return false;
+  try {
+    await (deps.resolve ?? resolveCompanionsReady)(
+      deps.adapter,
+      entities.map(entity => entity.companionTable)
+    );
+    return true;
+  } catch (error) {
+    warn("The translation tables' readiness could not be resolved", error);
+    return false;
+  }
 }
 
 /**

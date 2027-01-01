@@ -17,15 +17,22 @@ import { PostgresAdapter } from "../index";
 const plainSocket = () => new Socket();
 const tlsSocket = () => new TLSSocket(new Duplex({ read() {}, write() {} }));
 
-/** The pooled client the adapter is handed: its row, its socket, its release. */
+/**
+ * The pooled client the adapter is handed: its row, its socket, its release,
+ * and the `error` listener the adapter holds on it while it is checked out.
+ */
 const client: {
   query: ReturnType<typeof vi.fn>;
   release: ReturnType<typeof vi.fn>;
+  on: ReturnType<typeof vi.fn>;
+  removeListener: ReturnType<typeof vi.fn>;
   connection: { stream: Duplex };
   host?: string;
 } = {
   query: vi.fn(),
   release: vi.fn(),
+  on: vi.fn(),
+  removeListener: vi.fn(),
   connection: { stream: plainSocket() },
 };
 

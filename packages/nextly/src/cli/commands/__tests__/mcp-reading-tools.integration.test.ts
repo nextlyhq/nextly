@@ -1,5 +1,6 @@
 /**
- * The tools that read, `find_entries`, `get_entry` and `describe_collection` for content,
+ * The tools that save drafts, `create_draft` and `update_draft` (`helpers/draft-tool-rows`), and
+ * those that read, `find_entries`, `get_entry` and `describe_collection` for content,
  * `list_media` for the media library and `get_workflow`, `get_review_state` and
  * `list_waiting_for_review` for review, as a coding tool uses them: `nextly mcp` run as a shell runs it,
  * the MCP package's own server from its source, and an official SDK client at the other end of its
@@ -67,6 +68,8 @@ import {
   text,
 } from "../../../config";
 import { createAdapter } from "../../../database/factory";
+import { getDialectTables } from "../../../database/index";
+import { SchemaRegistry } from "../../../database/schema-registry";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../../domains/command-door/ai-access-level";
@@ -108,6 +111,14 @@ import {
 } from "../../local-owner/choice-store";
 import { settingsFolder } from "../../local-settings";
 import type { McpServing, McpStartOptions } from "../mcp-door";
+
+import {
+  DRAFT_COLLECTIONS,
+  DRAFT_RIGHTS,
+  DRAFT_SINGLES,
+  draftsAsVi,
+  fillDrafts,
+} from "./helpers/draft-tool-rows";
 
 /** A coding tool's end of the connection, as much of the SDK's client as these tests use. */
 interface CodingTool {
@@ -329,8 +340,10 @@ const COLLECTIONS = [
     },
     fields: [text({ name: "title" })],
   }),
+  ...DRAFT_COLLECTIONS,
 ];
 const SINGLES = [
+  ...DRAFT_SINGLES,
   defineSingle({ slug: "site-settings", fields: [text({ name: "tagline" })] }),
 ];
 
@@ -406,11 +419,15 @@ async function fill(t: TestNextly): Promise<Record<string, string>> {
       ["read", "reviewed"],
       ["sign-off", "reviewed"],
       ["read", "media"],
+      ...DRAFT_RIGHTS,
     ])
   );
   await account(t, "wes", "Wes", minute(3));
   await giveRole(t, "wes", await role(t, "post-reader", [["read", "posts"]]));
-  const ids: Record<string, string> = await fillMedia(t);
+  const ids: Record<string, string> = {
+    ...(await fillMedia(t)),
+    ...(await fillDrafts(t)),
+  };
   for (const [title, status] of [
     ["Locked", "published"],
     ["Spring menu", "published"],
@@ -482,6 +499,8 @@ interface Called {
 async function call(
   tool: CodingTool,
   name:
+    | "create_draft"
+    | "update_draft"
     | "find_entries"
     | "get_entry"
     | "describe_collection"
@@ -871,6 +890,7 @@ describe.each(getConfiguredTestDialects())(
       await mcpAs("vi", async tool => {
         const { tools } = await tool.listTools();
         expect(tools.map(({ name }) => name).sort()).toEqual([
+          "create_draft",
           "describe_collection",
           "find_entries",
           "get_entry",
@@ -878,6 +898,7 @@ describe.each(getConfiguredTestDialects())(
           "get_workflow",
           "list_media",
           "list_waiting_for_review",
+          "update_draft",
         ]);
         for (const { oldNames: _unlisted, ...shown } of snapshot.tools) {
           expect(tools.find(({ name }) => name === shown.name)).toEqual(shown);
@@ -1148,6 +1169,27 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("make and change drafts as the person, and say what works where one is refused", async () => {
+      const adapter = (await createAdapter({ type: dialect, url } as Parameters<
+        typeof createAdapter
+      >[0])) as unknown as DrizzleAdapter;
+      // The tables by name, as a booted site's adapter has them.
+      const registry = new SchemaRegistry(dialect);
+      registry.registerStaticSchemas(getDialectTables(dialect));
+      adapter.setTableResolver(registry);
+      try {
+        await mcpAs("vi", tool =>
+          draftsAsVi(
+            (name, args) => call(tool, name, args),
+            ids as Parameters<typeof draftsAsVi>[1],
+            adapter
+          )
+        );
+      } finally {
+        await adapter.disconnect();
+      }
+    });
+
     it("say on an empty page that the list goes on, and reach the rest", async () => {
       await mcpAs("vi", async tool => {
         const asked = { collection: "thinned", sort: "title", limit: 1 };
@@ -1292,6 +1334,24 @@ describe.each(getConfiguredTestDialects())(
     }
 
     let signInToken = "";
+    let signInId = "";
+
+    /** Vi's sign-in, kept as `nextly login` keeps it, with no agent pass made from it yet. */
+    async function keepSignIn(): Promise<void> {
+      const { store } = await openSignInStore({
+        settingsFolder: settingsFolder(),
+        projectFolder: state.home,
+      });
+      await store.replace({
+        site,
+        issuer: site,
+        credentialId: signInId,
+        accessToken: signInToken,
+        accessTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+        refreshToken: "not-used-in-this-test",
+        signInEndsAt: new Date(Date.now() + 86_400_000).toISOString(),
+      });
+    }
 
     beforeAll(async () => {
       startedIn = process.cwd();
@@ -1340,19 +1400,8 @@ describe.each(getConfiguredTestDialects())(
       signInToken = made.accessToken;
       const verified = await credentials.verify(signInToken, "command");
       if (!verified.ok) throw new Error(`unverified: ${verified.reason}`);
-      const { store } = await openSignInStore({
-        settingsFolder: settingsFolder(),
-        projectFolder: state.home,
-      });
-      await store.replace({
-        site,
-        issuer: site,
-        credentialId: verified.credential.credentialId,
-        accessToken: signInToken,
-        accessTokenExpiresAt: new Date(Date.now() + 600_000).toISOString(),
-        refreshToken: "not-used-in-this-test",
-        signInEndsAt: new Date(Date.now() + 86_400_000).toISOString(),
-      });
+      signInId = verified.credential.credentialId;
+      await keepSignIn();
     }, 120_000);
 
     afterAll(async () => {
@@ -1376,6 +1425,7 @@ describe.each(getConfiguredTestDialects())(
         const run = await mcp(["--site", "live"], async tool => {
           const { tools } = await tool.listTools();
           expect(tools.map(({ name }) => name).sort()).toEqual([
+            "create_draft",
             "describe_collection",
             "find_entries",
             "get_entry",
@@ -1383,6 +1433,7 @@ describe.each(getConfiguredTestDialects())(
             "get_workflow",
             "list_media",
             "list_waiting_for_review",
+            "update_draft",
           ]);
           await readsAsVi(tool, ids);
           await mediaAsVi(tool, ids);
@@ -1397,6 +1448,31 @@ describe.each(getConfiguredTestDialects())(
         expect(bearers[0]).not.toBe(`Bearer ${signInToken}`);
       }
     );
+
+    it("make and change drafts as the person from Drafts up, and none at Read only", async () => {
+      await setLevel("read-only");
+      await mcp(["--site", "live"], async tool => {
+        const { code, message } = refusalOf(
+          await call(tool, "create_draft", {
+            collection: "papers",
+            fields: { title: "x" },
+          })
+        );
+        expect(code).toBe("AI_ACCESS_LEVEL_EXCEEDED");
+        expect(message).toContain("Read only");
+      });
+      await setLevel("drafts");
+      // A pass of its own: the site counts each pass's calls, and the reads above had many.
+      await keepSignIn();
+      const run = await mcp(["--site", "live"], tool =>
+        draftsAsVi(
+          (name, args) => call(tool, name, args),
+          ids as Parameters<typeof draftsAsVi>[1],
+          t.adapter
+        )
+      );
+      expect(run.code, run.stderr).toBe(0);
+    });
 
     it("list the media library at the site's door for an agent's key that may read media, and for no other", async () => {
       const keys = t.getService("apiKeyService") as unknown as {

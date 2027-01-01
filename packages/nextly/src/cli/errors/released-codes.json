@@ -184,6 +184,7 @@
   "OPERATION_NEEDS_PERSON": "The operation reads or changes the site's data and was asked for with no person to act as, so it was refused before anything was read or changed.",
   "OPERATION_NOT_TRUSTED": "The operation declares that it runs without access checks, and it is not one of Nextly's own schema upkeep or project operations, so it was refused before anything was read or changed.",
   "OPERATION_OUTSIDE_PROJECT": "A command from the operation list was given --cwd naming another folder than the one it was run in, whose environment named its database, so nothing was read or changed.",
+  "OPERATION_NOT_CONFIRMED": "A run that asks a person at the terminal before it goes ahead was not answered yes, so nothing was changed.",
   "OPERATION_PAGE_ONLY": "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
   "OPERATION_PLAN_CHANGED": "What a run bound to a plan would change, or set off, has changed since the plan was made, so nothing was changed.",
   "OPERATION_STOPPED_AT_CHANGED_TARGET": "A run stopped at a write whose target had changed since the run's plan was made; writes the run made before that one, or had under way beside it, were kept.",
@@ -410,5 +411,13 @@
   "AGENTS_INSTALL_FAILED": "The package manager could not add `@nextlyhq/plugin-mcp` when `nextly agents setup` ran it, so no coding tool's file was written.",
   "AGENTS_FILE_NOT_WRITTEN": "`nextly agents setup` could not write one of the coding tools' files, so it stopped there; the files written before it stay.",
   "AGENT_CHANGE_LIMIT_REACHED": "An agent asked to change more items on a live site than one agent may in 10 minutes, so its run was refused before anything was changed.",
-  "AGENT_CHANGES_NOT_COUNTED": "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed."
+  "AGENT_CHANGES_NOT_COUNTED": "A live site couldn't count an agent's changes, because its database didn't answer, so the agent's run was refused before anything was changed.",
+  "CONTENT_TEXT_NOT_KEPT": "A new text would be written over one that no version of the entry keeps and that couldn't be had back, so nothing was saved.",
+  "CONTENT_INPUT_NOT_VALID": "Something in the values given for an entry or a Single can't be saved as it is, so nothing was saved.",
+  "STALE_VERSION": "A change of an entry or a Single was made from another revision than it has now, so nothing was saved.",
+  "VERSION_REQUIRED": "A change of an entry or a Single doesn't say which revision it was made from, so nothing was saved.",
+  "CONTENT_OPEN_IN_ADMIN": "Somebody has the entry or the Single open in the admin, so nothing was saved.",
+  "CONTENT_WOULD_GO_LIVE": "A save that may only leave a draft would have changed what visitors see, so nothing was saved.",
+  "CONTENT_FOR_GOOD_NEEDS_PERSON": "A text would be written over for good by a run that isn't at a terminal on the site's own machine, or that a known coding tool makes, so nothing was saved.",
+  "CONTENT_SAVE_NOT_ALLOWED": "The person a command runs as may read the entry or the Single, and not save it, so nothing was saved."
 }

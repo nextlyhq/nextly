@@ -1209,6 +1209,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "WidgetView (type)",
   "addressOfRequest (value)",
   "addressableFields (value)",
+  "aiFieldsShownTo (value)",
   "aiSuggestionToAccept (value)",
   "aiSuggestionsLeftBehind (value)",
   "aiSuggestionsShownTo (value)",

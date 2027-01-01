@@ -55,6 +55,25 @@ import {
  * ordinary prose gets silenced, and a silenced check is worth less than no check — so each of
  * these is a sentence that a correct comment could contain.
  */
+/**
+ * The paths git tracks for `pattern`, one to a line. A list longer than `most` bytes fails in plain
+ * words and is never read in part: a cut list would be compared as if it were whole.
+ */
+function trackedFiles(pattern, most = 64 * 1024 * 1024) {
+  try {
+    return execFileSync("git", ["ls-files", "--", pattern], {
+      encoding: "utf8",
+      maxBuffer: most,
+    });
+  } catch (error) {
+    if (error.code !== "ENOBUFS") throw error;
+    throw new Error(
+      `the list of tracked ${pattern} files is longer than the ${most} bytes this test reads: raise that limit`,
+      { cause: error }
+    );
+  }
+}
+
 describe("the forbidden patterns", () => {
   it.each([
     "// this took four review rounds to find",
@@ -202,9 +221,7 @@ describe("the file walk", () => {
 
     const scanned = sourceFiles(".");
     for (const ext of SOURCE_EXTENSIONS) {
-      const tracked = execFileSync("git", ["ls-files", "--", `*${ext}`], {
-        encoding: "utf8",
-      })
+      const tracked = trackedFiles(`*${ext}`)
         .split("\n")
         .filter(path => path.endsWith(ext))
         // The checker and its test are excluded by name: both necessarily contain what they
@@ -217,6 +234,12 @@ describe("the file walk", () => {
         `${ext}: scanner saw ${seen.length} of ${tracked.length}`
       ).toBe(tracked.length);
     }
+  });
+
+  it("fails in plain words where the list of tracked files is longer than it reads", () => {
+    expect(() => trackedFiles("*.mjs", 10)).toThrow(
+      "the list of tracked *.mjs files is longer than the 10 bytes this test reads"
+    );
   });
 
   it("reaches every root the default scan names", () => {

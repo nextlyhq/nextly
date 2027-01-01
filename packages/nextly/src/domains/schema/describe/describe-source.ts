@@ -482,9 +482,13 @@ function holdsManyValues(each: Told): boolean {
     field.hasMany === true ||
     field.type === "chips" ||
     relationHoldsReferenceList(stored as RelationshipKeyField) ||
-    isListField(field as Parameters<typeof isListField>[0])
+    holdsRows(each)
   );
 }
+
+/** Whether what a field holds is a list of rows or items, each with fields of its own. */
+export const holdsRows = ({ field }: Told): boolean =>
+  isListField(field as Parameters<typeof isListField>[0]);
 
 /**
  * The one-word flags a described field carries, in the order a description

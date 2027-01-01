@@ -41,13 +41,16 @@ const either = values =>
 
 /**
  * Words from the tool list as page text. MDX reads `{` and `<` as code and Markdown reads `*` as
- * emphasis, so each is written as itself outside a code span; inside one all are text already.
+ * emphasis, as it does a `_` at a word's edge, so each is written as itself outside a code span;
+ * inside one all are text already.
  */
 export function prose(text) {
   return text
     .split(/(`[^`]*`)/)
     .map((part, index) =>
-      index % 2 === 1 ? part : part.replace(/[\\`{}<*[\]]/g, "\\$&")
+      index % 2 === 1
+        ? part
+        : part.replace(/[\\`{}<*[\]]|(?<!\w)_|_(?!\w)/g, "\\$&")
     )
     .join("")
     .replace(/\s+/g, " ")
@@ -75,8 +78,19 @@ const COVERED = {
   integer: ["minimum", "maximum"],
   boolean: [],
   array: ["items", "minItems", "maxItems"],
-  object: ["properties", "required", "additionalProperties"],
+  object: ["properties", "required", "additionalProperties", "propertyNames"],
 };
+
+/** Whether a rule on an object's keys says no more than that they are text, as every JSON key is. */
+const anyKey = names =>
+  names?.type === "string" && Object.keys(names).length === 1;
+
+/** What an object takes for the keys it doesn't name: `false` for none, `true` for anything, or what each takes. */
+function otherKeys({ additionalProperties: others = true }) {
+  return typeof others === "object" && Object.keys(others).length === 0
+    ? true
+    : others;
+}
 
 function kindOf(schema) {
   if (schema.enum) return "enum";
@@ -110,7 +124,9 @@ function lengthWords({ minItems = 0, maxItems }) {
 const WORDS = {
   enum: schema => either(schema.enum.map(value => code(value))),
   string: textWords,
-  integer({ minimum, maximum }) {
+  integer({ minimum, maximum: most }) {
+    // The largest whole number JavaScript counts to is no bound anybody would meet.
+    const maximum = most === Number.MAX_SAFE_INTEGER ? undefined : most;
     if (minimum !== undefined && maximum !== undefined)
       return `a whole number from ${minimum} to ${maximum}`;
     if (minimum !== undefined) return `a whole number, at least ${minimum}`;
@@ -121,13 +137,22 @@ const WORDS = {
   boolean: () => "`true` or `false`",
   array: (schema, where) =>
     `a list${lengthWords(schema)}, each ${taken(schema.items ?? {}, `${where}[]`)}`,
-  /** Its keys, then what each takes. A key that may be left out says so, and so does a value that takes other keys. */
-  object({ properties = {}, required = [], additionalProperties }, where) {
+  /**
+   * Its keys, then what each takes. A key that may be left out says so, and so does a value that takes other keys.
+   * One that names no key and takes any is told by what each key takes.
+   */
+  object(schema, where) {
+    const { properties = {}, required = [] } = schema;
+    const others = otherKeys(schema);
+    const other =
+      typeof others === "object" ? taken(others, `${where}.*`) : "anything";
+    if (Object.keys(properties).length === 0 && others !== false)
+      return `an object; each key takes ${other}`;
     const keys = Object.entries(properties).map(
       ([name, schema]) =>
         `${code(name)}${required.includes(name) ? "" : ", if given"}: ${taken(schema, `${where}.${name}`)}`
     );
-    if (additionalProperties !== false) keys.push("other keys: anything");
+    if (others !== false) keys.push(`other keys: ${other}`);
     return `${code(`{ ${Object.keys(properties).join(", ")} }`)} (${keys.join("; ")})`;
   },
 };
@@ -145,11 +170,10 @@ function taken(schema, where) {
     "default",
     ...(kind ? COVERED[kind] : []),
   ];
-  // Other keys are taken as they are or not at all: a rule on them has no words.
-  const others = schema.additionalProperties ?? true;
-  const ruled = typeof others === "object" && Object.keys(others).length > 0;
   const unknown = Object.keys(schema).filter(
-    key => !known.includes(key) || (key === "additionalProperties" && ruled)
+    key =>
+      !known.includes(key) ||
+      (key === "propertyNames" && !anyKey(schema.propertyNames))
   );
   if (!kind || unknown.length > 0) {
     throw new Error(

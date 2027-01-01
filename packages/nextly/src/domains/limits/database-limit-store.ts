@@ -65,6 +65,10 @@ import {
   type SerialisedLimit,
   type StoredLimit,
 } from "./limit-store";
+import {
+  limitSweepSucceeded,
+  reportLimitSweepFailure,
+} from "./limit-sweep-report";
 import { databaseNowMs } from "./store-clock";
 
 /** How many live entries the database store holds unless told otherwise. */
@@ -408,15 +412,14 @@ export function createDatabaseLimitStore(
     return running;
   };
 
-  /** A sweep nobody waits for, unless one is under way; a failure is logged. */
+  /**
+   * A sweep nobody waits for, unless one is under way. A failure is logged as
+   * `reportLimitSweepFailure` says: once, quietly, for one the next sweep makes
+   * up.
+   */
   const sweepInBackground = () => {
     if (running !== undefined) return;
-    sweepOnce().catch((error: unknown) => {
-      getNextlyLogger().warn({
-        kind: "limit-store-sweep-failed",
-        message: error instanceof Error ? error.message : String(error),
-      });
-    });
+    sweepOnce().then(limitSweepSucceeded, reportLimitSweepFailure);
   };
 
   // The first call only recounts this generation's entries, so the bound is

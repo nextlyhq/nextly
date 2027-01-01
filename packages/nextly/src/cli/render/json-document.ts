@@ -20,6 +20,7 @@ import type {
 import { getCoreVersion } from "../../plugins/core-version";
 import type { DatabasePlace } from "../../shared/lib/database-place";
 import { databaseText, type DatabaseTarget } from "../database-target";
+import { problemsIn, type ContentProblem } from "../errors/areas/content";
 import { toCliError } from "../errors/from-thrown";
 import { cliErrorDocsUrl } from "../errors/registry";
 import { recordRunErrorCode } from "../usage-data/run-error";
@@ -34,6 +35,8 @@ export interface DocumentProblem {
   cause: string | null;
   next: string | null;
   docs: string | null;
+  /** What is wrong with the values given for a content save, by place; only on such an error. */
+  problems?: readonly ContentProblem[];
 }
 
 /**
@@ -206,12 +209,14 @@ export { documentSchemaOf };
  */
 export function documentProblemOf(error: unknown): DocumentProblem {
   const cliError = toCliError(error);
+  const problems = problemsIn(cliError);
   return {
     code: cliError.code,
     message: cliError.what,
     cause: cliError.why.length > 0 ? cliError.why : null,
     next: cliError.next.length > 0 ? cliError.next : null,
     docs: cliErrorDocsUrl(cliError.code),
+    ...(problems.length === 0 ? {} : { problems }),
   };
 }
 

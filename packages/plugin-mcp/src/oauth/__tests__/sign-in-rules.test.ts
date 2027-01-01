@@ -8,6 +8,7 @@
 import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { AI_APPS_PAGE, AI_GROUP } from "../../admin/contract";
 import { buildMcpPlugin } from "../../plugin";
 import { SECRET_DATA_MAX_BYTES, SIGN_IN_REQUEST_BUDGET } from "../limits";
 import {
@@ -87,6 +88,8 @@ describe("the page a person allows an app on", () => {
       buildMcpPlugin({ enabled: true, path: "/agents" }, parts).contributes
         ?.admin;
     expect(admin(everyPart)).toEqual({
+      settingsGroups: [{ ...AI_GROUP }],
+      settingsPages: [{ ...AI_APPS_PAGE, group: AI_GROUP.id }],
       pages: [
         {
           path: "connect",

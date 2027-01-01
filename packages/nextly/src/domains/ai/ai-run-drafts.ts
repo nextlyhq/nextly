@@ -27,6 +27,7 @@ import {
   type SaveAboutToWrite,
 } from "../versions/draft-hold";
 import { schemaDraftSplit } from "../versions/draft-split-eligibility";
+import { askSavedVersion } from "../versions/saved-version";
 
 import type {
   AIRunDocument,
@@ -49,8 +50,8 @@ import {
 export interface AdmittedDraft {
   /** The entry as its person would edit it, the waiting draft in place: what the save is made over. */
   readonly entry: AIRunDocument;
-  /** Save `value`, the task's result, into the run's field. */
-  save(value: unknown): Promise<AIRunDraftSaved>;
+  /** Save `value`, the task's result, into the run's field, `within` written in the same transaction. */
+  save(value: unknown, within?: AISaveWithin): Promise<AIRunDraftSaved>;
 }
 
 /** Judge the place `target` names for a draft made as `caller`, reading the entry as them. */
@@ -67,22 +68,26 @@ export async function admitRunDraft(
   await refuseSharedWhileLive({ ...place, id: entry.id }, judged.at, "draft");
   return Object.freeze({
     entry,
-    save: (value: unknown) =>
+    save: (value: unknown, within?: AISaveWithin) =>
       saveInto(
         caller,
         { ...place, id: entry.id },
-        { entry, version, required: judged.required, value, staysDraft: true }
+        {
+          entry,
+          version,
+          required: judged.required,
+          value,
+          staysDraft: true,
+          within,
+        }
       ),
   });
 }
 
 /** A place for a person's own save of a value they accept. */
-export interface PlaceToAccept {
-  readonly entry: AIRunDocument;
+export interface PlaceToAccept extends AdmittedDraft {
   /** Whether the save is live at once (`editGoesLive`). */
   readonly goesLive: boolean;
-  /** Save `value` into the field, `within` written in the same transaction. */
-  save(value: unknown, within?: AISaveWithin): Promise<AIRunDraftSaved>;
 }
 
 /**
@@ -152,17 +157,18 @@ async function saveInto(
       logContext: { reason: "ai-draft-no-value", ...place },
     });
   }
-  // A context of this save's own, by which what it kept back is told.
+  // A context of this save's own, by which what it kept back and the version it recorded are told.
   const context: Record<string, unknown> = {};
   const keptBack = askKeptBack(context, {
     field,
     shown: save.entry,
     required: save.required,
   });
+  const versionNo = askSavedVersion(context);
   let written = within === undefined;
   const onWritten =
     within &&
-    writing(within, () => {
+    writing(within, versionNo, () => {
       written = true;
     });
   const result = await asCaller(caller, resolved =>
@@ -191,17 +197,24 @@ async function saveInto(
       logContext: { reason: "ai-save-without-what-goes-with-it", ...place },
     });
   }
-  return Object.freeze({ keptBack: Object.freeze([...keptBack()]) });
+  return Object.freeze({
+    keptBack: Object.freeze([...keptBack()]),
+    versionNo: versionNo(),
+  });
 }
 
 /**
- * `within` as the save runs it, `done` told once it has. Refused before anything is saved where its
- * database is no plugin's.
+ * `within` as the save runs it, told the version the save has recorded by then, `done` told once it
+ * has run. Refused before anything is saved where its database is no plugin's.
  */
-function writing(within: AISaveWithin, done: () => void): OnWritten {
+function writing(
+  within: AISaveWithin,
+  versionNo: () => number | null,
+  done: () => void
+): OnWritten {
   const bind = databaseBinderOf(within.db);
   return async tx => {
-    await bind(tx, db => within.write(db));
+    await bind(tx, db => within.write(db, { versionNo: versionNo() }));
     done();
   };
 }

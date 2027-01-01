@@ -28,6 +28,16 @@ describe("which operations a door serves to agents", () => {
     expect(servedOnDoor({ ...MARKED, secretInputs: [] }, "local")).toBe(true);
   });
 
+  it("serves one marked for coding tools alone on their doors, and never on the chat apps' one", () => {
+    const alone = { ...MARKED, chatExposed: false, codingTools: true };
+    expect(servedOnDoor(alone, "local")).toBe(true);
+    expect(servedOnDoor(alone, "site")).toBe(true);
+    // Not even where its doors name it, which the list's own check refuses.
+    expect(
+      servedOnDoor<string>({ ...alone, doors: ["local", "chat"] }, "chat")
+    ).toBe(false);
+  });
+
   it("serves none not marked for agents, none on a door it doesn't run on, and none that reads a secret", () => {
     expect(servedOnDoor({ ...MARKED, chatExposed: false }, "local")).toBe(
       false

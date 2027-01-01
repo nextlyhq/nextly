@@ -18,7 +18,9 @@ import { NextlyError } from "../../errors";
 import { decrypt, encrypt } from "../../utils/encryption";
 
 import { webhookHost } from "./delivery-failed-notice";
+import { KEY_PART_MIN_LENGTH, withoutQuotedValues } from "./quoted-values";
 import { webhookEncryptionKey } from "./secret";
+import { REDACTED_HEADER_VALUE } from "./types";
 
 /**
  * A path segment a prefix may show: a plain word, such as `services`, `api` or
@@ -125,29 +127,142 @@ export function openWebhookUrl(stored: string, key?: string): string {
 }
 
 /**
- * Characters a single path segment or query value needs before it is taken
- * out on its own. A key is long; a shorter part (`in`, `v2`) is no secret,
- * and taking it out would garble unrelated words in the text.
+ * Reply or error text as a delivery records it and a test send shows it: the
+ * endpoint's address and each of its stored header values taken out. A reply
+ * can quote the request back, and a transport's message the address it was
+ * given, and both are credentials that every read of the endpoint hides.
+ *
+ * Where the address stood, the text names its host; where a header value
+ * stood, alone or joined with a part of the address, it reads as the
+ * endpoint's reads show one (`REDACTED_HEADER_VALUE`). Both are looked for in
+ * one pass over the text as it came (`withoutQuotedValues`), so neither can
+ * leave a part of the other behind.
+ *
+ * It never throws, and never answers with text it could not clean: a text it
+ * cannot read, or an endpoint whose stored values it cannot, is replaced whole.
  */
-const KEY_PART_MIN_LENGTH = 8;
+export function withoutEndpointValues(
+  text: string,
+  endpoint: {
+    url: string;
+    headers?: Readonly<Record<string, string>> | null;
+  }
+): string {
+  const { url, headers } = endpoint;
+  try {
+    const cleaned = withoutQuotedValues(text, [
+      { values: headerValues(headers ?? {}), by: REDACTED_HEADER_VALUE },
+      {
+        values: [url, ...urlParts(url)].filter(part => part.length > 1),
+        by: webhookHost(url),
+      },
+    ]);
+    return cleaned ?? REDACTED_HEADER_VALUE;
+  } catch {
+    return REDACTED_HEADER_VALUE;
+  }
+}
 
 /**
- * Error text with the address taken out, so what a delivery records names the
- * host and never the address. A transport's message can quote the address it
- * was given, and a receiver's reply any part of it: the path, the query with
- * or without its `?`, or the key alone.
+ * Every stored header value, and every part of one a receiver reads out of it,
+ * long enough to be a key. A shorter one stays, as a short part of the address
+ * does: taking it out would garble unrelated words in the text.
  */
-export function withoutWebhookUrl(text: string, url: string): string {
-  const host = webhookHost(url);
-  // The longest spelling first, so a shorter one never leaves the tail of a
-  // longer one behind.
-  const spellings = [url, ...urlParts(url)]
-    .filter(spelling => spelling.length > 1)
-    .sort((a, b) => b.length - a.length);
-  return spellings.reduce(
-    (out, spelling) => out.split(spelling).join(host),
-    text
+function headerValues(headers: Readonly<Record<string, string>>): string[] {
+  return Object.entries(headers)
+    .flatMap(([name, value]) => valueParts(name, value))
+    .filter(part => part.length >= KEY_PART_MIN_LENGTH);
+}
+
+/** HTTP whitespace, which fetch strips from either end of a header value before sending it. */
+const HTTP_WHITESPACE = "\t\n\r ";
+
+/** A header value as fetch sends it. Walked, not matched, so a long run of spaces costs one pass. */
+function asSent(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && HTTP_WHITESPACE.includes(value[start])) start += 1;
+  while (end > start && HTTP_WHITESPACE.includes(value[end - 1])) end -= 1;
+  return value.slice(start, end);
+}
+
+/** A value with an authorization scheme: the scheme's one word, then its credentials. */
+const SCHEMED = /^(\S+)[\t ]+(\S.*)$/s;
+
+/** The headers whose value is always credentials, whatever scheme it names. */
+const AUTHORIZATION_HEADER = /^(?:proxy-)?authorization$/i;
+
+/**
+ * The authorization schemes whose credentials a receiver reads out of any other header. Only these
+ * are split there: a value such as a user agent's `My Agent 1.0` carries no credentials.
+ */
+const AUTH_SCHEMES = new Set([
+  "basic",
+  "bearer",
+  "token",
+  "digest",
+  "apikey",
+  "key",
+]);
+
+/** What a value that lists named parts gives one: `name="value"` or `name=value`, from its `=`. */
+const NAMED_PART = /=(?:"([^"]*)"|([^\s",;]+))/g;
+
+/** Text in either base64 alphabet, without its padding. */
+const BASE64 = /^[\w+/-]+$/;
+
+/**
+ * A stored header value and what a receiver reads out of it: the value as stored, and as fetch
+ * sends it, without leading and trailing spaces and tabs; a cookie header's cookies; and the
+ * credentials of an authorization header, or of a value naming a known scheme, with their parts.
+ */
+function valueParts(name: string, value: string): string[] {
+  const sent = asSent(value);
+  const parts = [value, sent];
+  if (name.toLowerCase() === "cookie") return [...parts, ...namedParts(sent)];
+  const [, scheme = "", rest = ""] = SCHEMED.exec(sent) ?? [];
+  const authorizes = AUTHORIZATION_HEADER.test(name);
+  if (scheme !== "" && (authorizes || AUTH_SCHEMES.has(scheme.toLowerCase()))) {
+    parts.push(...credentialParts(rest));
+  } else if (authorizes) {
+    parts.push(...credentialParts(sent));
+  }
+  return parts;
+}
+
+/** The credentials, the values they name, and both sides of the pair they are, encoded or not. */
+function credentialParts(credentials: string): string[] {
+  return [
+    credentials,
+    ...namedParts(credentials),
+    ...pairParts(credentials),
+    ...encodedPairParts(credentials),
+  ];
+}
+
+function namedParts(value: string): string[] {
+  return [...value.matchAll(NAMED_PART)].map(
+    ([, quoted, bare]) => quoted ?? bare ?? ""
   );
+}
+
+/** `user:password`, the user and the password; none for text without a colon. */
+function pairParts(text: string): string[] {
+  const colon = text.indexOf(":");
+  return colon < 0 ? [] : [text, text.slice(0, colon), text.slice(colon + 1)];
+}
+
+/**
+ * Base64 credentials as another writer spells them, without padding and in either alphabet, and the
+ * parts of the pair they decode to; none where the credentials are not base64.
+ */
+function encodedPairParts(credentials: string): string[] {
+  const [bare = ""] = credentials.split("=", 1);
+  if (!BASE64.test(bare)) return [];
+  const urlSafe = bare.replaceAll("+", "-").replaceAll("/", "_");
+  const plain = bare.replaceAll("-", "+").replaceAll("_", "/");
+  const decoded = Buffer.from(bare, "base64").toString("utf8");
+  return [plain, urlSafe, ...pairParts(decoded)];
 }
 
 /** A path segment percent-decoded, or as it is when it does not decode. */

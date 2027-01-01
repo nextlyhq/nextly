@@ -19,6 +19,7 @@ import {
   operationLiveDatabaseRefused,
   operationOutsideProject,
   operationNeedsPerson,
+  operationNotConfirmed,
   operationPageOnly,
   operationNotTrusted,
   operationPlanChanged,
@@ -125,6 +126,7 @@ export const OPERATION_CASES = {
       command: ["media", "orphans"],
       personOnly: true,
     }),
+  OPERATION_NOT_CONFIRMED: () => operationNotConfirmed(["content", "update"]),
   OPERATION_PAGE_ONLY: () => operationPageOnly(["api-keys", "request"]),
   APPROVAL_REQUESTS_NEED_SIGN_IN: () =>
     approvalRequestsNeedSignIn(["approvals", "list"]),

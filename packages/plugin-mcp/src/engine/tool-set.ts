@@ -724,8 +724,9 @@ function curatingRow(
  * withholds them, the ones that need the approval page, by every name they
  * answer to. A withheld operation gets no tool: a call naming it is refused
  * with where to do it instead, and it never runs. Only what `table` curates is
- * either: every other operation marked for agents on the door is passed over,
- * so a call naming it is answered as a tool that doesn't exist.
+ * either, on the doors its row doesn't keep it from (`notOn`): every other
+ * operation marked for agents on the door is passed over, so a call naming it
+ * is answered as a tool that doesn't exist.
  */
 function splitWithheld<Caller>(
   source: OperationSource<Caller>,
@@ -753,7 +754,7 @@ function splitWithheld<Caller>(
     if (!servedOnDoor(operation, door)) continue;
     const name = source.toolNameOf(operation);
     const row = curatingRow(rows, name, operation);
-    if (row === undefined) {
+    if (row === undefined || row.notOn?.includes(door) === true) {
       passedOver.push(operation.id);
       continue;
     }

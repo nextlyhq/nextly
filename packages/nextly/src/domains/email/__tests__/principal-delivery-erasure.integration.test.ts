@@ -18,7 +18,9 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors";
 import { runPostInitTasks } from "../../../init/post-init-tasks";
@@ -42,6 +44,102 @@ import { ERASED_RECIPIENT_HASH, recipientDigest } from "../delivery-record";
 import { defineEmailProvider } from "../provider-definition";
 import { pruneEmailData } from "../prune";
 import { EmailDeliveryService } from "../services/email-delivery-service";
+
+/**
+ * The two places a case below stops a deletion email's record or a deletion
+ * report part way, so the order of the two is read rather than raced.
+ *
+ * - `holdRecord`: the record is held once it has read whether its person is
+ *   on the deleted-people list and before it inserts, the window in which a
+ *   report running beside it would erase the person's records without the
+ *   one about to be written. Only the record's own read is held
+ *   (`insideRecord`): a send's other writes naming the person read the list
+ *   too.
+ * - `failErase`: the report fails once it has put the person on the list,
+ *   at its erasure of their delivery records, so a report rolled back only
+ *   in part shows as a person on the list.
+ */
+const seams = vi.hoisted(() => ({
+  holdRecord: undefined as
+    | { reached: () => void; released: Promise<void> }
+    | undefined,
+  insideRecord: (): boolean => false,
+  failErase: false,
+}));
+
+vi.mock("../../audit/principal-digest", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../audit/principal-digest")>();
+  return {
+    ...actual,
+    readPrincipalDigests: async (
+      ...args: Parameters<typeof actual.readPrincipalDigests>
+    ) => {
+      const digests = await actual.readPrincipalDigests(...args);
+      if (args[3] !== "shared" || !seams.insideRecord()) return digests;
+      return {
+        ...digests,
+        async isDeleted(subject: Parameters<typeof digests.isDeleted>[0]) {
+          const gone = await digests.isDeleted(subject);
+          const hold = seams.holdRecord;
+          if (hold) {
+            seams.holdRecord = undefined;
+            hold.reached();
+            await hold.released;
+          }
+          return gone;
+        },
+      };
+    },
+  };
+});
+
+vi.mock("../erase-recipient", async importOriginal => {
+  const actual = await importOriginal<typeof import("../erase-recipient")>();
+  return {
+    ...actual,
+    erasePrincipalDeliveries: async (
+      ...args: Parameters<typeof actual.erasePrincipalDeliveries>
+    ) => {
+      if (seams.failErase) {
+        seams.failErase = false;
+        throw new Error("the report's erasure failed");
+      }
+      return actual.erasePrincipalDeliveries(...args);
+    },
+  };
+});
+
+/** Marks the async chain of a delivery record's insert naming a person. */
+const recordFlow = new AsyncLocalStorage<true>();
+seams.insideRecord = () => recordFlow.getStore() === true;
+
+/**
+ * Hold the next deletion email's record between its read of the
+ * deleted-people list and its insert; see {@link seams}.
+ */
+function holdTheRecord(): { reached: Promise<void>; release: () => void } {
+  let reached: () => void = () => undefined;
+  let release: () => void = () => undefined;
+  const reachedPromise = new Promise<void>(resolve => {
+    reached = resolve;
+  });
+  const released = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const proto = EmailDeliveryService.prototype as unknown as {
+    insertNamingPeople: (...args: unknown[]) => Promise<void>;
+  };
+  const insert = proto.insertNamingPeople;
+  vi.spyOn(proto, "insertNamingPeople").mockImplementation(function (
+    this: unknown,
+    ...args: unknown[]
+  ) {
+    return recordFlow.run(true, () => insert.apply(this, args));
+  });
+  seams.holdRecord = { reached, released };
+  return { reached: reachedPromise, release };
+}
 
 const KIND = "accounts:account";
 const SHARED = "shared@example.com";
@@ -69,6 +167,9 @@ afterEach(async () => {
   ctx = undefined;
   sent.length = 0;
   duringSend = undefined;
+  seams.holdRecord = undefined;
+  seams.failErase = false;
+  vi.restoreAllMocks();
 });
 
 const accounts = definePlugin({
@@ -176,6 +277,26 @@ async function added(
   const before = new Set((await rows(t)).map(row => row.id));
   await write();
   return (await rows(t)).filter(row => !before.has(row.id));
+}
+
+/**
+ * The record of one more deletion email to `who`, sent outside any
+ * transaction: written erased once a committed report has put them on the
+ * deleted-people list, and naming them in full otherwise.
+ */
+async function laterRecordFor(
+  t: TestNextly,
+  who: PrincipalRef
+): Promise<DeliveryRow | undefined> {
+  const later = await added(t, () =>
+    plugin().services.email.sendWithTemplate(
+      "accounts-deleted",
+      SHARED,
+      {},
+      { person: who }
+    )
+  );
+  return later[0];
 }
 
 /** Every value in every column of every delivery row, as text. */
@@ -619,6 +740,192 @@ describe.each(getConfiguredTestDialects())(
         adapter.tableExists = viaPool;
         adapter.tableExistsThrough = viaTx;
       }
+    }, 120_000);
+
+    it("erases the deletion email's record that began before the report beside it, the report waiting for it", async () => {
+      // The record has read that its person is not on the deleted-people
+      // list, and is held there, when the report starts on the same
+      // transaction. A report that ran meanwhile would erase the person's
+      // records before this one exists, and the record would then be written
+      // naming them in full beside the report that erased them.
+      const t = await boot(dialect);
+      const gone = await person("acc_record_first");
+      const hold = holdTheRecord();
+      const order: string[] = [];
+
+      const written = await added(t, () =>
+        plugin().db.transaction(async tx => {
+          const send = plugin()
+            .services.email.sendWithTemplate(
+              "accounts-deleted",
+              SHARED,
+              {},
+              { person: gone }
+            )
+            .then(() => order.push("send"));
+          await hold.reached;
+          const report = plugin()
+            .principals!.reportDeleted(gone, { tx })
+            .then(() => order.push("report"));
+          // Long beside the report's own few round trips: a report that did
+          // not wait for the record has finished by then.
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          order.push("released");
+          hold.release();
+          await Promise.all([send, report]);
+        })
+      );
+
+      // The report waited for the record, and erased it once it was written.
+      expect(order[0]).toBe("released");
+      expect(written).toHaveLength(1);
+      expect(written[0].recipientHash).toBe(ERASED_RECIPIENT_HASH);
+      expect(written[0].principalId).toMatch(/^[0-9a-f]{64}$/);
+      // And the report committed whole: a later record for the person is
+      // erased as it is written, which only a committed report decides.
+      expect(await laterRecordFor(t, gone)).toMatchObject({
+        recipientHash: ERASED_RECIPIENT_HASH,
+      });
+    }, 120_000);
+
+    it("keeps the report whole when the deletion email's record that began before it fails", async () => {
+      // The provider is removed during the send, so the record's insert,
+      // released after the report has started, breaks the provider reference
+      // and is retried without it. Its failure must roll back the record
+      // alone: a rollback reaching into the report would undo the person's
+      // erasure while the plugin was told it committed.
+      const t = await boot(dialect);
+      const gone = await person("acc_record_first_fails");
+      const [provider] = await t.adapter.select<{ id: string }>(
+        "email_providers"
+      );
+      duringSend = async () => {
+        duringSend = undefined;
+        await t.adapter.delete("email_providers", {
+          and: [{ column: "id", op: "=", value: provider.id }],
+        });
+      };
+      const hold = holdTheRecord();
+
+      const written = await added(t, () =>
+        plugin().db.transaction(async tx => {
+          const send = plugin().services.email.sendWithTemplate(
+            "accounts-deleted",
+            SHARED,
+            {},
+            { person: gone }
+          );
+          await hold.reached;
+          const report = plugin().principals!.reportDeleted(gone, { tx });
+          await new Promise(resolve => setTimeout(resolve, 500));
+          hold.release();
+          await Promise.all([send, report]);
+        })
+      );
+
+      // The retried record, erased: the transaction committed.
+      expect(written).toHaveLength(1);
+      expect(written[0].recipientHash).toBe(ERASED_RECIPIENT_HASH);
+      // And the report committed whole.
+      await t.nextly.emailProviders.create({
+        data: {
+          name: "Capturing again",
+          type: "capturing-mailer",
+          fromEmail: "from@example.com",
+          configuration: { apiKey: "throwaway-test-key" },
+          isDefault: true,
+        },
+      });
+      expect(await laterRecordFor(t, gone)).toMatchObject({
+        recipientHash: ERASED_RECIPIENT_HASH,
+      });
+    }, 120_000);
+
+    it("keeps the deletion email's record that began first whole when the report after it fails", async () => {
+      // The report fails once it has put the person on the list. Rolled back
+      // alone, it leaves no trace of the person's deletion, and the record
+      // that went first keeps naming them as it was written. The failure
+      // reaches the plugin, which here carries on, so the transaction commits.
+      const t = await boot(dialect);
+      const gone = await person("acc_report_fails_after");
+      const hold = holdTheRecord();
+      seams.failErase = true;
+      let reportFailed: unknown;
+
+      const written = await added(t, () =>
+        plugin().db.transaction(async tx => {
+          const send = plugin().services.email.sendWithTemplate(
+            "accounts-deleted",
+            SHARED,
+            {},
+            { person: gone }
+          );
+          await hold.reached;
+          const report = plugin()
+            .principals!.reportDeleted(gone, { tx })
+            .catch((error: unknown) => {
+              reportFailed = error;
+            });
+          await new Promise(resolve => setTimeout(resolve, 500));
+          hold.release();
+          await Promise.all([send, report]);
+        })
+      );
+
+      expect(reportFailed).toBeInstanceOf(Error);
+      // The record, whole: the person's kind, id and address, as sent.
+      expect(written).toHaveLength(1);
+      expect(written[0]).toMatchObject({
+        principalKind: KIND,
+        principalId: "acc_report_fails_after",
+        recipientHash: recipientDigest(SHARED),
+      });
+      // And nothing of the report: the person is not on the list, so a later
+      // record names them in full.
+      expect(await laterRecordFor(t, gone)).toMatchObject({
+        principalId: "acc_report_fails_after",
+        recipientHash: recipientDigest(SHARED),
+      });
+    }, 120_000);
+
+    it("keeps the deletion email's record whole when the report started before it fails", async () => {
+      // The report starts first and fails once it has put the person on the
+      // list. Rolled back alone, it leaves the record that waited for it to
+      // read the person as not deleted and be written whole.
+      const t = await boot(dialect);
+      const gone = await person("acc_report_fails_first");
+      seams.failErase = true;
+      let reportFailed: unknown;
+
+      const written = await added(t, () =>
+        plugin().db.transaction(async tx => {
+          await Promise.all([
+            plugin()
+              .principals!.reportDeleted(gone, { tx })
+              .catch((error: unknown) => {
+                reportFailed = error;
+              }),
+            plugin().services.email.sendWithTemplate(
+              "accounts-deleted",
+              SHARED,
+              {},
+              { person: gone }
+            ),
+          ]);
+        })
+      );
+
+      expect(reportFailed).toBeInstanceOf(Error);
+      expect(written).toHaveLength(1);
+      expect(written[0]).toMatchObject({
+        principalKind: KIND,
+        principalId: "acc_report_fails_first",
+        recipientHash: recipientDigest(SHARED),
+      });
+      expect(await laterRecordFor(t, gone)).toMatchObject({
+        principalId: "acc_report_fails_first",
+        recipientHash: recipientDigest(SHARED),
+      });
     }, 120_000);
 
     it("keeps the deletion when the deletion email's record fails in the reporting transaction", async () => {

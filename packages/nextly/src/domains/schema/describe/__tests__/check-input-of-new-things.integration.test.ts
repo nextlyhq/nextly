@@ -12,7 +12,9 @@
  * - a title and an address nobody gave are those the create makes, for the rules and the fields too;
  * - an address the collection can't store is told of, given to a new entry or to one that is stored;
  * - an item of a field that offers field groups by a list says which it is, where the list has one;
- * - a field's own `validate` is run by the save alone, at every depth.
+ * - a field's own `validate` is run by the save alone, at every depth;
+ * - what a draft still needs is what publishing it is refused for, at every depth, without the
+ *   fields the writer isn't told of.
  *
  * What separates a correct check from a plausible broken one: each of these is a create that goes
  * through where a check by the given values alone refuses it, or the other way round.
@@ -55,6 +57,7 @@ type Asker = { user: { id?: unknown } | null; data?: Item };
 const RULED = "cnt-ruled";
 const BLOCKS = "cnt-blocks";
 const DRAFTS = "cnt-drafts";
+const NEEDY = "cnt-needy";
 const RULED_ITEM = "cnt-ruled-item";
 const CARD = "cnt-card";
 const WRAP = "cnt-wrap";
@@ -209,6 +212,40 @@ describe.each(getConfiguredTestDialects())(
             ],
           }),
           defineCollection({
+            slug: NEEDY,
+            dbName: "cnt_needy",
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title", required: true }),
+              text({ name: "name" }),
+              group({
+                name: "seo",
+                fields: [
+                  text({ name: "line", required: true }),
+                  text({
+                    name: "quiet",
+                    required: true,
+                    admin: { hidden: true },
+                  }),
+                ],
+              }),
+              repeater({
+                name: "parts",
+                fields: [
+                  text({ name: "words", required: true }),
+                  text({ name: "note" }),
+                ],
+              }),
+              fieldGroup({ name: "hero", component: CARD } as never),
+              fieldGroup({
+                name: "zone",
+                components: [CARD, WRAP],
+                repeatable: true,
+              } as never),
+            ],
+          }),
+          defineCollection({
             slug: BLOCKS,
             dbName: "cnt_blocks",
             fields: [
@@ -245,7 +282,7 @@ describe.each(getConfiguredTestDialects())(
       await account(t, "ada", "Ada", minute(1));
       await makeSuperAdmin(t, "ada");
       await account(t, "ed", "Ed", minute(2));
-      const may = [RULED, BLOCKS, DRAFTS, NAMED, LOCKED, PATHS].flatMap(
+      const may = [RULED, BLOCKS, DRAFTS, NEEDY, NAMED, LOCKED, PATHS].flatMap(
         (slug): [string, string][] => [
           ["read", slug],
           ["create", slug],
@@ -432,6 +469,59 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(asked.told).toEqual([["wrap.part.held.word", "REQUIRED"]]);
       expect(asked.refused).toHaveLength(1);
+    });
+
+    it("says what a draft still needs, at every depth, as publishing it is refused for", async () => {
+      const asked = async (data: Item, id?: string) => {
+        const answer = await ed().fields.check({
+          collection: NEEDY,
+          data,
+          ...(id === undefined ? {} : { id }),
+        });
+        if (answer.kind !== "checked") throw new Error(answer.kind);
+        expect(answer.problems).toEqual([]);
+        return answer;
+      };
+      const given = {
+        name: "Ann",
+        seo: { line: " " },
+        parts: [{ words: "w" }, { note: "n" }],
+        // Nothing in it, so the save makes no row of it, and nothing in it is needed.
+        hero: { word: "" },
+        zone: [{ _componentType: WRAP, note: "n" }],
+      };
+      const { data, needed } = await asked(given);
+      expect(needed).toEqual(["seo.line", "parts[1].words"]);
+      const { item } = await ed().create({ collection: NEEDY, data });
+      const id = String((item as { id: unknown }).id);
+      // The same is said of it once it is stored.
+      expect((await asked({}, id)).needed).toEqual(needed);
+
+      const refusal = await t.nextly
+        .update({
+          collection: NEEDY,
+          id,
+          data: { status: "published", _overwrite: true },
+          overrideAccess: true,
+        })
+        .then(
+          () => [],
+          (error: unknown) => {
+            if (!NextlyError.is(error)) throw error;
+            const { errors } = error.publicData as {
+              errors: { path: string }[];
+            };
+            return errors.map(({ path }) => path);
+          }
+        );
+      // She isn't told of the hidden one, by name or otherwise.
+      expect(refusal.filter(path => path !== "seo.quiet")).toEqual(needed);
+      expect(refusal).toContain("seo.quiet");
+
+      const rows = (await stored(NEEDY, id)).parts as Item[];
+      const parts = [{ id: rows[0]?.id }, { id: rows[1]?.id, words: "x" }];
+      const whole = { seo: { line: "l" }, parts };
+      expect((await asked(whole, id)).needed).toEqual([]);
     });
 
     it("judges a new entry with the title and the address the create makes", async () => {

@@ -113,6 +113,7 @@ function expectedEntry(op: ListedOperation) {
     effects: op.effects,
     doors: op.doors,
     chatExposed: op.chatExposed,
+    ...(op.codingTools === true ? { codingTools: true } : {}),
     permission: op.permission,
     dryRun: op.dryRun,
     long: op.long,
@@ -305,7 +306,7 @@ describe("a site's command door", () => {
     // followed, stopped and resumed through the same door; and the caller's own approval
     // requests, which only a site keeps, are read and taken back there. The media library is
     // read and deleted from there too; an upload reads a file on the person's disk, so it is not.
-    // Content and review state are read there.
+    // Content is read and saved as drafts there, and review state is read.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
     ).toEqual([
@@ -323,6 +324,8 @@ describe("a site's command door", () => {
       "content.list",
       "content.get",
       "content.describe",
+      "content.create",
+      "content.update",
       "workflows.get",
       "workflows.status",
       "workflows.waiting",
