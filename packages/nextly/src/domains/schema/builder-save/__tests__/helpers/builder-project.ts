@@ -19,6 +19,7 @@ import { runMigrate } from "../../../../../cli/commands/migrate";
 import { runMigrateCheck } from "../../../../../cli/commands/migrate-check";
 import { runMigrateCreate } from "../../../../../cli/commands/migrate-create";
 import { runMigrateResolve } from "../../../../../cli/commands/migrate-resolve";
+import { runPruneCommand } from "../../../../../cli/commands/prune";
 import type { CommandContext } from "../../../../../cli/program";
 import { createLogger } from "../../../../../cli/utils/logger";
 import { defineConfig } from "../../../../../config";
@@ -507,6 +508,16 @@ export class BuilderProject {
     this.use(url);
     return this.command(context =>
       runMigrateResolve({ cwd: this.root, failedCleanup: file }, context)
+    );
+  }
+
+  /** `nextly prune` over the development database; `acceptDataLoss` gives the consent it asks for. */
+  prune(
+    options: { acceptDataLoss?: boolean; dryRun?: boolean } = {}
+  ): Promise<Ran> {
+    this.use(this.developedOn);
+    return this.command(context =>
+      runPruneCommand({ cwd: this.root, ...options }, context)
     );
   }
 
