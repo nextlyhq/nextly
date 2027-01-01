@@ -25,8 +25,10 @@
  * Version 5 gives `install_failed` the code `answers_missing`, for a run with
  * no terminal that stops because answers it needs were not given, which
  * version 4 sent as `unknown`.
+ * Version 6 gives `heard_from` the answers `reddit`, `linkedin`, `github` and
+ * `hacker_news`, which version 5 had only `other` for.
  */
-export const CATALOG_VERSION = 5;
+export const CATALOG_VERSION = 6;
 
 /**
  * The installer's and CLI's notice version. The notice is shown again on each
@@ -178,6 +180,10 @@ export const HEARD_FROM = [
   "friend",
   "youtube",
   "x",
+  "reddit",
+  "linkedin",
+  "github",
+  "hacker_news",
   "ai_assistant",
   "other",
   "skipped",
