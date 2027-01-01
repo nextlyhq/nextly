@@ -49,6 +49,7 @@ import {
   type UpdateSettings,
 } from "../../schema/builder-save/update-save";
 import { getActiveExtensionSchema } from "../../schema/extension/active-schema";
+import type { TableUse } from "../../schema/ownership/table-uses";
 import type { BrowserRenameResolution } from "../../schema/pipeline/prompt-dispatcher/browser";
 import { writeRegistryRows } from "../../schema/schema-version";
 // Only the types: the schema pipeline that applies a change is loaded where a save applies one
@@ -81,6 +82,13 @@ interface DeletedCollectionRow {
   fields?: FieldDefinition[];
   /** Set on a code-first collection's row: its definition is the code's. */
   locked?: boolean | number | null;
+}
+
+/** A collection being removed, with those of its tables that stay since something else uses them. */
+interface RemovedCollection {
+  slug: string;
+  collection: DeletedCollectionRow;
+  keeps: ReadonlySet<string>;
 }
 
 /**
@@ -1930,18 +1938,29 @@ export class CollectionMetadataService extends BaseService {
           ),
         ...(readable === undefined ? {} : { readable }),
       });
-      if (going.length > 0) {
-        await this.removeJudged(
-          going.map(({ chosen: { slug }, row }) => ({ slug, collection: row })),
-          confirmedEntries
-        );
-      }
+      const left =
+        going.length === 0
+          ? new Map<string, TableUse>()
+          : await this.removeJudged(
+              going.map(({ chosen: { slug }, row }) => ({
+                slug,
+                collection: row,
+              })),
+              confirmedEntries
+            );
       return {
         success: true,
         statusCode: 200,
         message: bulkDeleteMessage(going.length, chosen.length),
         data: {
-          deleted: going.map(({ chosen: { id, slug } }) => ({ id, slug })),
+          deleted: going.map(({ chosen: { id, slug }, row }) => ({
+            id,
+            slug,
+            ...tablesLeftOf(
+              collectionOwnTables(row.tableName, row.fields ?? []),
+              left
+            ),
+          })),
           notDeleted: staying.map(
             ({ chosen: { id, slug }, outcome, reason }) => ({
               id,
@@ -2118,7 +2137,7 @@ export class CollectionMetadataService extends BaseService {
         )
       );
 
-      await this.removeJudged(
+      const left = await this.removeJudged(
         slugs.map((slug, index) => ({ slug, collection: collections[index] })),
         params.confirmedEntries
       );
@@ -2130,7 +2149,7 @@ export class CollectionMetadataService extends BaseService {
           slugs.length === 1
             ? "Collection deleted! Restart the app to complete removal."
             : "Collections deleted! Restart the app to complete removal.",
-        data: { deleted: true },
+        data: { deleted: true, ...tablesLeftOf([...left.keys()], left) },
       };
     } catch (error: unknown) {
       // Default 404 mirrors the original behaviour for "collection not found";
@@ -2147,12 +2166,17 @@ export class CollectionMetadataService extends BaseService {
     }
   }
 
-  /** Remove collections judged as one set, nothing outside which depends on any of them. */
+  /**
+   * Remove collections judged as one set, nothing outside which depends on any of them. Answers
+   * those of their tables that were left, each with what else uses it.
+   */
   private async removeJudged(
     judged: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
     confirmedEntries: readonly ConfirmedEntries[] | undefined
-  ): Promise<void> {
+  ): Promise<Map<string, TableUse>> {
     const { dropOrder } = await import("./collection-drop-order");
+    const left = await this.companionsOthersUse(judged);
+    const keeps = new Set(left.keys());
     // Holder first, so no database refuses a drop over a key another
     // member of the set still holds; refused here, still before anything
     // is removed, when no such order exists (`collection-drop-order`). A key
@@ -2173,8 +2197,45 @@ export class CollectionMetadataService extends BaseService {
         keys: heldKeys[index],
       }))
     );
-    const ordered = order.map(index => judged[index]);
+    const ordered = order.map(index => ({ ...judged[index], keeps }));
     await this.removeTogether(ordered, confirmedEntries);
+    return left;
+  }
+
+  /**
+   * Those translations and link tables of the collections `going` that something outside them uses:
+   * as its own table, for its translations or for a field's links. Their names alone make them
+   * these collections' too, so a delete leaves each with every row in it. A collection's own table
+   * always goes with it.
+   */
+  private async companionsOthersUse(
+    going: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>
+  ): Promise<Map<string, TableUse>> {
+    const [
+      { usedByOthers },
+      { tableIdentifierCase },
+      { readFieldOwners },
+      { collectionOwnTables },
+    ] = await Promise.all([
+      import("../../schema/ownership/table-uses"),
+      import("../../schema/migrate/entity-coverage"),
+      import("./collection-dependents"),
+      import("../../schema/services/field-column-descriptor"),
+    ]);
+    const slugs = new Set(going.map(({ slug }) => slug));
+    const others = (await readFieldOwners(this.adapter)).filter(
+      owner => owner.entityType !== "collection" || !slugs.has(owner.entitySlug)
+    );
+    const companions = going.flatMap(({ collection }) =>
+      collectionOwnTables(collection.tableName, collection.fields ?? []).slice(
+        1
+      )
+    );
+    return usedByOthers(
+      companions,
+      others,
+      await tableIdentifierCase(this.adapter.getDrizzle(), this.dialect)
+    );
   }
 
   /**
@@ -2183,8 +2244,7 @@ export class CollectionMetadataService extends BaseService {
    * its translations. Through `adapter`, which is the delete's transaction.
    */
   private async tearDownStoredWithIt(
-    slug: string,
-    collection: DeletedCollectionRow,
+    { slug, collection, keeps }: RemovedCollection,
     adapter: TeardownAdapter
   ): Promise<void> {
     // Embedded component instances live in `comp_<slug>` tables keyed by a plain
@@ -2206,6 +2266,7 @@ export class CollectionMetadataService extends BaseService {
       adapter,
       slug,
       tableName: collection.tableName,
+      keepsTable: keeps.has(`${collection.tableName}_locales`),
     });
   }
 
@@ -2229,7 +2290,7 @@ export class CollectionMetadataService extends BaseService {
    * committed.
    */
   private async removeTogether(
-    ordered: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
+    ordered: readonly RemovedCollection[],
     confirmedEntries: readonly ConfirmedEntries[] | undefined
   ): Promise<void> {
     const deps = this.saveDeps();
@@ -2278,7 +2339,7 @@ export class CollectionMetadataService extends BaseService {
    * have committed part of it.
    */
   private async removeRegistered(
-    ordered: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
+    ordered: readonly RemovedCollection[],
     drops: readonly string[],
     confirmedEntries: readonly ConfirmedEntries[] | undefined
   ): Promise<Map<string, UnregisteredCollectionRow>> {
@@ -2373,12 +2434,8 @@ export class CollectionMetadataService extends BaseService {
                 ddlStarted = true;
               }
             );
-            for (const { slug, collection } of ordered) {
-              await this.tearDownStoredWithIt(
-                slug,
-                collection,
-                teardownAdapter
-              );
+            for (const removed of ordered) {
+              await this.tearDownStoredWithIt(removed, teardownAdapter);
             }
             for (const statement of drops) {
               ddlStarted = true;
@@ -2424,7 +2481,7 @@ export class CollectionMetadataService extends BaseService {
    * since the registry rows are gone already.
    */
   private async removeThroughWriter(
-    ordered: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
+    ordered: readonly RemovedCollection[],
     deps: CollectionSaveDeps,
     confirmedEntries: readonly ConfirmedEntries[] | undefined
   ): Promise<void> {
@@ -2436,12 +2493,13 @@ export class CollectionMetadataService extends BaseService {
     // dropping either table first would leave its rows pointing at nothing.
     const junctions = await Promise.all(
       ordered.map(
-        async ({ collection }) =>
+        async ({ collection, keeps }) =>
           (
             await this.collectionService.writerRelations(
               collection.tableName,
               collection.fields ?? [],
-              []
+              [],
+              keeps
             )
           ).junctions
       )
@@ -2463,7 +2521,7 @@ export class CollectionMetadataService extends BaseService {
         }))
       );
     try {
-      for (const [index, { slug, collection }] of ordered.entries()) {
+      for (const [index, { slug, collection, keeps }] of ordered.entries()) {
         prepared.push(
           await prepareCollectionSave(
             deps,
@@ -2476,6 +2534,7 @@ export class CollectionMetadataService extends BaseService {
                 .map(other => other.slug)
                 .filter(other => other !== slug),
               junctions: index === 0 ? allJunctions : { up: [], down: [] },
+              keepsTables: keeps,
             },
             { historyChecked: true }
           )
@@ -2519,9 +2578,10 @@ export class CollectionMetadataService extends BaseService {
    * ONE file: the durable record `nextly migrate` applies in non-dev/deploy
    * flows, and one file is applied in exactly the order development runs it.
    */
-  private dropMigrationFor(
-    ordered: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>
-  ): { migrationSQL: string; migrationFileName: string } {
+  private dropMigrationFor(ordered: readonly RemovedCollection[]): {
+    migrationSQL: string;
+    migrationFileName: string;
+  } {
     // With the fields, so the collections' own many-to-many junctions go too.
     // A single collection's file is the one its delete has always written.
     const [only] = ordered;
@@ -2529,14 +2589,16 @@ export class CollectionMetadataService extends BaseService {
       ? this.collectionService.generateDropTableMigration(
           only.slug,
           only.collection.tableName,
-          only.collection.fields ?? []
+          only.collection.fields ?? [],
+          only.keeps
         )
       : this.collectionService.generateDropTablesMigration(
           ordered.map(({ slug, collection }) => ({
             collectionName: slug,
             tableName: collection.tableName,
             fields: collection.fields ?? [],
-          }))
+          })),
+          only.keeps
         );
   }
 
@@ -2603,6 +2665,18 @@ function definitionOfRow(
     labels: row.labels ?? { singular: slug, plural: slug },
     fields: row.fields ?? [],
   };
+}
+
+/** The `tablesLeft` of an answer: those of `tables` a delete left, each with what uses it. */
+function tablesLeftOf(
+  tables: readonly string[],
+  left: ReadonlyMap<string, TableUse>
+): { tablesLeft?: Array<{ table: string; usedBy: TableUse }> } {
+  const tablesLeft = tables.flatMap(table => {
+    const usedBy = left.get(table);
+    return usedBy === undefined ? [] : [{ table, usedBy }];
+  });
+  return tablesLeft.length === 0 ? {} : { tablesLeft };
 }
 
 /** What a bulk delete says it did, for the list to show. */

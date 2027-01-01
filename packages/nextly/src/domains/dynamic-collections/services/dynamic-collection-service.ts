@@ -2113,7 +2113,8 @@ export class DynamicCollectionService extends BaseService {
   generateDropTableMigration(
     collectionName: string,
     tableName: string,
-    fields: FieldDefinition[] = []
+    fields: FieldDefinition[] = [],
+    keeps?: ReadonlySet<string>
   ): {
     migrationSQL: string;
     migrationFileName: string;
@@ -2121,7 +2122,8 @@ export class DynamicCollectionService extends BaseService {
     return this.schemaService.generateDropTableMigration(
       collectionName,
       tableName,
-      fields
+      fields,
+      keeps
     );
   }
 
@@ -2130,26 +2132,30 @@ export class DynamicCollectionService extends BaseService {
    * `oldFields` to `newFields` (`junctionLifecycle`: drops, renames, action
    * changes, creates), and the ones that take them back. A Schema Builder save
    * writes them into its migration file, since the generator `migrate:create`
-   * shares writes no junction table.
+   * shares writes no junction table. A table in `usedElsewhere` is neither
+   * dropped nor made, either way.
    */
   junctionStatements(
     tableName: string,
     oldFields: FieldDefinition[],
     newFields: FieldDefinition[],
-    targetTables?: CollectionTables
+    targetTables?: CollectionTables,
+    usedElsewhere?: ReadonlySet<string>
   ): { up: string[]; down: string[] } {
     return {
       up: this.schemaService.junctionLifecycle(
         tableName,
         oldFields,
         newFields,
-        targetTables
+        targetTables,
+        usedElsewhere
       ),
       down: this.schemaService.junctionLifecycle(
         tableName,
         newFields,
         oldFields,
-        targetTables
+        targetTables,
+        usedElsewhere
       ),
     };
   }
@@ -2161,12 +2167,14 @@ export class DynamicCollectionService extends BaseService {
    * every key and junction naming the table each target is stored in
    * (`collectionTablesBySlug`), so a key or a junction to a collection whose
    * slug was renamed references the table it kept. One reading for every
-   * writer of a save: create, update, the schema dialog and delete.
+   * writer of a save: create, update, the schema dialog and delete. A junction
+   * table in `usedElsewhere` holds another entity's links too, and is left.
    */
   async writerRelations(
     tableName: string,
     oldFields: FieldDefinition[],
-    newFields: FieldDefinition[]
+    newFields: FieldDefinition[],
+    usedElsewhere?: ReadonlySet<string>
   ): Promise<{
     junctions: { up: string[]; down: string[] };
     keys: { before: ForeignKeySpec[]; after: ForeignKeySpec[] };
@@ -2183,7 +2191,8 @@ export class DynamicCollectionService extends BaseService {
       tableName,
       oldFields,
       newFields,
-      targetTables
+      targetTables,
+      usedElsewhere
     );
     // A renamed field-group field's rows moved to its new name, as the push
     // moves them (`associationStatements`); its groups' tables are resolved
@@ -2382,9 +2391,10 @@ export class DynamicCollectionService extends BaseService {
       collectionName: string;
       tableName: string;
       fields?: readonly FieldDefinition[];
-    }>
+    }>,
+    keeps?: ReadonlySet<string>
   ): { migrationSQL: string; migrationFileName: string } {
-    return this.schemaService.generateDropTablesMigration(collections);
+    return this.schemaService.generateDropTablesMigration(collections, keeps);
   }
 
   async registerCollection(

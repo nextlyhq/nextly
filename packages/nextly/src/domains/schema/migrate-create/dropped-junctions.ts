@@ -74,12 +74,15 @@ export function droppedJunctions(args: {
     singles: readonly RemainingEntity[];
   };
   droppedAlready: ReadonlySet<string>;
+  /** Tables the caller found others using, left where they are (`GenerateArgs.keepsTables`). */
+  keepsTables?: ReadonlySet<string>;
   dialect: SupportedDialect;
 }): DroppedJunctions {
   const { dialect, previous, previousEntities } = args;
   if (previousEntities === undefined) return { up: [], down: [] };
   const keyOf = (name: string) => tableNameKey(name, dialect);
   const kept = keptTables(args);
+  for (const table of args.keepsTables ?? []) kept.add(keyOf(table));
   const tables = new Set(previous.tables.map(table => table.name));
   const targets = new Map(
     Object.entries(previousEntities.collections).map(([slug, entry]) => [

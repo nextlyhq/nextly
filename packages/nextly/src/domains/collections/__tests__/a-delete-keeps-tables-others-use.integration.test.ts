@@ -24,12 +24,14 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
 import { NextlyError } from "../../../errors/nextly-error";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import { seedBuilderCollection } from "../../../plugins/__tests__/seed-builder-entity";
 import {
   createTestNextly,
   type TestNextly,
@@ -94,8 +96,16 @@ describeEachDialect("a change leaves a table others use", dialect => {
     body?: unknown
   ) => dispatchCollections({} as ServiceContainer, method, params, body);
 
-  const make = (name: string, fields: readonly Field[]) =>
-    collections("createCollection", {}, { name, label: name, fields });
+  const make = (
+    name: string,
+    fields: readonly Field[],
+    settings: Record<string, unknown> = {}
+  ) =>
+    collections(
+      "createCollection",
+      {},
+      { name, label: name, fields, ...settings }
+    );
 
   /** The Builder's save of a collection's fields, its review confirmed. */
   async function save(
@@ -130,15 +140,16 @@ describeEachDialect("a change leaves a table others use", dialect => {
   }
 
   /**
-   * Gives an entity made with its links in OWN the table NAMED instead, as a site from before such
+   * Gives an entity made with its links in OWN another table instead, NAMED unless said, as a site from before such
    * a save was refused has it. Everything that records the field says so: the registry, the
    * definition file and the migrations' snapshots, which a save and a delete are worked out from.
    */
   async function shareNamed(
     registry: "dynamic_collections" | "dynamic_singles",
-    slug: string
+    slug: string,
+    table = NAMED
   ): Promise<void> {
-    const renamed = (text: string) => text.replaceAll(OWN, NAMED);
+    const renamed = (text: string) => text.replaceAll(OWN, table);
     const [row] = await query<{ fields: unknown }>(
       `SELECT ${q("fields")} AS fields FROM ${q(registry)} WHERE ${q("slug")} = '${slug}'`
     );
@@ -167,6 +178,16 @@ describeEachDialect("a change leaves a table others use", dialect => {
   async function makePagesSharing(): Promise<void> {
     await make(PAGES, [BODY, linksTo(TAGS, "links", OWN)]);
     await shareNamed("dynamic_collections", PAGES);
+  }
+
+  /** The statements of the newest migration file, which a deploy runs as they stand. */
+  async function newestFile(): Promise<string> {
+    const folder = join(basePath, DB.migrationsDir);
+    const newest = (await readdir(folder))
+      .filter(name => name.endsWith(".sql"))
+      .sort()
+      .at(-1);
+    return readFile(join(folder, newest ?? ""), "utf-8");
   }
 
   /** The names of the fields the registry records for a collection. */
@@ -215,7 +236,12 @@ describeEachDialect("a change leaves a table others use", dialect => {
   beforeEach(async () => {
     basePath = await mkdtemp(join(tmpdir(), "nextly-tables-others-use-"));
     vi.stubEnv("NODE_ENV", "development");
-    t = await createTestNextly({ dialect, basePath, db: DB });
+    t = await createTestNextly({
+      dialect,
+      basePath,
+      db: DB,
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+    });
   }, 180_000);
 
   afterEach(async () => {
@@ -453,4 +479,69 @@ describeEachDialect("a change leaves a table others use", dialect => {
       ],
     });
   }, 120_000);
+
+  describe("the file a delete through the Builder writes", () => {
+    /** POSTS, translated, with an entry in two languages' table. */
+    async function makeTranslatedPosts(): Promise<void> {
+      await make(POSTS, [{ ...BODY, localized: true }], { localized: true });
+      await created(POSTS, { title: "Hello", body: "in English" });
+      expect(await rowsIn(`dc_${POSTS}_locales`)).toBe(1);
+    }
+
+    it("does not name a translations table the deleted one's field named", async () => {
+      await make(TAGS, [BODY]);
+      await makeTranslatedPosts();
+      await make(PAGES, [BODY, linksTo(TAGS, "links", OWN)]);
+      await shareNamed("dynamic_collections", PAGES, `dc_${POSTS}_locales`);
+
+      await remove(PAGES);
+
+      const file = await newestFile();
+      expect(file).toContain(`dc_${PAGES}`);
+      expect(file).not.toContain(`dc_${POSTS}_locales`);
+      expect(await rowsIn(`dc_${POSTS}_locales`)).toBe(1);
+    }, 120_000);
+
+    it("does not name a link table of a collection only the registry knows", async () => {
+      await make(TAGS, [BODY]);
+      await seedBuilderCollection(t.adapter as unknown as DrizzleAdapter, {
+        slug: POSTS,
+        fields: [
+          BODY as Field & { type: string },
+          linksTo(TAGS, "links", NAMED) as Field & { type: string },
+        ],
+      });
+      clearRegistryRowCache();
+      const tag = await created(TAGS, { title: "News" });
+      const post = await created(POSTS, { title: "Hello", links: [tag] });
+      await makePagesSharing();
+
+      await remove(PAGES);
+
+      const file = await newestFile();
+      expect(file).toContain(`dc_${PAGES}`);
+      expect(file).not.toContain(NAMED);
+      expect(await linked(POSTS, post)).toEqual([tag]);
+    }, 120_000);
+
+    it("does not name another's own table in place of a translations table", async () => {
+      await makeTranslatedPosts();
+      await make(OTHER, [BODY]);
+      await created(OTHER, { title: "Kept" });
+      const taken = `dc_${POSTS}_locales`;
+      await query(`DROP TABLE ${q(taken)}`);
+      await query(`ALTER TABLE ${q(`dc_${OTHER}`)} RENAME TO ${q(taken)}`);
+      await t.adapter.update(
+        "dynamic_collections",
+        { table_name: taken },
+        { and: [{ column: "slug", op: "=", value: OTHER }] }
+      );
+      clearRegistryRowCache();
+
+      await remove(POSTS);
+
+      expect(await newestFile()).not.toContain(taken);
+      expect(await rowsIn(taken)).toBe(1);
+    }, 120_000);
+  });
 });

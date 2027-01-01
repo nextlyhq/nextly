@@ -1,0 +1,200 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`a migration that removes a collection (mysql) > is written whole where the caller names no table to keep 1`] = `
+"-- Migration: remove_posts
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=dc_posts (or NEXTLY_ACCEPT_DATA_LOSS=dc_posts)
+-- Deletes: table dc_posts_locales, belonging to dc_posts
+-- Deletes: table dc_posts_dc_tags_links, belonging to dc_posts
+-- Deletes: table dc_posts: collection posts is no longer in the config
+-- Entity scope: touched
+-- Settings: posts: removed
+-- Generated at: 2026-01-02T00:00:00.000Z
+-- Dialect: MySQL
+
+-- UP
+DROP TABLE IF EXISTS \`dc_posts_locales\`;
+
+DROP TABLE IF EXISTS \`dc_posts_dc_tags_links\`;
+
+DROP TABLE \`dc_posts\`;
+
+-- DOWN
+CREATE TABLE \`dc_posts\` (
+  \`_changed_at\` timestamp,
+  \`_changed_by_id\` varchar(255),
+  \`_changed_by_kind\` varchar(16),
+  \`_changed_by_principal_kind\` varchar(64),
+  \`_revision\` int NOT NULL DEFAULT 1,
+  \`created_at\` timestamp DEFAULT CURRENT_TIMESTAMP,
+  \`created_by\` varchar(191),
+  \`id\` varchar(36) PRIMARY KEY NOT NULL,
+  \`slug\` varchar(255) COLLATE utf8mb4_0900_bin NOT NULL,
+  \`title\` varchar(255) NOT NULL,
+  \`updated_at\` timestamp DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX \`idx_dc_posts_created_at\` ON \`dc_posts\` (\`created_at\`);
+CREATE INDEX \`idx_dc_posts_created_by\` ON \`dc_posts\` (\`created_by\`);
+CREATE UNIQUE INDEX \`idx_dc_posts_slug\` ON \`dc_posts\` (\`slug\`);
+
+CREATE TABLE IF NOT EXISTS \`dc_posts_locales\` (
+  \`_parent\` VARCHAR(36) NOT NULL,
+  \`_locale\` VARCHAR(20) NOT NULL,
+  \`_updated_at\` DATETIME(3),
+  \`_revision\` int DEFAULT 1 NOT NULL,
+  \`_changed_by_kind\` varchar(16),
+  \`_changed_by_id\` varchar(255),
+  \`_changed_by_principal_kind\` varchar(64),
+  \`_changed_at\` timestamp,
+  \`body\` VARCHAR(255),
+  PRIMARY KEY (\`_parent\`, \`_locale\`),
+  FOREIGN KEY (\`_parent\`) REFERENCES \`dc_posts\` (\`id\`) ON DELETE CASCADE
+);
+
+-- Junction table for many-to-many: posts.links -> tags
+CREATE TABLE IF NOT EXISTS \`dc_posts_dc_tags_links\` (
+  \`id\` varchar(36) PRIMARY KEY NOT NULL,
+  \`posts_id\` varchar(36) NOT NULL,
+  \`tags_id\` varchar(36) NOT NULL,
+  \`created_at\` timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+  CONSTRAINT \`fk_dc_posts_dc_tags_links_posts\` FOREIGN KEY (\`posts_id\`) REFERENCES \`dc_posts\`(\`id\`) ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT \`fk_dc_posts_dc_tags_links_tags\` FOREIGN KEY (\`tags_id\`) REFERENCES \`dc_tags\`(\`id\`) ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT \`uq_dc_posts_dc_tags_links_pair\` UNIQUE (\`posts_id\`, \`tags_id\`),
+  INDEX \`idx_dc_posts_dc_tags_links_posts\` (\`posts_id\`),
+  INDEX \`idx_dc_posts_dc_tags_links_tags\` (\`tags_id\`)
+);
+"
+`;
+
+exports[`a migration that removes a collection (postgresql) > is written whole where the caller names no table to keep 1`] = `
+"-- Migration: remove_posts
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=dc_posts (or NEXTLY_ACCEPT_DATA_LOSS=dc_posts)
+-- Deletes: table dc_posts_locales, belonging to dc_posts
+-- Deletes: table dc_posts_dc_tags_links, belonging to dc_posts
+-- Deletes: table dc_posts: collection posts is no longer in the config
+-- Entity scope: touched
+-- Settings: posts: removed
+-- Generated at: 2026-01-02T00:00:00.000Z
+-- Dialect: PostgreSQL
+
+-- UP
+DROP TABLE IF EXISTS "dc_posts_locales" CASCADE;
+
+DROP TABLE IF EXISTS "dc_posts_dc_tags_links";
+
+DROP TABLE "dc_posts" CASCADE;
+
+-- DOWN
+CREATE TABLE "dc_posts" (
+  "_changed_at" timestamp,
+  "_changed_by_id" text,
+  "_changed_by_kind" varchar,
+  "_changed_by_principal_kind" varchar,
+  "_revision" int4 NOT NULL DEFAULT 1,
+  "created_at" timestamp DEFAULT now(),
+  "created_by" text,
+  "id" text PRIMARY KEY NOT NULL,
+  "slug" text NOT NULL,
+  "title" text NOT NULL,
+  "updated_at" timestamp DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_created_at" ON "dc_posts" ("created_at");
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_created_by" ON "dc_posts" ("created_by");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_dc_posts_slug" ON "dc_posts" ("slug");
+
+CREATE TABLE IF NOT EXISTS "dc_posts_locales" (
+  "_parent" TEXT NOT NULL,
+  "_locale" VARCHAR(20) NOT NULL,
+  "_updated_at" TIMESTAMPTZ,
+  "_revision" int4 DEFAULT 1 NOT NULL,
+  "_changed_by_kind" varchar(16),
+  "_changed_by_id" text,
+  "_changed_by_principal_kind" varchar(64),
+  "_changed_at" timestamp,
+  "body" TEXT,
+  PRIMARY KEY ("_parent", "_locale"),
+  FOREIGN KEY ("_parent") REFERENCES "dc_posts" ("id") ON DELETE CASCADE
+);
+
+-- Junction table for many-to-many: posts.links -> tags
+CREATE TABLE IF NOT EXISTS "dc_posts_dc_tags_links" (
+  "id" text PRIMARY KEY NOT NULL,
+  "posts_id" text NOT NULL,
+  "tags_id" text NOT NULL,
+  "created_at" timestamp DEFAULT now() NOT NULL,
+  CONSTRAINT "fk_dc_posts_dc_tags_links_posts" FOREIGN KEY ("posts_id") REFERENCES "dc_posts"("id") ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT "fk_dc_posts_dc_tags_links_tags" FOREIGN KEY ("tags_id") REFERENCES "dc_tags"("id") ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT "uq_dc_posts_dc_tags_links_pair" UNIQUE ("posts_id", "tags_id")
+);
+
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_dc_tags_links_posts" ON "dc_posts_dc_tags_links"("posts_id");
+
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_dc_tags_links_tags" ON "dc_posts_dc_tags_links"("tags_id");
+"
+`;
+
+exports[`a migration that removes a collection (sqlite) > is written whole where the caller names no table to keep 1`] = `
+"-- Migration: remove_posts
+-- Destructive: this migration deletes data. nextly migrate needs consent: --accept-data-loss=dc_posts (or NEXTLY_ACCEPT_DATA_LOSS=dc_posts)
+-- Deletes: table dc_posts_locales, belonging to dc_posts
+-- Deletes: table dc_posts_dc_tags_links, belonging to dc_posts
+-- Deletes: table dc_posts: collection posts is no longer in the config
+-- Entity scope: touched
+-- Settings: posts: removed
+-- Generated at: 2026-01-02T00:00:00.000Z
+-- Dialect: SQLite
+
+-- UP
+DROP TABLE IF EXISTS "dc_posts_locales";
+
+DROP TABLE IF EXISTS "dc_posts_dc_tags_links";
+
+DROP TABLE "dc_posts";
+
+-- DOWN
+CREATE TABLE "dc_posts" (
+  "_changed_at" integer,
+  "_changed_by_id" text,
+  "_changed_by_kind" text,
+  "_changed_by_principal_kind" text,
+  "_revision" integer NOT NULL DEFAULT 1,
+  "created_at" integer DEFAULT (strftime('%s', 'now')),
+  "created_by" text,
+  "id" text PRIMARY KEY NOT NULL,
+  "slug" text NOT NULL,
+  "title" text NOT NULL,
+  "updated_at" integer DEFAULT (strftime('%s', 'now'))
+);
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_created_at" ON "dc_posts" ("created_at");
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_created_by" ON "dc_posts" ("created_by");
+CREATE UNIQUE INDEX IF NOT EXISTS "idx_dc_posts_slug" ON "dc_posts" ("slug");
+
+CREATE TABLE IF NOT EXISTS "dc_posts_locales" (
+  "_parent" TEXT NOT NULL,
+  "_locale" VARCHAR(20) NOT NULL,
+  "_updated_at" INTEGER,
+  "_revision" integer DEFAULT 1 NOT NULL,
+  "_changed_by_kind" text,
+  "_changed_by_id" text,
+  "_changed_by_principal_kind" text,
+  "_changed_at" integer,
+  "body" TEXT,
+  PRIMARY KEY ("_parent", "_locale"),
+  FOREIGN KEY ("_parent") REFERENCES "dc_posts" ("id") ON DELETE CASCADE
+);
+
+-- Junction table for many-to-many: posts.links -> tags
+CREATE TABLE IF NOT EXISTS "dc_posts_dc_tags_links" (
+  "id" text PRIMARY KEY NOT NULL,
+  "posts_id" text NOT NULL,
+  "tags_id" text NOT NULL,
+  "created_at" integer DEFAULT (strftime('%s', 'now')) NOT NULL,
+  CONSTRAINT "fk_dc_posts_dc_tags_links_posts" FOREIGN KEY ("posts_id") REFERENCES "dc_posts"("id") ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT "fk_dc_posts_dc_tags_links_tags" FOREIGN KEY ("tags_id") REFERENCES "dc_tags"("id") ON DELETE CASCADE ON UPDATE NO ACTION,
+  CONSTRAINT "uq_dc_posts_dc_tags_links_pair" UNIQUE ("posts_id", "tags_id")
+);
+
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_dc_tags_links_posts" ON "dc_posts_dc_tags_links"("posts_id");
+
+CREATE INDEX IF NOT EXISTS "idx_dc_posts_dc_tags_links_tags" ON "dc_posts_dc_tags_links"("tags_id");
+"
+`;

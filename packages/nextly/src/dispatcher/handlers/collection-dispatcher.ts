@@ -167,6 +167,7 @@ import { entryWithStored } from "../helpers/entry-with-stored";
 import {
   movesRefusedFirst,
   readableOwners,
+  tablesLeftForReader,
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
@@ -1055,13 +1056,16 @@ const COLLECTIONS_METHODS: Record<
         ...(confirmedEntries === undefined ? {} : { confirmedEntries }),
       };
       const result = await svc.deleteCollection(request);
-      const collection = unwrapServiceResult(result, {
-        slug: p.collectionName,
+      const { tablesLeft, ...deleted } = unwrapServiceResult<{
+        deleted: boolean;
+        tablesLeft?: Parameters<typeof tablesLeftForReader>[0];
+      }>(result, { slug: p.collectionName });
+      return respondMutation(result.message ?? "Collection deleted.", {
+        ...deleted,
+        ...(tablesLeft === undefined
+          ? {}
+          : { tablesLeft: await tablesLeftForReader(tablesLeft) }),
       });
-      return respondMutation(
-        result.message ?? "Collection deleted.",
-        collection
-      );
     },
   },
   // Deletes those of the named collections that can go, in one operation, and
@@ -1074,14 +1078,19 @@ const COLLECTIONS_METHODS: Record<
   bulkDeleteCollections: {
     execute: async (svc, _p, body) => {
       const asked = parseQueryParam(BulkDeleteBody, body);
+      const readable = await readableOwners();
       const result = await svc.deleteCollectionsThatCanGo({
         ...asked,
         // What the answer may name: a collection this person may not read is
         // neither named nor told apart from one that is not there.
-        readable: await readableOwners(),
+        readable,
       });
       const { deleted, notDeleted } = unwrapServiceResult<{
-        deleted: { id: string; slug: string }[];
+        deleted: {
+          id: string;
+          slug: string;
+          tablesLeft?: Parameters<typeof tablesLeftForReader>[0];
+        }[];
         notDeleted: {
           id: string;
           slug: string;
@@ -1090,7 +1099,17 @@ const COLLECTIONS_METHODS: Record<
           message: string;
         }[];
       }>(result);
-      return respondBulk(result.message, deleted, notDeleted);
+      const items = await Promise.all(
+        deleted.map(async ({ tablesLeft, ...item }) =>
+          tablesLeft === undefined
+            ? item
+            : {
+                ...item,
+                tablesLeft: await tablesLeftForReader(tablesLeft, readable),
+              }
+        )
+      );
+      return respondBulk(result.message, items, notDeleted);
     },
   },
   // What deleting a collection takes with it besides its own entries, by the

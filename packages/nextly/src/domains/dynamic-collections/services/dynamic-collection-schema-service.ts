@@ -3352,14 +3352,16 @@ ${allColumnDefs.join(",\n")}
   generateDropTableMigration(
     collectionName: string,
     tableName: string,
-    fields: FieldDefinition[] = []
+    fields: FieldDefinition[] = [],
+    keeps?: ReadonlySet<string>
   ): {
     migrationSQL: string;
     migrationFileName: string;
   } {
-    return this.generateDropTablesMigration([
-      { collectionName, tableName, fields },
-    ]);
+    return this.generateDropTablesMigration(
+      [{ collectionName, tableName, fields }],
+      keeps
+    );
   }
 
   /**
@@ -3373,13 +3375,17 @@ ${allColumnDefs.join(",\n")}
    * those. One file rather than one per collection, so the sequence a
    * database receives when the file is applied is the sequence development
    * ran, whatever order files are read in.
+   *
+   * A translations or junction table in `keeps` is used by something that
+   * stays, and the file does not name it.
    */
   generateDropTablesMigration(
     collections: ReadonlyArray<{
       collectionName: string;
       tableName: string;
       fields?: readonly FieldDefinition[];
-    }>
+    }>,
+    keeps: ReadonlySet<string> = new Set()
   ): {
     migrationSQL: string;
     migrationFileName: string;
@@ -3390,9 +3396,11 @@ ${allColumnDefs.join(",\n")}
     // goes. Named by `junctionTablesOf`, the list the check before a delete
     // reads, so both name the same tables.
     const junctions = collections.flatMap(collection =>
-      junctionTablesOf(collection.tableName, collection.fields ?? []).map(
-        junction => `DROP TABLE IF EXISTS ${this.quoteIdentifier(junction)};`
-      )
+      junctionTablesOf(collection.tableName, collection.fields ?? [])
+        .filter(junction => !keeps.has(junction))
+        .map(
+          junction => `DROP TABLE IF EXISTS ${this.quoteIdentifier(junction)};`
+        )
     );
 
     const tables = collections.flatMap(({ tableName }) => [
@@ -3402,7 +3410,11 @@ ${allColumnDefs.join(",\n")}
       // table. IF EXISTS keeps this a no-op for collections that were never
       // localized, and for the API delete path that already tore it down
       // in-process.
-      `DROP TABLE IF EXISTS ${this.quoteIdentifier(`${tableName}_locales`)};`,
+      ...(keeps.has(`${tableName}_locales`)
+        ? []
+        : [
+            `DROP TABLE IF EXISTS ${this.quoteIdentifier(`${tableName}_locales`)};`,
+          ]),
       // SQLite doesn't support CASCADE on DROP TABLE
       this.dialect === "sqlite"
         ? `DROP TABLE IF EXISTS ${this.quoteIdentifier(tableName)};`
@@ -3678,12 +3690,16 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
    * localization split that hands the column diff its shared subset has
    * nothing to say about it — the create path builds junctions from every
    * field for the same reason.
+   *
+   * A table in `usedElsewhere` holds another entity's links too, so it is
+   * neither dropped nor made here: it stands, and stays, for that entity.
    */
   junctionLifecycle(
     tableName: string,
     oldFields: FieldDefinition[],
     newFields: FieldDefinition[],
-    targetTables?: CollectionTables
+    targetTables?: CollectionTables,
+    usedElsewhere: ReadonlySet<string> = new Set()
   ): string[] {
     const before = this.junctionTables(tableName, oldFields, targetTables);
     const after = this.junctionTables(tableName, newFields, targetTables);
@@ -3699,7 +3715,7 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
       ...this.junctionDrops(
         before,
         after,
-        new Set(moved.map(m => m.from.table))
+        new Set([...moved.map(m => m.from.table), ...usedElsewhere])
       ),
       ...carries.flatMap(({ from, to }) =>
         this.renameJunctionStatements(from, to)
@@ -3714,7 +3730,7 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
         tableName,
         before,
         after,
-        new Set(moved.map(m => m.to.table)),
+        new Set([...moved.map(m => m.to.table), ...usedElsewhere]),
         targetTables
       ),
     ];

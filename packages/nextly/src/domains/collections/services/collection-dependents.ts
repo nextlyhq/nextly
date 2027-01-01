@@ -60,6 +60,7 @@ import {
   type LiveKeyInto,
 } from "../../schema/ownership/dependent-elements";
 import { ELEMENT_NOUNS } from "../../schema/ownership/owner-registry";
+import { usedByOthers } from "../../schema/ownership/table-uses";
 import { parseJsonIfString } from "../../singles/services/single-utils";
 
 /** The kinds of entity that hold fields, and that a delete removes. */
@@ -445,8 +446,17 @@ export async function findEntityDependents(
   // tables and fields of entities deleted with it, go together.
   const goingToo = fieldsGoingWith(entities, options);
 
+  // What stays can use a translations or link table of one that goes, which the
+  // delete then leaves (`usedByOthers`): what depends on it is no reason to
+  // refuse. Asked of the owners whose tables are known.
+  const staying = records.owners.filter(
+    owner =>
+      owner.table !== undefined &&
+      !goingToo.has(entityKey(owner.entityType, owner.entitySlug))
+  );
   for (const entity of entities) {
-    const own = new Set(entity.tables);
+    const left = usedByOthers(entity.tables.slice(1), staying);
+    const own = new Set(entity.tables.filter(table => !left.has(table)));
     const kind = kindOf(entity);
     const dependents: EntityDependents = {
       kind,

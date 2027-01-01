@@ -350,6 +350,11 @@ export interface CollectionSave {
    */
   junctions?: { up: readonly string[]; down: readonly string[] };
   /**
+   * For a delete: the translations and link tables it leaves, since something
+   * else uses them. The file does not name them.
+   */
+  keepsTables?: ReadonlySet<string>;
+  /**
    * The collection's relationship foreign keys before the save and after it
    * (`DynamicCollectionService.relationshipForeignKeys`), which the column
    * mapping does not describe: a table the save creates is declared with
@@ -3542,6 +3547,9 @@ async function generateFor(
     ...(args.tablesAsTheyStand === undefined
       ? {}
       : { tablesAsTheyStand: args.tablesAsTheyStand }),
+    ...(args.save.keepsTables === undefined
+      ? {}
+      : { keepsTables: args.save.keepsTables }),
     ...(args.appended === undefined
       ? {}
       : { appendedStatements: args.appended }),

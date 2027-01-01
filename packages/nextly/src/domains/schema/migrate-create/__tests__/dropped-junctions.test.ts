@@ -126,6 +126,10 @@ describe("a removed entity's many-to-many tables", () => {
       { droppedAlready: new Set(["dc_events_dc_people_people"]) },
     ],
     [
+      "the caller found something else using it",
+      { keepsTables: new Set(["dc_events_dc_people_people"]) },
+    ],
+    [
       "a remaining collection's field names it too, in another case on MySQL",
       {
         dialect: "mysql",

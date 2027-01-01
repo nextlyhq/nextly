@@ -85,6 +85,8 @@ export function droppedTranslations(args: {
   operations: readonly Operation[];
   previous: NextlySchemaSnapshot;
   previousEntities: EntitySettingsRecord | undefined;
+  /** Tables the caller found others using, left where they are (`GenerateArgs.keepsTables`). */
+  keepsTables?: ReadonlySet<string>;
   dialect: SupportedDialect;
   defaultLocale: string;
 }): DroppedTranslations {
@@ -98,6 +100,7 @@ export function droppedTranslations(args: {
   for (const table of new Set(dropped)) {
     const main = tables.get(table);
     if (main?.localized !== true) continue;
+    if (args.keepsTables?.has(companionTableOf(table)) === true) continue;
     const quoted = quoteIdent(companionTableOf(table), dialect);
     up.push({
       table,

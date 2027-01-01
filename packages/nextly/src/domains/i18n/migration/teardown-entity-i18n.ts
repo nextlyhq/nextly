@@ -77,6 +77,13 @@ export interface TeardownEntityI18nArgsBase {
    * `deriveCompanionSpec`.
    */
   tableName: string;
+
+  /**
+   * Whether `<tableName>_locales` stays, since it is another entity's by right: its own table, or
+   * the one a field of it keeps its links in. What the shared tables hold for this entity goes
+   * either way.
+   */
+  keepsTable?: boolean;
 }
 
 export type TeardownEntityI18nArgs = TeardownEntityI18nArgsBase &
@@ -189,11 +196,14 @@ export async function teardownEntityI18n(
   const { adapter, slug, tableName } = args;
   // Known exactly when the slug is: the identity type offers both or neither.
   const kind = args.slug === null ? undefined : args.kind;
-  const companionDropped = await dropTranslationsTable(
-    adapter,
-    tableName,
-    "the localization teardown"
-  );
+  const companionDropped =
+    args.keepsTable === true
+      ? false
+      : await dropTranslationsTable(
+          adapter,
+          tableName,
+          "the localization teardown"
+        );
 
   // A null slug means the caller could not identify the entity (the catalog sweep), and every row
   // outside the translations table is keyed by kind and slug, so there is no safe row set to

@@ -456,6 +456,11 @@ export interface GenerateArgs {
    */
   tablesAsTheyStand?: readonly TableSpec[];
   /**
+   * Translations and link tables of what this migration removes that the caller found something
+   * else using: neither direction names one. It only leaves drops out; absent, none is.
+   */
+  keepsTables?: ReadonlySet<string>;
+  /**
    * Statements the caller adds to the file, which no snapshot describes: a
    * Schema Builder save's many-to-many junction tables, which the snapshot
    * leaves out as every drift check does. Each side says which run before the
@@ -1654,6 +1659,7 @@ export async function generateMigration(
     operations,
     previous: previousSnapshot,
     previousEntities: previous?.data.entities,
+    keepsTables: args.keepsTables,
     dialect: args.dialect,
     defaultLocale: args.defaultLocale ?? "en",
   });
@@ -1675,6 +1681,7 @@ export async function generateMigration(
       singles: requested.singles,
     },
     droppedAlready: tablesDroppedByCaller(args),
+    keepsTables: args.keepsTables,
     dialect: args.dialect,
   });
   sqlStatements.splice(

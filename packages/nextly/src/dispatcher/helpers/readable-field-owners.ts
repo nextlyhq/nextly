@@ -18,6 +18,7 @@ import {
 } from "../../domains/schema/field-moves/check-move";
 import type { FieldGroupMoves } from "../../domains/schema/field-moves/held-field-groups";
 import type { RefusedMove } from "../../domains/schema/field-moves/moves-road";
+import type { TableUse } from "../../domains/schema/ownership/table-uses";
 import { NextlyError } from "../../errors";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
 import { readableSlugsOfKind } from "../../services/lib/readable-slug-allowlist";
@@ -74,6 +75,37 @@ export async function readableOwners(): Promise<ReadableOwnerSlugs> {
     readableOwnerSlugs(caller, "single"),
   ]);
   return { collection, single };
+}
+
+/** A table a delete left, with what uses it, or null where the reader may not know of that. */
+export interface TableLeft {
+  table: string;
+  usedBy: { kind: string; slug: string; field?: string } | null;
+}
+
+/**
+ * The tables a delete left as its answer names them to this request's reader: what uses one is
+ * named only where they may read it. The delete is done by then, so a reader whose lists cannot be
+ * read is told of the tables alone rather than of a failure.
+ */
+export async function tablesLeftForReader(
+  tablesLeft: ReadonlyArray<{ table: string; usedBy: TableUse }>,
+  /** What the reader may read, where the caller has asked already. */
+  known?: ReadableOwnerSlugs
+): Promise<TableLeft[]> {
+  const [{ isReadableBy }, readable] = await Promise.all([
+    import("../../domains/collections/services/collection-dependents"),
+    known ?? readableOwners().catch(() => ({ collection: [], single: [] })),
+  ]);
+  return tablesLeft.map(({ table, usedBy }) => {
+    const { entityType: kind, entitySlug: slug, field } = usedBy;
+    return {
+      table,
+      usedBy: isReadableBy(usedBy, readable)
+        ? { kind, slug, ...(field === undefined ? {} : { field }) }
+        : null,
+    };
+  });
 }
 
 /**

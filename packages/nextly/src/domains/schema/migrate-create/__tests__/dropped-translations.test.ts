@@ -61,6 +61,27 @@ describe("the translations table of a dropped table", () => {
     }
   });
 
+  it("is left, and not made again, where the caller found something else using it", () => {
+    const dropped = (keepsTables?: ReadonlySet<string>) =>
+      droppedTranslations({
+        operations: dropping("dc_notes"),
+        previous: snapshotOf(["body"]),
+        previousEntities: recordOf([
+          { name: "body", type: "text", localized: true },
+        ]),
+        ...(keepsTables === undefined ? {} : { keepsTables }),
+        dialect: "sqlite",
+        defaultLocale: "en",
+      });
+
+    expect(dropped(new Set(["dc_notes_locales"]))).toEqual({
+      up: [],
+      down: [],
+    });
+    // Another table's being kept says nothing of this one.
+    expect(dropped(new Set(["dc_plain_locales"]))).toEqual(dropped());
+  });
+
   it("makes it again in the DOWN with the columns the snapshot recorded", () => {
     const { down } = droppedTranslations({
       operations: dropping("dc_notes"),
