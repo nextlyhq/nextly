@@ -51,7 +51,9 @@ export async function tablesPruneKeeps({
   orphans,
   strays,
 }: {
-  adapter: SharedCompanionsAdapter;
+  adapter: SharedCompanionsAdapter & {
+    tableExists(table: string): Promise<boolean>;
+  };
   logger: Pick<Logger, "warn">;
   orphans: readonly Orphan[];
   strays: readonly string[];
