@@ -3,7 +3,9 @@
  * something still registered stores in, and with them what they point at.
  *
  * A prune finds a collection's translations table by name, and a collection can keep its own entries
- * under such a name. That table stays. Where it has a foreign key into an orphan's table, the orphan
+ * under such a name. That table stays. So does an orphan whose own table is another's too, as its
+ * translations table for one: a database from before such a pair was refused can hold it. Where a
+ * table that stays has a foreign key into an orphan's table, the orphan
  * stays too, registry row and all: its table can't go without cutting the key, and a table no row
  * names would be nobody's. A prune refuses for none of this; it drops the rest and names what it
  * left.
@@ -17,6 +19,7 @@ import {
 } from "../../domains/schema/migrate/entity-coverage";
 import {
   judgeSharedCompanions,
+  ownTablesOthersUse,
   type SharedCompanionsAdapter,
 } from "../../domains/schema/ownership/shared-companions";
 import { readReferencingTables } from "../../domains/schema/pipeline/live-table-facts";
@@ -78,6 +81,19 @@ export async function tablesPruneKeeps({
   for (const [table, { entitySlug }] of stays) {
     if (await adapter.tableExists(table)) {
       tables.push({ table, because: `used by ${entitySlug}` });
+    }
+  }
+  // An orphan's own table can be another's too, and then the orphan stays with it.
+  const own = await ownTablesOthersUse({ adapter, logger, going: orphans });
+  for (const { slug, tableName } of orphans) {
+    const found = own.get(tableName);
+    if (found === undefined) continue;
+    held.add(slug);
+    if (!stays.has(tableName)) {
+      tables.push({
+        table: tableName,
+        because: `used by ${found.use.entitySlug}`,
+      });
     }
   }
   if (tables.length === 0) return { tables, orphans: held };

@@ -403,11 +403,11 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
     .filter(t => !liveTables.has(companionMainTable(t)));
 
   // A table only named like a companion, which something registered stores in, is none of these.
-  // Asked only where there is one the prune would drop.
-  const named =
-    strays.length > 0 ||
-    found.some(({ tableName }) => liveTables.has(`${tableName}_locales`));
-  const left = named ? await args.keeps?.(found, strays) : undefined;
+  // Nor is an orphan's own table its alone in every database. Asked where there is one to drop.
+  const left =
+    found.length + strays.length === 0
+      ? undefined
+      : await args.keeps?.(found, strays);
   const keptTables = left?.tables ?? [];
   const keeps = new Set(keptTables.map(({ table }) => table));
   const orphans = found.filter(({ slug }) => left?.orphans.has(slug) !== true);

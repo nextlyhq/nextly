@@ -15,13 +15,64 @@ import type {
 } from "../../collections/services/collection-dependents";
 import type { IdentifierCase } from "../utils/resolve-catalog-name";
 
-import type { SharedCompanions, TableUse } from "./table-uses";
+import type { FoundUse, SharedCompanions, TableUse } from "./table-uses";
 
 /** What the question is asked through: the database, or a delete's transaction on it. */
 export type SharedCompanionsAdapter = DependentsAdapter & {
   dialect: SupportedDialect;
   getDrizzle<T = unknown>(): T;
 };
+
+/** What a judgement of shared tables asks of the database: what is registered, and how tables look. */
+async function recordsOf(
+  adapter: SharedCompanionsAdapter,
+  logger: Pick<Logger, "warn">
+) {
+  // Loaded when a delete runs: everything that holds one would load every registry's readers.
+  const [
+    { tableIdentifierCase },
+    { readFieldOwners },
+    { introspectLiveSnapshot },
+  ] = await Promise.all([
+    import("../migrate/entity-coverage"),
+    import("../../collections/services/collection-dependents"),
+    import("../pipeline/diff/introspect-live"),
+  ]);
+  const db: unknown = adapter.getDrizzle();
+  const { dialect } = adapter;
+  return {
+    identifierCase: await tableIdentifierCase(db, dialect),
+    /** Everything registered but `gone`. */
+    othersThan: async (
+      gone: readonly Pick<FieldOwner, "entityType" | "entitySlug">[]
+    ) =>
+      (await readFieldOwners(adapter)).filter(
+        owner =>
+          !gone.some(
+            each =>
+              each.entityType === owner.entityType &&
+              each.entitySlug === owner.entitySlug
+          )
+      ),
+    columnsOf: async (tables: readonly string[]) => {
+      try {
+        const live = await introspectLiveSnapshot(db, dialect, [...tables]);
+        return new Map(
+          live.tables.map(table => [
+            table.name,
+            table.columns.map(column => column.name),
+          ])
+        );
+      } catch (error) {
+        // Not known, so each table stays.
+        logger.warn(
+          `The columns of ${tables.join(", ")} could not be read, so a delete leaves ${tables.length === 1 ? "it" : "them"}: ${error instanceof Error ? error.message : String(error)}`
+        );
+        return new Map<string, string[]>();
+      }
+    },
+  };
+}
 
 /**
  * What becomes of the translations and link tables of the entities `going` that something outside
@@ -37,48 +88,41 @@ export async function judgeSharedCompanions({
   going: ReadonlyArray<FieldOwner & { readonly table: string }>;
   logger: Pick<Logger, "warn">;
 }): Promise<SharedCompanions> {
-  // Loaded when a delete runs: everything that holds one would load every registry's readers.
-  const [
-    { judgeCompanions },
-    { tableIdentifierCase },
-    { readFieldOwners },
-    { introspectLiveSnapshot },
-  ] = await Promise.all([
-    import("./table-uses"),
-    import("../migrate/entity-coverage"),
-    import("../../collections/services/collection-dependents"),
-    import("../pipeline/diff/introspect-live"),
-  ]);
-  const db: unknown = adapter.getDrizzle();
-  const { dialect } = adapter;
-  const identifierCase = await tableIdentifierCase(db, dialect);
-  const goes = (owner: FieldOwner) =>
-    going.some(
-      each =>
-        each.entityType === owner.entityType &&
-        each.entitySlug === owner.entitySlug
-    );
+  const { judgeCompanions } = await import("./table-uses");
+  const { identifierCase, othersThan, columnsOf } = await recordsOf(
+    adapter,
+    logger
+  );
   return judgeCompanions({
     going,
-    others: (await readFieldOwners(adapter)).filter(owner => !goes(owner)),
+    others: await othersThan(going),
     identifierCase,
-    columnsOf: async tables => {
-      try {
-        const live = await introspectLiveSnapshot(db, dialect, [...tables]);
-        return new Map(
-          live.tables.map(table => [
-            table.name,
-            table.columns.map(column => column.name),
-          ])
-        );
-      } catch (error) {
-        // Not known, so each table stays.
-        logger.warn(
-          `The columns of ${tables.join(", ")} could not be read, so a delete leaves ${tables.length === 1 ? "it" : "them"}: ${error instanceof Error ? error.message : String(error)}`
-        );
-        return new Map();
-      }
-    },
+    columnsOf,
+  });
+}
+
+/** Which of the collections `going` have an own table that something else really uses, by table. */
+export async function ownTablesOthersUse({
+  adapter,
+  going,
+  logger,
+}: {
+  adapter: SharedCompanionsAdapter;
+  going: readonly { slug: string; tableName: string }[];
+  logger: Pick<Logger, "warn">;
+}): Promise<ReadonlyMap<string, FoundUse>> {
+  const { ownTablesInUse } = await import("./table-uses");
+  const { identifierCase, othersThan, columnsOf } = await recordsOf(
+    adapter,
+    logger
+  );
+  return ownTablesInUse({
+    tables: going.map(({ tableName }) => tableName),
+    others: await othersThan(
+      going.map(({ slug }) => ({ entityType: "collection", entitySlug: slug }))
+    ),
+    identifierCase,
+    columnsOf,
   });
 }
 

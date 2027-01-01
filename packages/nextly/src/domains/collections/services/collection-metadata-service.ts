@@ -1957,6 +1957,14 @@ export class CollectionMetadataService extends BaseService {
             confirmedEntries,
             this.dialect
           ),
+        ownTablesInUse: collections =>
+          this.ownTablesInUse(
+            collections.map(({ slug, row }) => ({
+              slug,
+              tableName: row.tableName,
+            })),
+            readable
+          ),
         ...(readable === undefined ? {} : { readable }),
       });
       const { shared, left } = await this.removeThoseGoing(
@@ -2213,6 +2221,15 @@ export class CollectionMetadataService extends BaseService {
           Promise.resolve(getActiveExtensionSchema(this.dialect))
         )
       );
+      const [inUse] = (
+        await this.ownTablesInUse(
+          slugs.map((slug, index) => ({
+            slug,
+            tableName: collections[index].tableName,
+          }))
+        )
+      ).values();
+      if (inUse !== undefined) throw inUse;
 
       const { shared, stopped } = await this.removeJudged(
         slugs.map((slug, index) => ({ slug, collection: collections[index] })),
@@ -2285,6 +2302,36 @@ export class CollectionMetadataService extends BaseService {
     }));
     const stopped = await this.removeTogether(ordered, confirmedEntries);
     return { shared, ...(stopped === undefined ? {} : { stopped }) };
+  }
+
+  /**
+   * Why each of `going` whose own table something outside them really stores in too can't be
+   * deleted, by its slug: the table would go with what the other keeps in it.
+   */
+  private async ownTablesInUse(
+    going: readonly { slug: string; tableName: string }[],
+    readable?: ReadableOwnerSlugs
+  ): Promise<ReadonlyMap<string, NextlyError>> {
+    const [{ ownTablesOthersUse }, { ownTableInUseRefusal }] =
+      await Promise.all([
+        import("../../schema/ownership/shared-companions"),
+        import("./own-table-in-use"),
+      ]);
+    const inUse = await ownTablesOthersUse({
+      adapter: this.adapter,
+      logger: this.logger,
+      going,
+    });
+    const refusals = new Map<string, NextlyError>();
+    for (const { slug, tableName } of going) {
+      const found = inUse.get(tableName);
+      if (found === undefined) continue;
+      refusals.set(
+        slug,
+        await ownTableInUseRefusal(slug, tableName, found, readable)
+      );
+    }
+    return refusals;
   }
 
   /** What becomes of the tables of the collections `going` that something else names too. */

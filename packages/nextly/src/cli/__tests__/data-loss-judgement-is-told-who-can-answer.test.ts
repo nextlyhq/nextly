@@ -52,6 +52,8 @@ const adapter = vi.hoisted(() => ({
   getDrizzle: () => ({}),
   setTableResolver: () => {},
   listTables: () => Promise.resolve(["dc_nw_old"]),
+  // Nothing is registered that could use a table a prune drops.
+  select: () => Promise.resolve([]),
   // Every table but `nextly_meta`, so no registry record is read from the
   // handle above, which holds none.
   tableExists: (table: string) => Promise.resolve(table !== "nextly_meta"),

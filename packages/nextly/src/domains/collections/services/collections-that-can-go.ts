@@ -80,6 +80,13 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
     going: ReadonlyArray<{ slug: string; row: Row }>
   ) => Promise<readonly EntriesMoved[]>;
   /**
+   * Why each of `going` whose own table something outside them stores in too can't go
+   * (`ownTableInUseRefusal`), by its slug.
+   */
+  ownTablesInUse?: (
+    going: ReadonlyArray<{ slug: string; row: Row }>
+  ) => Promise<ReadonlyMap<string, NextlyError>>;
+  /**
    * What the person deleting may know of. A collection they may not read is
    * answered as one that is not there, and a use by one is counted, not named.
    */
@@ -120,11 +127,16 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
       })),
       args.sources
     );
-    if (used.size === 0) break;
+    const taken =
+      (await args.ownTablesInUse?.(
+        going.map(({ chosen: { slug }, row }) => ({ slug, row }))
+      )) ?? new Map<string, NextlyError>();
+    if (used.size === 0 && taken.size === 0) break;
     for (const [slug, dependents] of used) {
       reasons.set(slug, dependentsRefusalOf(slug, dependents, readable));
     }
-    going = going.filter(({ chosen }) => !used.has(chosen.slug));
+    for (const [slug, reason] of taken) reasons.set(slug, reason);
+    going = going.filter(({ chosen }) => !reasons.has(chosen.slug));
   }
   return {
     going,

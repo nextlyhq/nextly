@@ -15,7 +15,10 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 
 import { NextlyError } from "../../../errors/nextly-error";
-import type { FieldOwner } from "../../collections/services/collection-dependents";
+import type {
+  FieldOwner,
+  ReadableOwnerSlugs,
+} from "../../collections/services/collection-dependents";
 import type { LinkTable, TableUse } from "../../schema/ownership/table-uses";
 import {
   fieldsStoredOnRow,
@@ -73,15 +76,18 @@ const KIND_WORDS: Record<TableUse["entityType"], string> = {
  * What uses a table, as the person saving may be told: by name only where they may read it, by the
  * decision their own lists are scoped by. Where those lists can't be read, not by name.
  */
-async function describedForReader(use: TableUse): Promise<string> {
+export async function describedForReader(
+  use: TableUse,
+  /** What the person may read, where the caller has asked already. */
+  known?: ReadableOwnerSlugs
+): Promise<string> {
   const [{ readableOwners }, { isReadableBy }] = await Promise.all([
     import("../../../dispatcher/helpers/readable-field-owners"),
     import("../../collections/services/collection-dependents"),
   ]);
-  const readable = await readableOwners().catch(() => ({
-    collection: [],
-    single: [],
-  }));
+  const readable =
+    known ??
+    (await readableOwners().catch(() => ({ collection: [], single: [] })));
   if (!isReadableBy(use, readable)) return "something you can't see";
   const entity = `the ${KIND_WORDS[use.entityType]} "${use.entitySlug}"`;
   return use.field === undefined

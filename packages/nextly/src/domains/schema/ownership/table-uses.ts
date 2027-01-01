@@ -212,6 +212,77 @@ export interface SharedCompanions {
   readonly unclear: ReadonlySet<string>;
 }
 
+/** Each table's columns in the database, a table it can't answer for left out. */
+type ColumnsOf = (
+  tables: readonly string[]
+) => Promise<ReadonlyMap<string, readonly string[]>>;
+
+/**
+ * Whether a table with the columns `has`, in lower case, is what `use` takes it for: a translations
+ * table by its key columns, a link table by the two its field stores in. A link table's columns
+ * differ by the slugs in them, never by case alone.
+ */
+const fitsUse = (
+  { link, translations }: FoundUse,
+  has: ReadonlySet<string>
+): boolean =>
+  link === undefined
+    ? translations === true &&
+      COMPANION_KEY_COLUMNS.every(column => has.has(column))
+    : [link.source, link.target].every(({ column }) =>
+        has.has(column.toLowerCase())
+      );
+
+/**
+ * Which of `tables`, each an entity's own by its record, something in `others` really uses, with
+ * what does: as its own table too, or for its translations or links where the table has the columns
+ * those need, or where its columns are not known. Only a database from before such a pair was
+ * refused holds one. An entity that has no translations names no table for them.
+ */
+export async function ownTablesInUse(args: {
+  tables: readonly string[];
+  others: readonly FieldOwner[];
+  identifierCase: IdentifierCase;
+  columnsOf: ColumnsOf;
+}): Promise<ReadonlyMap<string, FoundUse>> {
+  const theirs = usesOf(args.others, collectionTables(args.others));
+  const key = tableKeyAmong(
+    [...args.tables, ...theirs.map(({ table }) => table)],
+    args.identifierCase
+  );
+  const named = args.tables.flatMap(table => {
+    const uses = theirs.filter(use => key(use.table) === key(table));
+    return uses.length === 0 ? [] : [{ table, uses }];
+  });
+  if (named.length === 0) return new Map();
+  const live = await args.columnsOf(named.map(({ table }) => table));
+  // The database may answer a name in another case than the one it was asked by.
+  const liveKey = tableKeyAmong(
+    [...named.map(({ table }) => table), ...live.keys()],
+    args.identifierCase
+  );
+  const columns = new Map(
+    [...live].map(([table, names]) => [
+      liveKey(table),
+      new Set(names.map(name => name.toLowerCase())),
+    ])
+  );
+  const inUse = new Map<string, FoundUse>();
+  for (const { table, uses } of named) {
+    const has = columns.get(liveKey(table));
+    const found =
+      has === undefined
+        ? uses[0]
+        : uses.find(
+            use =>
+              (use.link === undefined && use.translations !== true) ||
+              fitsUse(use, has)
+          );
+    if (found !== undefined) inUse.set(table, found);
+  }
+  return inUse;
+}
+
 /**
  * Judges each translations and link table of `going` that something in `others` names too.
  *
@@ -228,9 +299,7 @@ export async function judgeCompanions(args: {
   going: readonly FieldOwner[];
   others: readonly FieldOwner[];
   identifierCase: IdentifierCase;
-  columnsOf: (
-    tables: readonly string[]
-  ) => Promise<ReadonlyMap<string, readonly string[]>>;
+  columnsOf: ColumnsOf;
 }): Promise<SharedCompanions> {
   const slugs = collectionTables([...args.going, ...args.others]);
   const own = usesOf(args.going, slugs);
@@ -277,17 +346,10 @@ export async function judgeCompanions(args: {
   const unclear = new Set<string>();
   for (const { table, spellings, named } of shared.values()) {
     const whole = named.find(({ link }) => link === undefined);
-    // A link table's columns differ by the slugs in them, never by case alone.
     const has = new Set(
       (columnsByKey.get(liveKey(table)) ?? []).map(name => name.toLowerCase())
     );
-    const fits = ({ link, translations }: FoundUse) =>
-      link === undefined
-        ? translations === true &&
-          COMPANION_KEY_COLUMNS.every(column => has.has(column))
-        : [link.source, link.target].every(({ column }) =>
-            has.has(column.toLowerCase())
-          );
+    const fits = (use: FoundUse) => fitsUse(use, has);
     const using = whole ?? named.find(fits);
     if (using !== undefined) {
       for (const each of spellings) stays.set(each, using.use);
