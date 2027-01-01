@@ -39,7 +39,7 @@ Each branch is compared with what both had before it, whichever migration each w
 - on SQLite, a table one branch makes again and the other changes in any way. SQLite changes whether a column may be empty, or its type, by making the table again as that branch knew it, so the other branch's column would be lost with the old table;
 - a field group one branch adds under its earlier `comp_` name while the other moves every field group to its current name.
 
-`nextly migrate:create` refuses to record any of these, in either file order. It names every file of a branch that has more than one, the `_localization_` files written in the same run included: delete them all, since a file left behind was written after one that is gone.
+`nextly migrate:create` refuses to record any of these, in either file order. It names every file of a branch that has more than one, the `_localization_` files written in the same run included: delete them all, since a file left behind was written after one that is gone. `_localization_` files written before August 2026 are not named: look for those whose time stamp is a few milliseconds from the branch's migration.
 
 A project made from a template starts from a snapshot that lists collections and no tables. Where two branches are both written straight from that first migration, nothing says whether they change the same thing, so the merge is refused and the message says why. Branches written from any later migration are compared as above.
 
@@ -55,6 +55,8 @@ nextly migrate
 ```
 
 Do this only where the database already has everything the record's statements do. `migrate:resolve --applied` compares the main tables with the record's snapshot and refuses where they differ, but it does not look at translations tables, at rows, or at SQL added to the file by hand. So first open the file and check each statement it holds: for the case above, that neither `dc_<collection>` nor `dc_<collection>_locales` is in the database any more. Do not pass `--skip-verify`, which turns the comparison off. If a statement has not taken effect, run it by hand first.
+
+Rolling such a record back with `nextly migrate:down` also undoes the changes it repeats, although the other branch's migration stays recorded as applied. Applying the record again with `nextly migrate` puts them back. If you need to go back further, roll back all the migrations in one command with `--step`: a second `migrate:down` can leave the registry with a field whose column is gone. Once the branch the record follows is rolled back too, the next `nextly migrate` stops with [`DATABASE_BEHIND_MIGRATIONS`](/docs/cli/errors/database-behind-migrations).
 
 ## Example
 
