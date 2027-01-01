@@ -26,6 +26,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { planCompanionTypeChange } from "../../domains/i18n/migration/plan-companion-type-change";
 import { prepareCompanionMigrationFile } from "../../domains/i18n/migration/write-migration-file";
+import { asAccountedFor } from "../../domains/schema/migrate/hand-written-history";
 import { blankLineHeader } from "../../domains/schema/migrate/history-line";
 import { settingsOf } from "../../domains/schema/migrate-create/entity-settings";
 import {
@@ -850,6 +851,58 @@ describe("runChecks (F11 PR 4)", () => {
       expect(text).not.toContain("SCHEMA_DRIFT");
       expect(text).not.toContain("dc_notes");
       expect(unwritten).not.toHaveBeenCalled();
+    });
+
+    // The snapshot holds the column and nothing makes it any more: with the configuration and the
+    // newest snapshot agreeing, only a database that runs the folder would tell.
+    it("ends with exit 2 where one a snapshot accounts for was deleted, naming it and the way back", async () => {
+      await historyWith(`ALTER TABLE "dc_posts" ADD COLUMN "slug" text;`);
+      const record = "20260103_120000_001_record_snapshot";
+      const sqlContent = "-- changes nothing";
+      await writeFile(
+        join(migrationsDir, `${record}.sql`),
+        sqlContent,
+        "utf-8"
+      );
+      await writeSnapshot(
+        join(migrationsDir, "meta"),
+        record,
+        POSTS_DESIRED,
+        sqlContent,
+        {},
+        undefined,
+        undefined,
+        { parent: GENERATED, merges: [] },
+        "legacy",
+        {},
+        [],
+        undefined,
+        await asAccountedFor(migrationsDir, [
+          HAND_WRITTEN.replace(/\.sql$/, ""),
+        ])
+      );
+      const check = async () => {
+        const logger = makeLogger();
+        await runChecks({
+          migrationsDir,
+          unwritten: unwrittenOver({ migrationsDir }),
+          dialect: "postgresql",
+          logger: logger as unknown as Parameters<
+            typeof runChecks
+          >[0]["logger"],
+        });
+        return printedText();
+      };
+      // CONTROL: accounted for, and there, it is no finding.
+      expect(await check()).not.toContain("MIGRATION_HISTORY_UNVERIFIABLE");
+
+      await rm(join(migrationsDir, HAND_WRITTEN));
+      const text = await check();
+
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(text).toContain("(MIGRATION_HISTORY_UNVERIFIABLE)");
+      expect(text).toContain(`  ${HAND_WRITTEN}, deleted since ${record}.sql`);
+      expect(text).toContain("Put the migration's files back as they were");
     });
 
     // The positive control for the last two assertions above: without the hand-written

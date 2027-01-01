@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -20,7 +21,13 @@ import { join } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { defineCollection, defineConfig, text } from "../../../config";
+import {
+  defineCollection,
+  defineConfig,
+  group,
+  number,
+  text,
+} from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
 import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
@@ -69,6 +76,23 @@ const postsWith = (fields: string[]) =>
     db: { migrationsDir: "./migrations" },
   } as Parameters<typeof defineConfig>[0]);
 const BASE = postsWith([]);
+
+/** The project with a group per entry of `groups`, each holding its numbers, beside the title. */
+const postsGrouped = (groups: Record<string, string[]>) =>
+  defineConfig({
+    collections: [
+      defineCollection({
+        slug: POSTS,
+        fields: [
+          text({ name: "title" }),
+          ...Object.entries(groups).map(([name, inside]) =>
+            group({ name, fields: inside.map(each => number({ name: each })) })
+          ),
+        ],
+      }),
+    ],
+    db: { migrationsDir: "./migrations" },
+  } as Parameters<typeof defineConfig>[0]);
 
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms));
 
@@ -351,6 +375,165 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.refused, refused.said).toBe(true);
       expect(refused.said).toContain("(MIGRATION_DRIFT)");
       expect(refused.said).toContain(`${POSTS_TABLE}.summary`);
+    }, 120_000);
+
+    // Recorded a second time beside the first record, the check would pass and every database that
+    // runs the three files would be refused: the first record's schema is one they no longer make.
+    it("a migration edited after it was accounted for is not recorded a second time beside the first record", async () => {
+      const file = await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`
+      );
+      expect((await snapshot(postsWith(["summary"]), ["--yes"])).code).toBe(0);
+      const record = fileOf("record_snapshot");
+      const path = join(dir, "migrations", file);
+      writeFileSync(
+        path,
+        readFileSync(path, "utf-8").replace(
+          "-- UP\n",
+          `-- UP\nALTER TABLE ${POSTS_TABLE} ADD COLUMN extra ${textType};\n`
+        )
+      );
+
+      // The configuration and the newest snapshot agree, and neither holds the added column.
+      const checked = await migrateCheck(postsWith(["summary"]), dialect);
+      expect(checked.refused, checked.said).toBe(true);
+
+      const both = postsWith(["summary", "extra"]);
+      const before = sqlFiles();
+      const refused = await snapshot(both, ["--yes"]);
+      expect(refused.code).not.toBe(0);
+      expect(refused.document.errors[0]?.code).toBe(
+        "MIGRATION_HISTORY_UNVERIFIABLE"
+      );
+      expect(refused.document.errors[0]?.cause).toContain(
+        `${file}, edited since ${record}`
+      );
+      expect(refused.document.errors[0]?.next).toContain(
+        `delete \`${record}\``
+      );
+      expect(sqlFiles()).toEqual(before);
+
+      // As it says, where neither was applied: the record deleted, then recorded again.
+      rmSync(join(dir, "migrations", record));
+      rmSync(
+        join(
+          dir,
+          "migrations",
+          "meta",
+          record.replace(/\.sql$/, ".snapshot.json")
+        )
+      );
+      const again = await snapshot(both, ["--yes"]);
+      expect(again.code, JSON.stringify(again.document)).toBe(0);
+      expect(
+        (again.document.result as { migrations: string[] }).migrations
+      ).toEqual([file]);
+      const passed = await migrateCheck(both, dialect);
+      expect(passed.refused, passed.said).toBe(false);
+      const applied = await migrate(both);
+      expect(applied.refused, applied.said).toBe(false);
+    }, 120_000);
+
+    // The record names every branch end, so it would record the merge too, and `nextly migrate`
+    // would then run two files that add one column.
+    it("branches that both add a column, one with a hand-written migration, are not recorded as merged", async () => {
+      // One branch: a generated migration that adds the column, then a hand-written one.
+      const first = await migrateCreate(postsWith(["color"]), "color");
+      expect(first.refused, first.said).toBe(false);
+      await pause(5);
+      const index = await handWritten(
+        "index_color",
+        `CREATE INDEX ms_color ON ${POSTS_TABLE} (title);`
+      );
+      // The other branch, written from the same migration without them.
+      const aside = mkdtempSync(join(tmpdir(), "nextly-branch-aside-"));
+      const theirs = [
+        fileOf("color"),
+        `meta/${fileOf("color").replace(/\.sql$/, ".snapshot.json")}`,
+        index,
+      ];
+      mkdirSync(join(aside, "meta"));
+      for (const name of theirs) {
+        renameSync(join(dir, "migrations", name), join(aside, name));
+      }
+      await pause(5);
+      const second = await migrateCreate(postsWith(["color"]), "color_too");
+      expect(second.refused, second.said).toBe(false);
+      for (const name of theirs) {
+        renameSync(join(aside, name), join(dir, "migrations", name));
+      }
+      rmSync(aside, { recursive: true, force: true });
+      const before = sqlFiles();
+      expect(before).toHaveLength(4);
+
+      const refused = await snapshot(postsWith(["color"]), ["--yes"]);
+
+      expect(refused.code, JSON.stringify(refused.document)).not.toBe(0);
+      expect(refused.document.errors[0]?.code).toBe("MIGRATION_HISTORY_FORKED");
+      expect(JSON.stringify(refused.document.errors[0])).toContain(
+        `${POSTS_TABLE}.color`
+      );
+      expect(sqlFiles()).toEqual(before);
+    }, 120_000);
+
+    // No column tells this merge apart, so it is the fields that are compared, and the hand-written
+    // migration on one branch hides neither.
+    it("one field two branches move to different groups is refused by migrate:create and by migrations snapshot alike", async () => {
+      const start = {
+        meta: ["rank", "price"],
+        seo: ["depth"],
+        extra: ["width"],
+      };
+      const grouped = await migrateCreate(postsGrouped(start), "groups");
+      expect(grouped.refused, grouped.said).toBe(false);
+      await pause(5);
+      const before = new Set(sqlFiles());
+      const toSeo = { ...start, meta: ["rank"], seo: ["depth", "price"] };
+      const first = await migrateCreate(postsGrouped(toSeo), "to_seo");
+      expect(first.refused, first.said).toBe(false);
+      await pause(5);
+      await handWritten(
+        "index_title",
+        `CREATE INDEX ms_slug ON ${POSTS_TABLE} (slug);`
+      );
+      // The other branch, written from the same migration without them.
+      const aside = mkdtempSync(join(tmpdir(), "nextly-branch-aside-"));
+      mkdirSync(join(aside, "meta"));
+      const theirs = sqlFiles()
+        .filter(file => !before.has(file))
+        .flatMap(file => [
+          file,
+          `meta/${file.replace(/\.sql$/, ".snapshot.json")}`,
+        ])
+        .filter(name => existsSync(join(dir, "migrations", name)));
+      for (const name of theirs) {
+        renameSync(join(dir, "migrations", name), join(aside, name));
+      }
+      await pause(5);
+      const toExtra = { ...start, meta: ["rank"], extra: ["width", "price"] };
+      const second = await migrateCreate(postsGrouped(toExtra), "to_extra");
+      expect(second.refused, second.said).toBe(false);
+      for (const name of theirs) {
+        renameSync(join(aside, name), join(dir, "migrations", name));
+      }
+      rmSync(aside, { recursive: true, force: true });
+      const merged = sqlFiles();
+
+      const created = await migrateCreate(
+        postsGrouped(toExtra),
+        "record_merge"
+      );
+      const recorded = await snapshot(postsGrouped(toExtra), ["--yes"]);
+
+      const both = `They both change ${POSTS_TABLE}.meta.price`;
+      expect(created.refused, created.said).toBe(true);
+      expect(created.said).toContain(both);
+      expect(recorded.document.errors[0]?.code).toBe(
+        "MIGRATION_HISTORY_FORKED"
+      );
+      expect(JSON.stringify(recorded.document.errors[0])).toContain(both);
+      expect(sqlFiles()).toEqual(merged);
     }, 120_000);
 
     it("records with no DATABASE_URL set", async () => {

@@ -196,7 +196,7 @@ function harness(
     /** Whether a plugin provides AI, as the site's capability registry says; one does unless said. */
     hasPackage?: boolean;
     /** Whether the project's change has no migration file yet. */
-    migrationOwed?: boolean;
+    migrationStep?: string;
     /** Whether the AI package takes the provider as its install option; it does unless said. */
     takesProviderOption?: boolean;
     env?: Record<string, string | undefined>;
@@ -342,7 +342,7 @@ function harness(
     gitKeeps: over.gitKeeps ?? (() => null),
     envFiles: () => [],
     envMode: () => undefined,
-    migrationOwed: async () => over.migrationOwed === true,
+    migrationStep: async () => over.migrationStep,
   };
   return {
     deps,
@@ -506,18 +506,17 @@ describe("nextly ai setup at a terminal", () => {
     expect(outcome.exitCode).toBe(0);
   });
 
-  it("names the migration to create before a build where one is owed, and only then", async () => {
-    const steps = async (migrationOwed: boolean, dryRun = false) => {
-      const h = harness(scripted({}, false).asker, { migrationOwed });
+  it("names what the migrations are owed before a build where something is, and only then", async () => {
+    const owed = "Before you build, record it.";
+    const steps = async (migrationStep?: string, dryRun = false) => {
+      const h = harness(scripted({}, false).asker, { migrationStep });
       const { result } = await runSetup({ yes: true, dryRun }, h.deps);
-      return (result?.nextSteps ?? []).filter(step =>
-        step.includes("`nextly migrate:create`")
-      ).length;
+      return (result?.nextSteps ?? []).filter(step => step === owed).length;
     };
-    expect(await steps(true)).toBe(1);
-    expect(await steps(false)).toBe(0);
+    expect(await steps(owed)).toBe(1);
+    expect(await steps()).toBe(0);
     // A dry run changed nothing, so nothing is owed for it.
-    expect(await steps(true, true)).toBe(0);
+    expect(await steps(owed, true)).toBe(0);
   });
 
   it("names the provider where the config names none, in the plugin's own lines, and stops with 2", async () => {

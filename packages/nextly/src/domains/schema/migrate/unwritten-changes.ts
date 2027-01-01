@@ -66,7 +66,7 @@ import type {
   Operation,
 } from "../pipeline/diff/types";
 
-import { unaccountedHandWritten } from "./hand-written-history";
+import { unverifiableHandWritten } from "./hand-written-history";
 
 /** The declared entities, as `migrate:create` generates from them. */
 export interface DeclaredEntities {
@@ -132,8 +132,8 @@ export interface UnwrittenChanges {
    */
   collationsNotRecorded?: readonly ChangeColumnCollationOp[];
   /**
-   * The hand-written migrations that change the schema with no snapshot accounting for them
-   * (`unaccountedHandWritten`), each named by the file that runs on the dialect, in the order they
+   * The hand-written migrations no snapshot accounts for as they are now
+   * (`unverifiableHandWritten`), each named by the file that runs on the dialect, in the order they
    * run. Present only where there is one, and then every list above is empty: the newest snapshot
    * is not the schema the migrations make, so no difference from it is a change no migration
    * records.
@@ -577,12 +577,12 @@ export async function unwrittenChangesOf(
   const inputs = await declaredSchemaInputs(args);
   // While a hand-written migration changes the schema with no snapshot accounting for it, what
   // the configuration holds beyond the newest snapshot may be what that migration makes, so
-  // nothing is listed as pending: `migrate:check` and `migrate:create` name the migration, and
-  // `nextly migrate`, the production start and `migrate:fresh` see no change to refuse.
-  const unverifiable = await unaccountedHandWritten(
-    args.migrationsDir,
-    args.dialect
-  );
+  // nothing is listed as pending: `migrate:check` and `migrate:create` stop, naming the migration,
+  // and `nextly migrate`, the production start and `migrate:fresh` go on and say that none was
+  // looked for (`unverifiableHistoryNotice`).
+  const unverifiable = (
+    await unverifiableHandWritten(args.migrationsDir, args.dialect)
+  ).map(each => each.file);
   if (unverifiable.length > 0) {
     return {
       tables: [],

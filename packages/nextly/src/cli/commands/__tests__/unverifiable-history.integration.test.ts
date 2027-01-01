@@ -26,7 +26,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defineCollection, defineConfig, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
+import { unverifiableHistoryNotice } from "../../../domains/schema/migrate/hand-written-history";
 import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
+import { runProdMigrationsIfEnabled } from "../../../init/prod-migrations";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -41,6 +43,7 @@ import { createLogger } from "../../utils/logger";
 import { runMigrate } from "../migrate";
 import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
+import { runMigrateFresh } from "../migrate-fresh";
 
 /** The configs the commands load, in the order they are started. */
 const loaded = vi.hoisted(() => ({ configs: [] as unknown[] }));
@@ -184,6 +187,17 @@ const migrate = (config: unknown) =>
   run(config, context =>
     runMigrate({ cwd: dir, throwOnFailure: true }, context)
   );
+/** `migrate:fresh`, each of `configs` loaded in turn. */
+const migrateFresh = (
+  [first, ...others]: readonly unknown[],
+  options: { dryRun?: boolean; acceptDataLoss?: true }
+) => {
+  const fresh = run(first, context =>
+    runMigrateFresh({ cwd: dir, ...options }, context)
+  );
+  loaded.configs.push(...others);
+  return fresh;
+};
 
 /** The migration files in the folder, in run order. */
 const sqlFiles = () =>
@@ -228,6 +242,38 @@ describe.each(getConfiguredTestDialects())(
         )
       ).tables[0].columns.map(column => column.name);
 
+    /** A production start of `config` that runs its migrations, and all it logs. */
+    const productionStart = async (
+      config: ReturnType<typeof postsWith>
+    ): Promise<string[]> => {
+      vi.stubEnv("NODE_ENV", "production");
+      // A start reads the project from its own folder.
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
+      const logged: string[] = [];
+      const log = (message: string) => void logged.push(message);
+      try {
+        const started = await runProdMigrationsIfEnabled({
+          adapter: adapter as never,
+          config: {
+            ...config,
+            db: {
+              runMigrationsOnBoot: true,
+              migrationsDir: join(dir, "migrations"),
+              uiSchemaFile: config.db.uiSchemaFile,
+            },
+          } as never,
+          served: config as never,
+          logger: { info: log, warn: log, error: log, debug: () => undefined },
+          afterMigrations: async () => undefined,
+        });
+        expect(started, logged.join("\n")).toBe(true);
+        return logged;
+      } finally {
+        cwd.mockRestore();
+        vi.unstubAllEnvs();
+      }
+    };
+
     beforeEach(async () => {
       setNonInteractive(true);
       vi.spyOn(process, "exit").mockImplementation(code => {
@@ -265,6 +311,60 @@ describe.each(getConfiguredTestDialects())(
       expect(applied.refused, applied.said).toBe(false);
       expect(applied.said).not.toContain("SCHEMA_DRIFT");
       expect(await columns()).toContain("subtitle");
+    }, 120_000);
+
+    // Nothing can be named as pending over such a history, so a column the configuration declares
+    // and no migration makes goes missing from a deployed database. Each run that goes on says so.
+    it("a field added with no migration beside it: nextly migrate, a production start and migrate:fresh go on, and each says once that it was not looked for", async () => {
+      const file = await handWritten(
+        "add_subtitle",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN subtitle ${textType};`
+      );
+      const notice = unverifiableHistoryNotice([file]);
+      const times = (said: string) => said.split(notice).length - 1;
+      const config = postsWith(["subtitle", "forgotten"]);
+
+      const planned = await run(config, context =>
+        runMigrate({ cwd: dir, throwOnFailure: true, dryRun: true }, context)
+      );
+      expect(planned.refused, planned.said).toBe(false);
+      expect(times(planned.said), planned.said).toBe(1);
+
+      const applied = await migrate(config);
+      expect(applied.refused, applied.said).toBe(false);
+      expect(times(applied.said), applied.said).toBe(1);
+      // CONTROL: the column really is missing, which is what the notice warns of.
+      expect(await columns()).toContain("subtitle");
+      expect(await columns()).not.toContain("forgotten");
+
+      const logged = await productionStart(config);
+      expect(times(logged.join("\n")), logged.join("\n")).toBe(1);
+
+      const freshPlan = await migrateFresh([config], { dryRun: true });
+      expect(freshPlan.refused, freshPlan.said).toBe(false);
+      expect(times(freshPlan.said), freshPlan.said).toBe(1);
+
+      // Its own reading of the configuration, then that of the run inside.
+      const fresh = await migrateFresh([config, config], {
+        acceptDataLoss: true,
+      });
+      expect(fresh.refused, fresh.said).toBe(false);
+      expect(times(fresh.said), fresh.said).toBe(1);
+    }, 300_000);
+
+    it("a history every snapshot accounts for: nextly migrate and a production start say nothing of it", async () => {
+      await handWritten(
+        "backfill",
+        `UPDATE ${POSTS_TABLE} SET title = 'untitled' WHERE title IS NULL;`
+      );
+
+      const applied = await migrate(BASE);
+      expect(applied.refused, applied.said).toBe(false);
+      const logged = await productionStart(BASE);
+
+      expect([applied.said, ...logged].join("\n")).not.toContain(
+        "No snapshot accounts for"
+      );
     }, 120_000);
 
     it("a hand-written backfill leaves a change no migration records refused by nextly migrate", async () => {

@@ -1664,26 +1664,63 @@ export function migrationsFolderUnreadable(
   });
 }
 
+/** What became of a recorded hand-written migration, by `ChangedSinceRecorded.how`. */
+const CHANGED_HOW = {
+  edited: "edited",
+  deleted: "deleted",
+  added: "added for its dialect",
+} as const;
+
 /**
- * The migration history while hand-written migrations change the schema with no snapshot
- * accounting for them (`unaccountedHandWritten`), each named by the file that runs. The newest
- * snapshot is then not the schema the migrations make, so no change not yet in a migration can be
- * told from what they make, and none is listed. `migrate:check` reports it as a finding;
- * `migrate:create` ends on it having written nothing (`nothingWritten`), and says so.
+ * The migration history while no snapshot accounts for hand-written migrations as they are now
+ * (`unverifiableHandWritten`), each named by the file that runs. The newest snapshot is then not
+ * the schema the migrations make, so no change not yet in a migration can be told from what they
+ * make, and none is listed. `migrate:check` reports it as a finding; `migrate:create` and `nextly
+ * migrations snapshot` end on it having written nothing (`nothingWritten`), and say so.
+ *
+ * One a snapshot accounts for as it was is not put right by another snapshot: the first would stay
+ * beside it with a schema the migrations no longer make, the check would pass, and each database
+ * that runs them all would be refused. So where there is one, what it says to do is about that.
  */
 export function migrationHistoryUnverifiable(
-  files: readonly string[],
+  migrations: readonly {
+    file: string;
+    changed?: { record: string; how: keyof typeof CHANGED_HOW };
+  }[],
   options: { nothingWritten?: boolean } = {}
 ): CliError {
+  const unaccounted = migrations.filter(each => each.changed === undefined);
+  const changed = migrations.flatMap(({ file, changed }) =>
+    changed === undefined ? [] : [{ file, ...changed }]
+  );
+  const records = [...new Set(changed.map(each => `\`${each.record}.sql\``))];
   return new CliError("MIGRATION_HISTORY_UNVERIFIABLE", {
     what: "The migration history is unverifiable.",
     why: [
-      "No snapshot accounts for these hand-written migrations, which change schema:",
-      ...files.map(file => `  ${file}`),
+      ...(unaccounted.length === 0
+        ? []
+        : [
+            "No snapshot accounts for these hand-written migrations, which change schema:",
+            ...unaccounted.map(each => `  ${each.file}`),
+          ]),
+      ...(changed.length === 0
+        ? []
+        : [
+            "These hand-written migrations are not as they were when a snapshot accounted for them:",
+            ...changed.map(
+              ({ file, record, how }) =>
+                `  ${file}, ${CHANGED_HOW[how]} since ${record}.sql`
+            ),
+          ]),
       "Pending schema changes can't be listed until one does, so none are.",
       ...(options.nothingWritten === true ? ["Nothing was written."] : []),
     ].join("\n"),
-    next: "Make the configuration describe what they make, then run `nextly migrations snapshot`.",
+    next:
+      changed.length === 0
+        ? "Make the configuration describe what they make, then run `nextly migrations snapshot`."
+        : "Put the migration's files back as they were, without any file added since, and make the change in a new migration. " +
+          `Only where neither it nor ${records.join(", ")} was applied to any database, and no migration was written after them on any branch: ` +
+          `delete ${records.join(", ")} with its snapshot in \`meta/\`, and run \`nextly migrations snapshot\` again.`,
   });
 }
 

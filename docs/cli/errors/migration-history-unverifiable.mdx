@@ -13,9 +13,18 @@ While a hand-written migration that changes the schema is in the folder and no s
 
 - `nextly migrate:check` reports the history as unverifiable, names each such migration by the file that runs on the project's database, lists no pending schema change, and exits 2.
 - `nextly migrate:create` writes nothing and exits 1. `nextly migrate:create --blank` still writes a blank migration.
-- `nextly migrate`, a production start and `nextly migrate:fresh` see no pending change while the history is unverifiable.
+- `nextly migrate`, a production start and `nextly migrate:fresh` go on, with a warning that names each such migration. A change in the configuration with no migration is not looked for, so it is not refused as it otherwise is, and the database may lack it. What `nextly plugins add` says comes next gives the same warning.
 
 A snapshot accounts for a hand-written migration only by naming it. Neither the order the files' names sort in nor a generated snapshot written after the migration says so: a generated migration from another branch may sort later and still have been recorded without it. Snapshots written before this release name none, so they account for none.
+
+The snapshot keeps each file of the migration as it read then, every dialect's variant included. If the file that runs on the project's database is edited afterwards, a comment included, or is deleted, or a variant for that database is added, the migration is named again, with what became of it. Line endings do not count.
+
+`nextly migrations snapshot` does not record such a migration a second time. The first record would stay in the folder with a schema the migrations no longer make, and every database that runs them all would be refused with `MIGRATION_DRIFT`. Instead:
+
+- Put the migration's files back as they were, without any file added since, and make the change in a new migration.
+- Or, only where neither the migration nor its record was applied to any database, and no migration was written after them on any branch: delete the record and its snapshot in `meta/`, and run the command again.
+
+It does not record two merged branches that change the same table or column either, as `nextly migrate:create` does not. See [MIGRATION_HISTORY_FORKED](/docs/cli/errors/migration-history-forked).
 
 A hand-written migration that only changes rows (`INSERT`, `UPDATE` and `DELETE`, such as a backfill) leaves every snapshot true and never makes the history unverifiable. Any other statement, one the system cannot classify included, counts as changing the schema.
 
@@ -26,6 +35,8 @@ A hand-written migration that only changes rows (`INSERT`, `UPDATE` and `DELETE`
 3. Run `nextly migrate:check` again.
 
 From then on, `nextly migrate:create` plans from the new snapshot as usual.
+
+After merging two branches, `nextly migrations snapshot` compares the configuration with what the generated migrations of both branches make together. So it asks about the hand-written migration alone, and not about a change the other branch already has a migration for.
 
 ## Example
 

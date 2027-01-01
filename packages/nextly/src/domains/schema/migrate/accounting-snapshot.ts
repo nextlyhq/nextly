@@ -15,11 +15,16 @@
  *
  * @module domains/schema/migrate/accounting-snapshot
  */
+import { migrationHistoryUnverifiable } from "../../../cli/errors/areas/migrations";
 import { NextlyError } from "../../../errors/nextly-error";
 import { generateMigration } from "../migrate-create/generate";
 
 import { migrationNameOf } from "./dialect-variant";
-import { unaccountedHandWritten } from "./hand-written-history";
+import {
+  asAccountedFor,
+  unverifiableHandWritten,
+} from "./hand-written-history";
+import { refuseUnrecordableMerge } from "./history-line";
 import {
   declaredSchemaInputs,
   differencesFromNewestSnapshot,
@@ -56,16 +61,22 @@ const NAME_OF_RECORD = "record_snapshot";
 
 /**
  * The hand-written migrations to account for, with every difference the newest snapshot has from
- * the configuration; null where the history is verifiable, so there is nothing to record.
+ * the configuration; null where the history is verifiable, so there is nothing to record. Refused
+ * where one changed since a snapshot accounted for it, which a second snapshot cannot put right, and
+ * where the folder holds branches that cannot be recorded as merged (`refuseUnrecordableMerge`).
  */
 export async function accountingFindings(
   args: UnwrittenChangesArgs
 ): Promise<AccountingFindings | null> {
-  const migrations = await unaccountedHandWritten(
-    args.migrationsDir,
-    args.dialect
-  );
-  if (migrations.length === 0) return null;
+  const found = await unverifiableHandWritten(args.migrationsDir, args.dialect);
+  if (found.length === 0) return null;
+  // The record names every branch end, so it would record a merge as `migrate:create` does: of
+  // branches that change the same thing, which `migrate:create` refuses, as well.
+  await refuseUnrecordableMerge(args.migrationsDir);
+  if (found.some(each => each.changed !== undefined)) {
+    throw migrationHistoryUnverifiable(found, { nothingWritten: true });
+  }
+  const migrations = found.map(each => each.file);
   // The differences the judgement withholds while the history is unverifiable: they may be what
   // the migrations make, which is what the developer is asked.
   const differences = unwrittenChangeLines(
@@ -142,7 +153,10 @@ export async function recordAccountingSnapshot(
     languageOrder: args.config.localization?.locales.map(locale => locale.code),
     // Nothing is asked: the developer has answered the one question the record needs.
     nonInteractive: true,
-    accountFor: args.migrations.map(migrationNameOf),
+    accountFor: await asAccountedFor(
+      args.migrationsDir,
+      args.migrations.map(migrationNameOf)
+    ),
     ...(args.now === undefined ? {} : { now: args.now }),
   });
   // An accounting run always writes, whatever the comparison finds.

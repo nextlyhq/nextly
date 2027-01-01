@@ -252,7 +252,9 @@ export const MIGRATION_CASES = {
   // As `migrate:check` reports a hand-written migration that adds an index, which no snapshot
   // accounts for.
   MIGRATION_HISTORY_UNVERIFIABLE: () =>
-    migrationHistoryUnverifiable(["20261127_101500_000_add_slug_index.sql"]),
+    migrationHistoryUnverifiable([
+      { file: "20261127_101500_000_add_slug_index.sql" },
+    ]),
   // As `nextly migrate` refuses a file that drops a column a plugin's index stands on.
   FOREIGN_ELEMENT_REMOVED: () =>
     thrown(() =>

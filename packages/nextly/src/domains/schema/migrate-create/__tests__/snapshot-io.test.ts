@@ -498,13 +498,16 @@ describe("snapshot-io", () => {
         {},
         [],
         undefined,
-        ["20260429_154500_002_backfill", "20260429_154500_001_add_slug"]
+        [
+          { migration: "20260429_154500_002_backfill", files: { b: "2" } },
+          { migration: "20260429_154500_001_add_slug", files: { a: "1" } },
+        ]
       );
       expect(
         parseSnapshotFile(await readFile(accounting, "utf-8"), "x").accountsFor
       ).toEqual([
-        "20260429_154500_001_add_slug",
-        "20260429_154500_002_backfill",
+        { migration: "20260429_154500_001_add_slug", files: { a: "1" } },
+        { migration: "20260429_154500_002_backfill", files: { b: "2" } },
       ]);
       const none = await writeSnapshot(
         metaDir,
@@ -1046,22 +1049,35 @@ describe("snapshot-io", () => {
     });
 
     // The hand-written migrations a snapshot's schema holds: absent on every snapshot recorded
-    // before the record existed, which accounts for none, and only a list of names when present.
+    // before the record existed, which accounts for none, and each with its files when present.
     it("reads the hand-written migrations a snapshot accounts for", () => {
+      const accountsFor = [
+        {
+          migration: "20261102_000000_000_add_slug",
+          files: { "20261102_000000_000_add_slug.sql": VALID_HASH },
+        },
+      ];
       const parsed = parseSnapshotFile(
         JSON.stringify({
           version: 1,
           migrationHash: VALID_HASH,
           snapshot: { tables: [] },
-          accountsFor: ["20261102_000000_000_add_slug"],
+          accountsFor,
         }),
         "test.snapshot.json"
       );
-      expect(parsed.accountsFor).toEqual(["20261102_000000_000_add_slug"]);
+      expect(parsed.accountsFor).toEqual(accountsFor);
     });
 
-    it("refuses an accountsFor that is not a list of migrations' names", () => {
-      for (const accountsFor of ["20261102_000000_000_add_slug", [1], null]) {
+    it("refuses an accountsFor that is not a list of migrations with their files' hashes", () => {
+      for (const accountsFor of [
+        "20261102_000000_000_add_slug",
+        ["20261102_000000_000_add_slug"],
+        [{ migration: "20261102_000000_000_add_slug" }],
+        [{ migration: "20261102_000000_000_add_slug", files: { a: 1 } }],
+        [1],
+        null,
+      ]) {
         expect(() =>
           parseSnapshotFile(
             JSON.stringify({
@@ -1072,7 +1088,9 @@ describe("snapshot-io", () => {
             }),
             "test.snapshot.json"
           )
-        ).toThrow(/expected accountsFor to list migrations' names/);
+        ).toThrow(
+          /expected accountsFor to list migrations with their files' hashes/
+        );
       }
     });
 
