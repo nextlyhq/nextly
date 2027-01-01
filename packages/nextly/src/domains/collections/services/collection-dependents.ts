@@ -77,6 +77,8 @@ export interface FieldReference {
 export interface FieldOwner {
   readonly entityType: EntityKind;
   readonly entitySlug: string;
+  /** Its own table, as its registry row names it. Absent where the list comes from no registry. */
+  readonly table?: string;
   readonly fields: readonly unknown[];
 }
 
@@ -1027,6 +1029,7 @@ export interface DependentsAdapter extends StorageNameAdapter {
 
 interface RegistryRow {
   readonly slug: unknown;
+  readonly tableName?: unknown;
   readonly fields: unknown;
 }
 
@@ -1037,7 +1040,7 @@ async function readRegistry(
 ): Promise<RegistryRow[]> {
   try {
     return await adapter.select<RegistryRow>(table, {
-      columns: ["slug", "fields"],
+      columns: ["slug", "table_name", "fields"],
     });
   } catch (error) {
     if (isMissingTable(error, adapter.dialect)) return [];
@@ -1090,6 +1093,7 @@ export async function readFieldOwners(
       owners.push({
         entityType,
         entitySlug: String(row.slug),
+        ...(typeof row.tableName === "string" ? { table: row.tableName } : {}),
         fields: fieldListOf(row, entityType),
       });
     }

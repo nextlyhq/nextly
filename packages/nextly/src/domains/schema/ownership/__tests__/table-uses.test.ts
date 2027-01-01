@@ -1,0 +1,188 @@
+/**
+ * Who else uses a table a change would take, and which two fields share a link table by right. Read
+ * from the field lists alone; what each change then does with the answer is the integration tests'.
+ */
+import { describe, expect, it } from "vitest";
+
+import { NextlyError } from "../../../../errors/nextly-error";
+import type { FieldOwner } from "../../../collections/services/collection-dependents";
+import {
+  areMirrored,
+  collectionTables,
+  linkTablesOf,
+  usedByOthers,
+} from "../table-uses";
+
+const linksTo = (target: string, name = "links", junctionTable?: string) => ({
+  name,
+  type: "relationship",
+  options: {
+    target,
+    relationType: "manyToMany",
+    ...(junctionTable === undefined ? {} : { junctionTable }),
+  },
+});
+
+const collection = (
+  entitySlug: string,
+  fields: readonly unknown[] = [],
+  table = `dc_${entitySlug}`
+): FieldOwner => ({ entityType: "collection", entitySlug, table, fields });
+
+const PAIRED = "dc_posts_dc_tags_links";
+
+describe("who else uses a table", () => {
+  it("is the entity whose own table it is", () => {
+    expect(
+      usedByOthers(
+        ["dc_posts_locales"],
+        [collection("old", [], "dc_posts_locales")]
+      )
+    ).toEqual(
+      new Map([
+        ["dc_posts_locales", { entityType: "collection", entitySlug: "old" }],
+      ])
+    );
+  });
+
+  it("is the entity whose translations table it is", () => {
+    expect(
+      usedByOthers(["dc_posts_locales"], [collection("posts")]).get(
+        "dc_posts_locales"
+      )
+    ).toEqual({ entityType: "collection", entitySlug: "posts" });
+  });
+
+  it.each(["collection", "single"] as const)(
+    "is the field of a %s that keeps its links there",
+    entityType => {
+      const owner = {
+        entityType,
+        entitySlug: "home",
+        table: "the_home",
+        fields: [linksTo("tags", "links", "shared")],
+      };
+      expect(usedByOthers(["shared"], [owner]).get("shared")).toEqual({
+        entityType,
+        entitySlug: "home",
+        field: "links",
+      });
+    }
+  );
+
+  it("is nobody for a field group's list, which its own rows hold", () => {
+    const group = {
+      entityType: "fieldGroup" as const,
+      entitySlug: "card",
+      table: "fg_card",
+      fields: [linksTo("tags", "links", "shared")],
+    };
+    expect(usedByOthers(["shared"], [group])).toEqual(new Map());
+  });
+
+  it("names the entity whose own table it is before a field that uses it", () => {
+    expect(
+      usedByOthers(
+        ["dc_tags"],
+        [
+          collection("posts", [linksTo("pages", "links", "dc_tags")]),
+          collection("tags"),
+        ]
+      ).get("dc_tags")
+    ).toEqual({ entityType: "collection", entitySlug: "tags" });
+  });
+
+  it("leaves out a table nobody else uses", () => {
+    expect(
+      usedByOthers(["dc_notes", "dc_notes_locales"], [collection("posts")])
+    ).toEqual(new Map());
+  });
+
+  it("compares names by the server's rule for upper and lower case", () => {
+    const others = [
+      collection("posts", [linksTo("tags", "links", "Shared_Links")]),
+    ];
+    expect(usedByOthers(["shared_links"], others, "preserve").size).toBe(0);
+    expect(
+      usedByOthers(["shared_links"], others, "fold-ascii").get("shared_links")
+        ?.field
+    ).toBe("links");
+  });
+
+  it("refuses to answer where an entity's table is not known", () => {
+    const unknown = { entityType: "collection", entitySlug: "x", fields: [] };
+    expect(() =>
+      usedByOthers(["dc_y"], [unknown as unknown as FieldOwner])
+    ).toThrow(NextlyError);
+  });
+});
+
+describe("two fields sharing a link table by right", () => {
+  /** The link tables of the first field of each of two collections. */
+  function linksOf(a: FieldOwner, b: FieldOwner) {
+    const tables = collectionTables([a, b]);
+    return [linkTablesOf(a, tables)[0], linkTablesOf(b, tables)[0]] as const;
+  }
+
+  it("are of one name in two collections that point at each other", () => {
+    const [a, b] = linksOf(
+      collection("posts", [linksTo("tags")]),
+      collection("tags", [linksTo("posts")])
+    );
+    expect(a.table).toBe(PAIRED);
+    expect(b.table).toBe(PAIRED);
+    expect(areMirrored(a, b)).toBe(true);
+  });
+
+  it("may have the table named by hand", () => {
+    const [a, b] = linksOf(
+      collection("posts", [linksTo("tags", "links", "shared")]),
+      collection("tags", [linksTo("posts", "links", "shared")])
+    );
+    expect(areMirrored(a, b)).toBe(true);
+  });
+
+  it("may be of a collection that kept its table through a rename", () => {
+    const [a, b] = linksOf(
+      collection("posts", [linksTo("labels", "links", "shared")]),
+      collection("labels", [linksTo("posts", "links", "shared")], "dc_labels")
+    );
+    expect(areMirrored(a, b)).toBe(true);
+  });
+
+  it.each([
+    [
+      "have other names",
+      collection("posts", [linksTo("tags", "links", "shared")]),
+      collection("tags", [linksTo("posts", "others", "shared")]),
+    ],
+    [
+      "both point at a third",
+      collection("posts", [linksTo("tags", "links", "shared")]),
+      collection("pages", [linksTo("tags", "links", "shared")]),
+    ],
+    [
+      "name their entries by columns that differ",
+      collection(
+        "blog-posts",
+        [linksTo("tags", "links", "shared")],
+        "dc_blog_posts"
+      ),
+      collection("tags", [linksTo("blog-posts", "links", "shared")]),
+    ],
+    [
+      "keep their links in two tables",
+      collection("posts", [linksTo("tags", "links", "one")]),
+      collection("tags", [linksTo("posts", "links", "two")]),
+    ],
+  ])("are not two that %s", (_why, one, other) => {
+    const [a, b] = linksOf(one, other);
+    expect(areMirrored(a, b)).toBe(false);
+  });
+
+  it("is never one field and itself", () => {
+    const self = collection("people", [linksTo("people", "friends")]);
+    const [link] = linkTablesOf(self, collectionTables([self]));
+    expect(areMirrored(link, link)).toBe(false);
+  });
+});

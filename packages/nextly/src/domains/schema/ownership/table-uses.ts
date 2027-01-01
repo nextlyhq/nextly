@@ -1,0 +1,168 @@
+/**
+ * What uses a table besides the entity a change is made to.
+ *
+ * A collection, a Single or a field group stores in its own table and its translations table, and
+ * a collection or a Single in the link table of each of its many-to-many fields. The last two are
+ * only names: one can be another entity's own table, or the link table of another's field. So
+ * before a change takes a table it asks here who else uses it, and the one answer serves every
+ * change that may take one: a delete, a field removed or pointed elsewhere, and a save that would
+ * make a table shared.
+ *
+ * Names meet by the server's own rule for upper and lower case (`tableKeyAmong`).
+ *
+ * @module domains/schema/ownership/table-uses
+ */
+import { NextlyError } from "../../../errors/nextly-error";
+import type {
+  EntityKind,
+  FieldOwner,
+} from "../../collections/services/collection-dependents";
+import { tableKeyAmong } from "../migrate/entity-coverage";
+import {
+  junctionLinkColumnsOf,
+  junctionTableNameFor,
+  usesJunctionTable,
+} from "../services/field-column-descriptor";
+import type { IdentifierCase } from "../utils/resolve-catalog-name";
+
+/** An entity using a table: as its own, for its translations, or for a field's links. */
+export interface TableUse {
+  readonly entityType: EntityKind;
+  readonly entitySlug: string;
+  /** The many-to-many field whose links the table holds; absent where it is not a link table. */
+  readonly field?: string;
+}
+
+/** A many-to-many field's links, as the table that holds them is made. */
+export interface LinkTable {
+  readonly use: TableUse;
+  readonly table: string;
+  /** The table of the entity declaring the field, and the column naming its entries. */
+  readonly source: { readonly table: string; readonly column: string };
+  /** The table of the collection it points at, and the column naming its entries. */
+  readonly target: { readonly table: string; readonly column: string };
+}
+
+type JunctionField = Parameters<typeof junctionTableNameFor>[1];
+
+/** The table an entity stores in. One that is not known answers nothing about what it uses. */
+function tableOf(owner: FieldOwner): string {
+  if (owner.table !== undefined) return owner.table;
+  throw NextlyError.internal({
+    logContext: {
+      reason: "entity-table-unknown",
+      entityType: owner.entityType,
+      entitySlug: owner.entitySlug,
+    },
+  });
+}
+
+/**
+ * The link table of each of `owner`'s many-to-many fields. None for a field group, whose rows hold
+ * such a list themselves. `tables` is each collection's table by its slug, since a renamed
+ * collection keeps the one it had.
+ */
+export function linkTablesOf(
+  owner: FieldOwner,
+  tables: ReadonlyMap<string, string>
+): LinkTable[] {
+  if (owner.entityType === "fieldGroup") return [];
+  const source = tableOf(owner);
+  return (owner.fields as readonly JunctionField[])
+    .filter(usesJunctionTable)
+    .map(field => {
+      const { target: named } = (field.options ?? {}) as { target?: unknown };
+      const target = typeof named === "string" ? named : "";
+      const columns = junctionLinkColumnsOf(source, target);
+      return {
+        use: {
+          entityType: owner.entityType,
+          entitySlug: owner.entitySlug,
+          field: field.name ?? "",
+        },
+        table: junctionTableNameFor(source, field),
+        source: { table: source, column: columns.sourceColumn },
+        target: {
+          table: tables.get(target) ?? `dc_${target}`,
+          column: columns.targetColumn,
+        },
+      };
+    });
+}
+
+/** Each collection's table, by its slug. */
+export function collectionTables(
+  owners: readonly FieldOwner[]
+): Map<string, string> {
+  return new Map(
+    owners
+      .filter(owner => owner.entityType === "collection")
+      .map(owner => [owner.entitySlug, tableOf(owner)])
+  );
+}
+
+/**
+ * Whether two fields are the two sides of one relation, and so share one link table by right: the
+ * same name in two collections that point at each other, each side's entries named by the column
+ * the other names them by. Any other two fields on one table read each other's links as their own.
+ */
+export function areMirrored(
+  a: LinkTable,
+  b: LinkTable,
+  identifierCase: IdentifierCase = "preserve"
+): boolean {
+  const key = tableKeyAmong(
+    [a, b].flatMap(each => [each.table, each.source.table, each.target.table]),
+    identifierCase
+  );
+  const same = (
+    one: { table: string; column: string },
+    other: { table: string; column: string }
+  ) => key(one.table) === key(other.table) && one.column === other.column;
+  return (
+    key(a.table) === key(b.table) &&
+    a.use.field === b.use.field &&
+    key(a.source.table) !== key(b.source.table) &&
+    same(a.source, b.target) &&
+    same(a.target, b.source)
+  );
+}
+
+/**
+ * Which of `tables` any of `others` uses, each with what uses it. An entity's own table is named
+ * before a use of it for translations or links, as the one whose loss would be greatest.
+ */
+export function usedByOthers(
+  tables: readonly string[],
+  others: readonly FieldOwner[],
+  identifierCase: IdentifierCase = "preserve"
+): Map<string, TableUse> {
+  const slugs = collectionTables(others);
+  const whole = (owner: FieldOwner): TableUse => ({
+    entityType: owner.entityType,
+    entitySlug: owner.entitySlug,
+  });
+  const uses: Array<readonly [string, TableUse]> = [
+    ...others.map(owner => [tableOf(owner), whole(owner)] as const),
+    ...others.map(
+      owner => [`${tableOf(owner)}_locales`, whole(owner)] as const
+    ),
+    ...others.flatMap(owner =>
+      linkTablesOf(owner, slugs).map(link => [link.table, link.use] as const)
+    ),
+  ];
+  const key = tableKeyAmong(
+    [...tables, ...uses.map(([table]) => table)],
+    identifierCase
+  );
+  const byKey = new Map<string, TableUse>();
+  for (const [table, use] of uses) {
+    if (!byKey.has(key(table))) byKey.set(key(table), use);
+  }
+  return new Map(
+    tables.flatMap(table => {
+      const use = byKey.get(key(table));
+      return use === undefined ? [] : [[table, use] as const];
+    })
+  );
+}

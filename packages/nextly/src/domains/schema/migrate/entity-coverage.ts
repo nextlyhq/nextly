@@ -187,12 +187,20 @@ function tableKey(
   entities: readonly CoveredEntity[],
   identifierCase: IdentifierCase
 ): (table: string) => string {
-  if (identifierCase === "preserve") return table => table;
-  const catalog = indexCatalog(
+  return tableKeyAmong(
     entities.flatMap(entity => entity.tables),
     identifierCase
   );
-  // Resolved by the fold alone, so two of the entities' own spellings of one table share a key.
+}
+
+/** {@link tableKey} for `names` however they were come by: the one rule two table names meet by. */
+export function tableKeyAmong(
+  names: readonly string[],
+  identifierCase: IdentifierCase
+): (table: string) => string {
+  if (identifierCase === "preserve") return table => table;
+  const catalog = indexCatalog(names, identifierCase);
+  // Resolved by the fold alone, so two spellings of one table among `names` share a key.
   const byFold: CatalogIndex = { ...catalog, exact: new Set() };
   return table => resolveCatalogName(byFold, table) ?? table;
 }
