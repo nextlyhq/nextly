@@ -67,10 +67,7 @@ import {
   findInstalledPackage,
   importEntry,
 } from "../plugins-add/installed-package";
-import {
-  CREATE_MIGRATION_STEP,
-  migrationOwed,
-} from "../plugins-add/migration-owed";
+import { migrationStep } from "../plugins-add/migration-owed";
 import {
   differencesFromPlan,
   envAndFileNextSteps,
@@ -571,8 +568,9 @@ export async function installedPackages(
 /**
  * What to do next once the plugin is added, in order: the env vars and files
  * still the person's, then start the site. Where the build refuses until a
- * migration file holds the change (`migrationOwed`), that file before a build:
- * a development start makes the tables itself. A plugin the config holds
+ * migration file holds the change, or a snapshot accounts for hand-written ones
+ * (`migrationStep`), that before a build: a development start makes the tables
+ * itself. A plugin the config holds
  * switched off shows nothing yet: what is left once it is on comes instead.
  */
 async function nextSteps(
@@ -581,14 +579,14 @@ async function nextSteps(
   context: CommandContext,
   switchedOff: string | undefined
 ): Promise<string[]> {
-  const owed = await migrationOwed(options, context.logger);
+  const owed = await migrationStep(options, context.logger);
   const see = owed
     ? "Start your dev server (next dev) to see it."
     : "Start your dev server (next dev) or run your build to see it.";
   return [
     ...envAndFileNextSteps(plan),
     switchedOff ?? see,
-    ...(owed ? [CREATE_MIGRATION_STEP] : []),
+    ...(owed ? [owed] : []),
   ];
 }
 

@@ -13,7 +13,7 @@ While a hand-written migration that changes the schema is in the folder and no s
 
 - `nextly migrate:check` reports the history as unverifiable, names each such migration by the file that runs on the project's database, lists no pending schema change, and exits 2.
 - `nextly migrate:create` writes nothing and exits 1. `nextly migrate:create --blank` still writes a blank migration.
-- `nextly migrate`, a production start and `nextly migrate:fresh` see no pending change while the history is unverifiable.
+- `nextly migrate`, a production start and `nextly migrate:fresh` go on, with a warning that names each such migration. A change in the configuration with no migration is not looked for, so it is not refused as it otherwise is, and the database may lack it. What `nextly plugins add` says comes next gives the same warning.
 
 A snapshot accounts for a hand-written migration only by naming it. Neither the order the files' names sort in nor a generated snapshot written after the migration says so: a generated migration from another branch may sort later and still have been recorded without it. Snapshots written before this release name none, so they account for none.
 

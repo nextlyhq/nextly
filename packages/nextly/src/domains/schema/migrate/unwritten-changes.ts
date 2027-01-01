@@ -577,8 +577,9 @@ export async function unwrittenChangesOf(
   const inputs = await declaredSchemaInputs(args);
   // While a hand-written migration changes the schema with no snapshot accounting for it, what
   // the configuration holds beyond the newest snapshot may be what that migration makes, so
-  // nothing is listed as pending: `migrate:check` and `migrate:create` name the migration, and
-  // `nextly migrate`, the production start and `migrate:fresh` see no change to refuse.
+  // nothing is listed as pending: `migrate:check` and `migrate:create` stop, naming the migration,
+  // and `nextly migrate`, the production start and `migrate:fresh` go on and say that none was
+  // looked for (`unverifiableHistoryNotice`).
   const unverifiable = await unaccountedHandWritten(
     args.migrationsDir,
     args.dialect

@@ -27,6 +27,7 @@ import {
 import type { Operation } from "../pipeline/diff/types";
 
 import { configurationRegistryRows } from "./first-run";
+import { unverifiableHistoryNotice } from "./hand-written-history";
 import { livePermissions, readRegistryRecord } from "./registry-record";
 import { rowsBehindSource, type RowsBySlug } from "./registry-writer";
 import {
@@ -84,7 +85,9 @@ export function appInputsFromDatabase(
 
 /**
  * Throws the refusal naming every change the configuration holds that no
- * migration records, before anything is changed; returns where there is none.
+ * migration records, before anything is changed; returns where there is none. Where the history is
+ * unverifiable none can be named, and the run is told so and goes on: a deployed database must not
+ * lack a column with nobody told that it was not looked for.
  */
 export async function refuseUnwrittenChanges(
   args: RefuseUnwrittenChangesArgs
@@ -100,6 +103,9 @@ export async function refuseUnwrittenChanges(
       (await holdsAnyAddedTable(args.adapter, changes.tables)),
   });
   if (error !== undefined) throw error;
+  if (changes.unverifiable !== undefined) {
+    args.logger.warn(unverifiableHistoryNotice(changes.unverifiable));
+  }
   if (changes.besideNotRecorded !== undefined) {
     args.logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
   }

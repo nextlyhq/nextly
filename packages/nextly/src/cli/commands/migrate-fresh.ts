@@ -56,6 +56,7 @@ import {
   ACCEPT_DATA_LOSS_ENV,
   judgeDataLoss,
 } from "../../domains/schema/migrate/data-loss-consent";
+import { unverifiableHistoryNotice } from "../../domains/schema/migrate/hand-written-history";
 import { declaredNamesOf } from "../../domains/schema/migrate/resolved-schema";
 import {
   unwrittenChangesError,
@@ -265,22 +266,25 @@ export async function runMigrateFresh(
   // migrations rebuild starts empty.
   try {
     const cwd = options.cwd ?? process.cwd();
-    const refusal = unwrittenChangesError(
-      await unwrittenChangesOf({
-        config: configResult.config,
-        ...(configResult.deferredExtends === undefined
-          ? {}
-          : { deferredExtends: configResult.deferredExtends }),
-        projectRoot: cwd,
-        migrationsDir: resolve(cwd, configResult.config.db.migrationsDir),
-        dialect,
-        logger: {
-          warn: message => logger.warn(message),
-          error: message => logger.error(message),
-        },
-      })
-    );
+    const changes = await unwrittenChangesOf({
+      config: configResult.config,
+      ...(configResult.deferredExtends === undefined
+        ? {}
+        : { deferredExtends: configResult.deferredExtends }),
+      projectRoot: cwd,
+      migrationsDir: resolve(cwd, configResult.config.db.migrationsDir),
+      dialect,
+      logger: {
+        warn: message => logger.warn(message),
+        error: message => logger.error(message),
+      },
+    });
+    const refusal = unwrittenChangesError(changes);
     if (refusal !== undefined) throw refusal;
+    // A run that goes on says it in the `nextly migrate` inside, so only a dry run says it here.
+    if (options.dryRun === true && changes.unverifiable !== undefined) {
+      logger.warn(unverifiableHistoryNotice(changes.unverifiable));
+    }
   } catch (error) {
     exitWithError(logger, error);
   }

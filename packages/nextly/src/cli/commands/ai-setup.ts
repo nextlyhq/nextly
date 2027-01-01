@@ -115,10 +115,7 @@ import {
   type AILiveSite,
 } from "./ai-status";
 import { testAsPerson } from "./ai-test";
-import {
-  CREATE_MIGRATION_STEP,
-  migrationOwed,
-} from "./plugins-add/migration-owed";
+import { migrationStep } from "./plugins-add/migration-owed";
 
 export {
   type AISetupOptions,
@@ -290,8 +287,8 @@ export interface SetupDeps {
   envFiles(): readonly string[];
   /** The mode the run's environment loader read for (`.env.local` isn't read in test mode). */
   envMode(): string | undefined;
-  /** Whether a migration file is owed before a build (`migrationOwed`), the plugin's tables among what it holds. */
-  migrationOwed(): Promise<boolean>;
+  /** What is owed to the migrations before a build (`migrationStep`), the plugin's tables among it. */
+  migrationStep(): Promise<string | undefined>;
 }
 
 /** The add's problem as this command's own error, its code kept where it is one of the CLI's. */
@@ -530,7 +527,7 @@ async function setUpOnSite(
       dryRun,
       runTest,
       root: deps.root,
-      migrationOwed: !dryRun && (await deps.migrationOwed()),
+      migrationStep: dryRun ? undefined : await deps.migrationStep(),
     }),
   };
 }
@@ -630,13 +627,13 @@ function localNextSteps(
     dryRun: boolean;
     runTest: boolean;
     root: string;
-    migrationOwed: boolean;
+    migrationStep: string | undefined;
   }
 ): string[] {
   const missing = key.source === "none" && key.variable !== null;
   return [
     ...(missing ? [missingKeyStep(key, run.dryRun, run.root)] : []),
-    ...(run.migrationOwed ? [CREATE_MIGRATION_STEP] : []),
+    ...(run.migrationStep === undefined ? [] : [run.migrationStep]),
     ...(key.variable !== null
       ? [
           `For a deploy, set ${key.variable} in your host's environment settings, never in a committed file.`,
@@ -1417,8 +1414,8 @@ function realDeps(
     gitKeeps: file => gitKeepsIn(root, file),
     // The loader's own list, in its own order: one reading of precedence.
     envMode: () => environmentMode(),
-    migrationOwed: () =>
-      migrationOwed(
+    migrationStep: () =>
+      migrationStep(
         { cwd: context.cwd, config: context.options.config },
         context.logger
       ),
