@@ -951,6 +951,7 @@ describe("what both branches change inside a group", () => {
     type: string;
     fields?: Field[];
     label?: string;
+    localized?: boolean;
   }
   const num = (name: string): Field => ({ name, type: "number" });
   const txt = (name: string): Field => ({ name, type: "text" });
@@ -968,7 +969,8 @@ describe("what both branches change inside a group", () => {
     recordsFields = true
   ): void {
     const texts = (field: Field): boolean =>
-      field.type === "text" || (field.fields ?? []).some(texts);
+      (field.type === "text" && field.localized !== false) ||
+      (field.fields ?? []).some(texts);
     const overlays = fields.filter(f => f.type !== "text" && texts(f));
     writeFileSync(join(dir, `${base}.sql`), "");
     writeFileSync(
@@ -1088,6 +1090,13 @@ describe("what both branches change inside a group", () => {
       other: [meta(txt("subtitle"), txt("note"))],
       found: ["dc_posts.meta"],
     },
+    {
+      what: "a group whose last translated text one moves out and the other translates a text of",
+      start: [meta(txt("subtitle"), { ...txt("code"), localized: false })],
+      one: [meta({ ...txt("code"), localized: false }), txt("subtitle")],
+      other: [meta(txt("subtitle"), txt("code"))],
+      found: ["dc_posts.meta"],
+    },
   ])("names $what", async ({ start, one, other, found }) => {
     expect(await bothChange(start, one, other)).toEqual(found);
   });
@@ -1122,6 +1131,18 @@ describe("what both branches change inside a group", () => {
       start: [meta(num("price"))],
       one: [meta()],
       other: [meta(), num("size")],
+    },
+    {
+      what: "a group one removes and the other only deletes a field of",
+      start: [meta(num("price")), num("size")],
+      one: [num("size")],
+      other: [meta(), num("size")],
+    },
+    {
+      what: "a group's last text moved out, and another label on a field left in it",
+      start: [meta(txt("subtitle"))],
+      one: [meta(), txt("subtitle")],
+      other: [meta({ ...txt("subtitle"), label: "Subtitle" })],
     },
     {
       what: "another label on a group the other adds a field to",

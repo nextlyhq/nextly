@@ -339,7 +339,9 @@ describe("the group columns two branches' translations make together", () => {
     parent: string | null,
     groups: ReturnType<typeof group>[]
   ): void {
-    const overlays = groups.filter(each => each.fields.length > 1);
+    const overlays = groups.filter(each =>
+      each.fields.some(field => field.type === "text")
+    );
     migration(name, {}, { parent }, {
       snapshot: {
         tables: [
@@ -397,6 +399,82 @@ describe("the group columns two branches' translations make together", () => {
       posts(adds, "0001_p", [group("meta", "subtitle", "note")]);
 
       expect(await together()).toEqual(["meta"]);
+    }
+  );
+
+  /** The groups both branches make together, each with its fields, and the columns listed. */
+  const joined = async () => {
+    const data = (await end())?.data;
+    const fields = data?.entities?.collections.posts.settings
+      .fields as unknown as ReturnType<typeof group>[];
+    return {
+      fields: Object.fromEntries(
+        fields.map(each => [
+          each.name,
+          each.fields.map(field => field.name).sort(),
+        ])
+      ),
+      listed: [...(data?.snapshot.tables[0].overlayColumns ?? [])].sort(),
+    };
+  };
+
+  const text = (name: string, more = {}) => ({ name, type: "text", ...more });
+  const holding = (name: string, ...fields: object[]) =>
+    ({ name, type: "group", fields }) as ReturnType<typeof group>;
+
+  // Broken by taking the other branch's change of an entry as the entry itself: what one branch
+  // had taken away came back whole, and with it a column no migration leaves.
+  it.each([
+    {
+      what: "a group one branch gives another name and the other a label",
+      start: [group("meta", "subtitle"), group("seo", "label")],
+      one: [group("info", "subtitle"), group("seo", "label")],
+      other: [
+        { ...group("meta", "subtitle"), label: "Meta" },
+        group("seo", "label"),
+      ],
+      expected: {
+        fields: { info: ["rank", "subtitle"], seo: ["label", "rank"] },
+        listed: ["info", "seo"],
+      },
+    },
+    {
+      what: "a group one branch removes and the other labels a field of",
+      start: [group("meta", "subtitle"), group("seo", "label")],
+      one: [group("seo", "label")],
+      other: [
+        holding("meta", { ...number, label: "Rank" }, text("subtitle")),
+        group("seo", "label"),
+      ],
+      expected: { fields: { seo: ["label", "rank"] }, listed: ["seo"] },
+    },
+    {
+      what: "a field one branch moves out of a group and the other makes required there",
+      start: [group("meta", "subtitle"), group("seo")],
+      one: [group("meta"), group("seo", "subtitle")],
+      other: [
+        holding("meta", number, text("subtitle", { required: true })),
+        group("seo"),
+      ],
+      expected: {
+        fields: { meta: ["rank"], seo: ["rank", "subtitle"] },
+        listed: ["seo"],
+      },
+    },
+  ])(
+    "leave out $what, in either order",
+    async ({ start, one, other, expected }) => {
+      for (const [first, second] of [
+        [one, other],
+        [other, one],
+      ]) {
+        files = [];
+        posts("0001_p", null, start);
+        posts("0002_a", "0001_p", first);
+        posts("0003_b", "0001_p", second);
+
+        expect(await joined()).toEqual(expected);
+      }
     }
   );
 
