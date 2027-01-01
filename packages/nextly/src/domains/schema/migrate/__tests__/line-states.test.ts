@@ -20,6 +20,7 @@ import {
   databaseBehindError,
   missingFromDatabase,
 } from "../database-behind-migrations";
+import { asAccountedFor } from "../hand-written-history";
 import { blankLineHeader } from "../history-line";
 import { RECORDS_MERGE_LINE } from "../history-line-names";
 import {
@@ -809,10 +810,10 @@ describe("a rollback", () => {
 });
 
 /**
- * A snapshot recorded for a hand-written migration holds what that migration made, and its own file
- * changes nothing: while the hand-written one stays applied, what it made stays too.
+ * A snapshot recorded for hand-written migrations holds what they made, all of them together, and
+ * its own file changes nothing: while every one of them stays applied, what it holds stays too.
  */
-describe("a rollback of a snapshot that accounts for a hand-written migration", () => {
+describe("a rollback of a snapshot that accounts for hand-written migrations", () => {
   const rollback = (rolledBack: string[], applied: string[]) =>
     sidesOfRollback({
       applied: new Set(applied),
@@ -820,103 +821,122 @@ describe("a rollback of a snapshot that accounts for a hand-written migration", 
       metaDir: join(dir, "meta"),
       snapshotOf: name => Promise.resolve(snapshots.get(name) ?? null),
     });
-  const recording = (...slugs: string[]) =>
+  /** The posts with `fields` beside their title, as a snapshot's entities record them. */
+  const recording = (...fields: string[]) =>
     ({
       entities: {
-        collections: Object.fromEntries(slugs.map(slug => [slug, {}])),
+        collections: {
+          posts: {
+            source: "code",
+            settings: {
+              fields: ["title", ...fields].map(name => ({
+                name,
+                type: "text",
+              })),
+            },
+          },
+        },
         singles: {},
         fieldGroups: {},
       },
     }) as unknown as Partial<SnapshotFile>;
-  const accountingFor = (...names: string[]) =>
-    ({
-      accountsFor: names.map(name => ({
-        migration: name,
-        files: { [`${name}.sql`]: "a".repeat(64) },
-      })),
-    }) satisfies Partial<SnapshotFile>;
   const handWritten = (name: string, parent: string) =>
     writeFileSync(
       join(dir, `${name}.sql`),
       `-- Migration: ${name}\n${blankLineHeader({ parent, merges: [] })}--\n-- UP\n`
     );
 
-  /** The posts, two hand-written migrations that make the tags, and the record of both. */
-  function recordOfTwo(): void {
-    migration("0001_p", { posts: ["x"] }, { parent: null }, recording("posts"));
+  /** The posts, hand-written migrations that add `summary` and `subtitle`, and the record of both. */
+  async function recordOfTwo(): Promise<void> {
+    migration("0001_p", { posts: ["title"] }, { parent: null }, recording());
     handWritten("0002_h", "0001_p");
     handWritten("0003_h", "0002_h");
     migration(
       "0004_r",
-      { posts: ["x"], tags: ["label"] },
+      { posts: ["title", "summary", "subtitle"] },
       { parent: "0001_p" },
-      { ...recording("posts", "tags"), ...accountingFor("0002_h", "0003_h") }
+      {
+        ...recording("summary", "subtitle"),
+        accountsFor: await asAccountedFor(dir, ["0002_h", "0003_h"]),
+      }
     );
   }
+  /** Another branch, written from the posts alone. */
+  const branch = () =>
+    migration(
+      "0005_b",
+      { posts: ["title", "size"] },
+      { parent: "0001_p" },
+      recording("size")
+    );
   const all = ["0001_p", "0002_h", "0003_h", "0004_r"];
+  const both = { posts: ["title", "summary", "subtitle"] };
 
-  it("leaves what the record holds while one of them stays applied", async () => {
-    recordOfTwo();
-    for (const rolledBack of [["0004_r"], ["0004_r", "0003_h"]]) {
-      const { sidesOf, left, recordedWith } = await rollback(rolledBack, all);
+  it("leaves what the record holds while all of them stay applied", async () => {
+    await recordOfTwo();
+    const { sidesOf, left, recordedWith } = await rollback(["0004_r"], all);
 
-      const { before, target } = await sidesOf("0004_r");
-      expect(schemaOf(before)).toEqual(schemaOf(target));
-      expect(schemaOf((await left()) ?? null)).toEqual({
-        posts: ["x"],
-        tags: ["label"],
-      });
-      expect(await recordedWith("0003_h")).toBeNull();
-    }
+    const { before, target } = await sidesOf("0004_r");
+    expect(schemaOf(before)).toEqual(schemaOf(target));
+    expect(schemaOf((await left()) ?? null)).toEqual(both);
+    expect(await recordedWith("0003_h")).toBeNull();
   });
 
-  it("undoes it with the last of them, in one rollback or in one of its own", async () => {
-    recordOfTwo();
-    const made = { posts: ["x"], tags: ["label"] };
+  // Broken by a record standing while any of them was applied: what the others had made was
+  // registered with no column behind it.
+  it("goes with the first of them undone, in one rollback or in one of its own", async () => {
+    await recordOfTwo();
     for (const [rolledBack, applied] of [
+      [["0004_r", "0003_h"], all],
       [["0004_r", "0003_h", "0002_h"], all],
-      [["0003_h", "0002_h"], all.slice(0, 3)],
-      [["0002_h"], all.slice(0, 2)],
+      [["0003_h"], all.slice(0, 3)],
     ]) {
       const { sidesOf, left, recordedWith } = await rollback(
         rolledBack,
         applied
       );
 
-      expect(schemaOf(await recordedWith("0002_h"))).toEqual(made);
+      expect(await left()).toBeUndefined();
+      expect(schemaOf(await recordedWith("0003_h"))).toEqual(both);
       // Its own file has no snapshot, so nothing judges its statements by one.
-      expect(await sidesOf("0002_h")).toEqual({
+      expect(await sidesOf("0003_h")).toEqual({
         before: snapshots.get("0001_p"),
         target: null,
       });
-      expect(await left()).toBeUndefined();
     }
+    // Undone already with the other, so it takes nothing away again.
+    const { left, recordedWith } = await rollback(["0002_h"], all.slice(0, 2));
+    expect(await left()).toBeUndefined();
+    expect(await recordedWith("0002_h")).toBeNull();
+  });
+
+  it("says nothing where only some of them were ever applied, as another branch is rolled back", async () => {
+    await recordOfTwo();
+    branch();
+
+    const { left } = await rollback(["0005_b"], ["0001_p", "0002_h", "0005_b"]);
+
+    expect(await left()).toBeUndefined();
+  });
+
+  it("says nothing once one of them was edited since", async () => {
+    await recordOfTwo();
+    writeFileSync(join(dir, "0003_h.sql"), "-- edited\n", { flag: "a" });
+
+    const { left, recordedWith } = await rollback(["0004_r"], all);
+
+    expect(await left()).toBeUndefined();
+    expect(await recordedWith("0004_r")).toBeNull();
   });
 
   it("leaves it beside a branch too, with what the other branch made", async () => {
-    migration("0001_p", { posts: ["x"] }, { parent: null }, recording("posts"));
-    handWritten("0002_h", "0001_p");
-    migration(
-      "0003_r",
-      { posts: ["x"], tags: ["label"] },
-      { parent: "0001_p" },
-      { ...recording("posts", "tags"), ...accountingFor("0002_h") }
-    );
-    migration(
-      "0004_b",
-      { posts: ["x", "size"] },
-      { parent: "0001_p" },
-      recording("posts")
-    );
+    await recordOfTwo();
+    branch();
 
-    const { left } = await rollback(
-      ["0003_r"],
-      ["0001_p", "0002_h", "0003_r", "0004_b"]
-    );
+    const { left } = await rollback(["0004_r"], [...all, "0005_b"]);
 
     expect(schemaOf((await left()) ?? null)).toEqual({
-      posts: ["x", "size"],
-      tags: ["label"],
+      posts: expect.arrayContaining([...both.posts, "size"]) as unknown,
     });
   });
 });

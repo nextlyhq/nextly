@@ -548,44 +548,82 @@ describe.each(getConfiguredTestDialects())(
       expect(sqlFiles()).toEqual(merged);
     }, 120_000);
 
-    it("rolled back alone, the record leaves registered what the hand-written migration made; that one rolled back takes it away", async () => {
-      const file = await handWritten(
-        "add_summary",
-        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`,
-        `ALTER TABLE ${POSTS_TABLE} DROP COLUMN summary;`
+    /** The fields the registry holds of the posts. */
+    const registered = async () => {
+      const [row] = await instance!.adapter.executeQuery<{ fields: unknown }>(
+        `SELECT fields FROM dynamic_collections WHERE slug = '${POSTS}'`
       );
+      return (parsedValue(row.fields) as { name: string }[]).map(
+        each => each.name
+      );
+    };
+    /** `nextly migrate:down`, `step` migrations back, which must succeed. */
+    const back = async (config: unknown, step = 1) => {
+      const ended = await command(config, context =>
+        runMigrateDown({ cwd: dir, step, acceptDataLoss: true }, context)
+      );
+      expect(ended.refused, ended.said).toBe(false);
+    };
+    const addedByHand = (column: string) =>
+      handWritten(
+        `add_${column}`,
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN ${column} ${textType};`,
+        `ALTER TABLE ${POSTS_TABLE} DROP COLUMN ${column};`
+      );
+
+    it("rolled back alone, the record leaves registered what the hand-written migration made; that one rolled back takes it away", async () => {
+      const file = await addedByHand("summary");
       const config = postsWith(["summary"]);
       const recorded = await snapshot(config, ["--yes"]);
       expect(recorded.code, JSON.stringify(recorded.document)).toBe(0);
       const applied = await migrate(config);
       expect(applied.refused, applied.said).toBe(false);
-      const registered = async () => {
-        const [row] = await instance!.adapter.executeQuery<{ fields: unknown }>(
-          `SELECT fields FROM dynamic_collections WHERE slug = '${POSTS}'`
-        );
-        return (parsedValue(row.fields) as { name: string }[]).map(
-          each => each.name
-        );
-      };
-      const back = async () => {
-        const ended = await command(config, context =>
-          runMigrateDown({ cwd: dir, acceptDataLoss: true }, context)
-        );
-        expect(ended.refused, ended.said).toBe(false);
-      };
       expect(await registered()).toContain("summary");
 
-      await back();
+      await back(config);
       // The hand-written migration is still applied, and its column is there.
       expect(await registered()).toContain("summary");
 
-      await back();
+      await back(config);
       expect(await registered()).not.toContain("summary");
 
       const again = await migrate(config);
       expect(again.refused, again.said).toBe(false);
       expect(again.said).toContain(file);
       expect(await registered()).toContain("summary");
+    }, 120_000);
+
+    it("registers no field without its column once one of two hand-written migrations of a record is rolled back", async () => {
+      await addedByHand("summary");
+      await pause(5);
+      await addedByHand("subtitle");
+      const config = postsWith(["summary", "subtitle"]);
+      const recorded = await snapshot(config, ["--yes"]);
+      expect(recorded.code, JSON.stringify(recorded.document)).toBe(0);
+      const applied = await migrate(config);
+      expect(applied.refused, applied.said).toBe(false);
+      expect(await registered()).toEqual(
+        expect.arrayContaining(["summary", "subtitle"])
+      );
+
+      await back(config, 2);
+
+      // The record and the second of them are gone; the first one's column stays, unregistered.
+      const { tables } = await introspectLiveSnapshot(
+        instance!.adapter.getDrizzle(),
+        dialect,
+        [POSTS_TABLE]
+      );
+      const columns = tables[0].columns.map(column => column.name);
+      expect(columns).toContain("summary");
+      expect(columns).not.toContain("subtitle");
+      // Every field registered can be read: the title is in the translations table, the others here.
+      const read = (await registered()).filter(name => name !== "title");
+      await expect(
+        instance!.adapter.executeQuery(
+          `SELECT ${read.join(", ")} FROM ${POSTS_TABLE}`
+        )
+      ).resolves.toEqual([]);
     }, 120_000);
 
     it("records with no DATABASE_URL set", async () => {
