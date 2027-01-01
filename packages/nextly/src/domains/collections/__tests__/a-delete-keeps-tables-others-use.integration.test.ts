@@ -40,6 +40,7 @@ import {
 import type { ServiceContainer } from "../../../services";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
+import { readReferencingTables } from "../../schema/pipeline/live-table-facts";
 
 /** What the request's reader may read; everything unless a test says otherwise. */
 const readable = vi.hoisted(() => ({
@@ -165,7 +166,16 @@ describeEachDialect("a change leaves a table others use", dialect => {
     slug: string,
     table = NAMED
   ): Promise<void> {
-    const renamed = (text: string) => text.replaceAll(OWN, table);
+    await recordAs(registry, slug, text => text.replaceAll(OWN, table));
+    await query(`DROP TABLE ${q(OWN)}`);
+  }
+
+  /** Changes what records an entity's fields, as text, and leaves the database's tables alone. */
+  async function recordAs(
+    registry: "dynamic_collections" | "dynamic_singles",
+    slug: string,
+    change: (text: string) => string
+  ): Promise<void> {
     const [row] = await query<{ fields: unknown }>(
       `SELECT ${q("fields")} AS fields FROM ${q(registry)} WHERE ${q("slug")} = '${slug}'`
     );
@@ -173,10 +183,10 @@ describeEachDialect("a change leaves a table others use", dialect => {
       typeof row?.fields === "string"
         ? row.fields
         : JSON.stringify(row?.fields);
-    expect(stored).toContain(OWN);
+    expect(change(stored)).not.toBe(stored);
     await t.adapter.update(
       registry,
-      { fields: JSON.parse(renamed(stored)) as unknown },
+      { fields: JSON.parse(change(stored)) as unknown },
       { and: [{ column: "slug", op: "=", value: slug }] }
     );
     const snapshots = join(basePath, DB.migrationsDir, "meta");
@@ -184,9 +194,8 @@ describeEachDialect("a change leaves a table others use", dialect => {
       join(basePath, DB.uiSchemaFile),
       ...(await readdir(snapshots)).map(name => join(snapshots, name)),
     ]) {
-      await writeFile(path, renamed(await readFile(path, "utf-8")));
+      await writeFile(path, change(await readFile(path, "utf-8")));
     }
-    await query(`DROP TABLE ${q(OWN)}`);
     clearRegistryRowCache();
   }
 
@@ -518,6 +527,20 @@ describeEachDialect("a change leaves a table others use", dialect => {
       120_000
     );
 
+    it("tells a side renamed on a table named by hand to keep its name, not to take another", async () => {
+      await save(POSTS, [BODY]);
+      await save(TAGS, [BODY]);
+      await save(POSTS, [BODY, linksTo(TAGS, "links", NAMED)]);
+      await save(TAGS, [BODY, linksTo(POSTS, "links", NAMED)]);
+
+      const words = await refusalWords(
+        save(POSTS, [BODY, linksTo(TAGS, "labels", NAMED)])
+      );
+
+      expect(words).toContain("Keep its old name");
+      expect(words).not.toContain("another name");
+    }, 120_000);
+
     it("goes when both collections are deleted together", async () => {
       await remove(POSTS, TAGS);
 
@@ -672,6 +695,41 @@ describeEachDialect("a change leaves a table others use", dialect => {
         { table: taken, usedBy: { kind: "collection", slug: OTHER } },
       ],
     });
+  }, 120_000);
+
+  it("deletes a collection together with the one its relationship pointed at before, whose table it still holds a key into", async () => {
+    await make(TAGS, [BODY]);
+    await make(OTHER, [BODY]);
+    await make(POSTS, [
+      BODY,
+      {
+        name: "about",
+        label: "About",
+        type: "relationship",
+        options: { target: TAGS, relationType: "manyToOne" },
+      },
+    ]);
+    const tag = await created(TAGS, { title: "News" });
+    await created(POSTS, { title: "Hello", about: tag });
+    // A save moves the key with the field today. One that an earlier release pointed elsewhere kept
+    // its key: every record names the new target, and the database the old one.
+    await recordAs("dynamic_collections", POSTS, text =>
+      text.replace(
+        new RegExp(`("target"\\s*:\\s*)"${TAGS}"`, "g"),
+        `$1"${OTHER}"`
+      )
+    );
+    const holdsKeyInto = (table: string) =>
+      readReferencingTables(t.adapter.getDrizzle(), dialect, table);
+    expect(await holdsKeyInto(`dc_${TAGS}`)).toEqual([`dc_${POSTS}`]);
+    expect(await holdsKeyInto(`dc_${OTHER}`)).toEqual([]);
+
+    // The old target named first: no stored field says that it has to wait.
+    await remove(TAGS, POSTS);
+
+    expect(await rowsIn(`dc_${TAGS}`)).toBeNull();
+    expect(await rowsIn(`dc_${POSTS}`)).toBeNull();
+    expect(await rowsIn(`dc_${OTHER}`)).toBe(0);
   }, 120_000);
 
   describe("the file a delete through the Builder writes", () => {
