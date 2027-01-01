@@ -198,7 +198,11 @@ export function usesOfTable(
   return uses.filter(({ table }) => key(table) === key(link.table));
 }
 
-/** What becomes of the translations and link tables of entities that go, where others name them. */
+/**
+ * What becomes of the translations and link tables of entities that go, where others name them.
+ * Each table is there under every spelling the entities that go have for it, since each step of a
+ * change looks it up as the field it is at spells it.
+ */
 export interface SharedCompanions {
   /** Those that stay, each with what uses it. */
   readonly stays: ReadonlyMap<string, TableUse>;
@@ -237,11 +241,18 @@ export async function judgeCompanions(args: {
   );
   // An entity's own table always goes with it.
   const mains = new Set(args.going.map(owner => key(tableOf(owner))));
-  const shared = new Map<string, { table: string; named: FoundUse[] }>();
+  const shared = new Map<
+    string,
+    { table: string; spellings: Set<string>; named: FoundUse[] }
+  >();
   for (const { table } of own) {
     const named = theirs.filter(use => key(use.table) === key(table));
-    if (!mains.has(key(table)) && named.length > 0) {
-      shared.set(key(table), { table, named });
+    if (mains.has(key(table)) || named.length === 0) continue;
+    const found = shared.get(key(table));
+    if (found === undefined) {
+      shared.set(key(table), { table, spellings: new Set([table]), named });
+    } else {
+      found.spellings.add(table);
     }
   }
   const linkTables = [...shared.values()].filter(({ named }) =>
@@ -264,7 +275,7 @@ export async function judgeCompanions(args: {
   const stays = new Map<string, TableUse>();
   const goes = new Map<string, TableUse>();
   const unclear = new Set<string>();
-  for (const { table, named } of shared.values()) {
+  for (const { table, spellings, named } of shared.values()) {
     const whole = named.find(({ link }) => link === undefined);
     // A link table's columns differ by the slugs in them, never by case alone.
     const has = new Set(
@@ -279,12 +290,14 @@ export async function judgeCompanions(args: {
           );
     const using = whole ?? named.find(fits);
     if (using !== undefined) {
-      stays.set(table, using.use);
+      for (const each of spellings) stays.set(each, using.use);
     } else if (own.some(use => key(use.table) === key(table) && fits(use))) {
-      goes.set(table, named[0].use);
+      for (const each of spellings) goes.set(each, named[0].use);
     } else {
-      stays.set(table, named[0].use);
-      unclear.add(table);
+      for (const each of spellings) {
+        stays.set(each, named[0].use);
+        unclear.add(each);
+      }
     }
   }
   return { stays, goes, unclear };

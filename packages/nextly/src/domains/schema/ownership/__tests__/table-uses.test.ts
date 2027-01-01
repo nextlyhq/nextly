@@ -304,6 +304,31 @@ describe("a link table that one who goes and one who stays both name", () => {
     expect([...unclear]).toEqual([]);
   });
 
+  it.each([
+    ["stays", ["id", "posts_id", "tags_id"]],
+    ["goes", ["id", "pages_id", "tags_id"]],
+  ] as const)(
+    "%s under every spelling the fields of what goes have for it",
+    async (fate, columns) => {
+      const judgement = await judgeCompanions({
+        going: [
+          collection("pages", [
+            linksTo("tags", "links", "MyLinks"),
+            linksTo("tags", "more", "mylinks"),
+          ]),
+        ],
+        others: [collection("posts", [linksTo("tags", "links", "MYLINKS")])],
+        identifierCase: "fold-ascii",
+        columnsOf: () => Promise.resolve(new Map([["mylinks", columns]])),
+      });
+      // Each step looks a table up as the field it is at spells it.
+      expect(Object.fromEntries(judgement[fate])).toEqual({
+        MyLinks: used,
+        mylinks: used,
+      });
+    }
+  );
+
   it("goes as the translations table of what goes, which a field only names", async () => {
     const { stays, goes } = await judgeCompanions({
       going: [collection("pages")],

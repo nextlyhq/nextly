@@ -180,10 +180,17 @@ async function refuseNewlyShared({
         use.link === undefined || !areMirrored(link, use.link, identifierCase)
     );
     if (other !== undefined) {
+      // The field that had the table, under the name this save takes from it.
+      const renamed = before.some(
+        was =>
+          was.table === link.table &&
+          !after.some(({ use }) => use.field === was.use.field)
+      );
       throw sharedLinkTable(
         link,
         other.use,
-        await describedForReader(other.use)
+        await describedForReader(other.use),
+        renamed
       );
     }
   }
@@ -193,7 +200,8 @@ async function refuseNewlyShared({
 function sharedLinkTable(
   link: LinkTable,
   other: TableUse,
-  described: string
+  described: string,
+  renamed: boolean
 ): NextlyError {
   return NextlyError.validation({
     errors: [
@@ -202,8 +210,11 @@ function sharedLinkTable(
         code: "JUNCTION_TABLE_SHARED",
         message:
           `Field "${link.use.field ?? ""}" would store its links in the table "${link.table}", ` +
-          `which ${described} already uses. Give this field another name, or a link table of ` +
-          `its own.`,
+          `which ${described} already uses. ` +
+          (renamed
+            ? `Keep its old name, or remove the field and then add it again with a link table ` +
+              `of its own. The links stay with the other field.`
+            : `Give this field another name, or a link table of its own.`),
       },
     ],
     logContext: { junctionTable: link.table, usedBy: other },
