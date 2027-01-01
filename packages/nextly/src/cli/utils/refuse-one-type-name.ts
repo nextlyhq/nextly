@@ -30,6 +30,25 @@ interface TypedEntities {
 }
 
 /**
+ * What a refusal of `generate:types` leaves undone beside the types: it also writes the plugin
+ * import map, which the development server's check writes again where the map has fallen behind
+ * (`checkAdminComponents`). `build` never writes the map.
+ */
+const MAP_NOT_WRITTEN =
+  "The plugin import map was not written either: the development server brings an existing one up to date when you open the admin.";
+
+/** The refusal's next step: `steps`, and for `generate:types` what became of the import map. */
+function nextStep(
+  command: "generate:types" | "build",
+  ...steps: string[]
+): string {
+  return [
+    ...steps,
+    ...(command === "generate:types" ? [MAP_NOT_WRITTEN] : []),
+  ].join(" ");
+}
+
+/**
  * The refusal of `entities` that cannot be given distinct type names, naming both of the two that
  * clash, or undefined where each can.
  * The addresses are asked first: such a pair gives one type name too, and the address is what
@@ -53,7 +72,12 @@ export async function oneTypeNameRefusal(
     say: (line: string) => void;
   }
 ): Promise<CliError | undefined> {
-  const addresses = await oneAddressFormRefusal(entities, migrationsDir, say);
+  const addresses = await oneAddressFormRefusal(entities, {
+    migrationsDir,
+    writesTypes,
+    command,
+    say,
+  });
   if (addresses !== undefined || !writesTypes) return addresses;
   const clash = new TypeGenerator().typeNameClash(
     entities.collections,
@@ -64,13 +88,14 @@ export async function oneTypeNameRefusal(
   return new CliError("CONFIG_INVALID", {
     what: `No types were written: ${clash.first} and ${clash.second} both generate the type '${clash.typeName}'.`,
     why: "TypeScript would merge the two into one type or refuse the file, so neither would describe what it is given.",
-    next: [
+    next: nextStep(
+      command,
       "Rename the one that holds no content, then run the command again. A renamed entity gets a new, empty table, and the migration for it drops the old one with its content.",
       command === "build"
         ? "If both hold content, types can't be written for both: run `nextly build --no-types` to build without writing them."
         : "If both hold content, types can't be written for both.",
-      "The site still starts, and a command that writes no types still accepts this configuration.",
-    ].join(" "),
+      "The site still starts, and a command that writes no types still accepts this configuration."
+    ),
   });
 }
 
@@ -79,12 +104,18 @@ export async function oneTypeNameRefusal(
  * against the newest snapshot, as `migrate:check` does; one the snapshot records already exists
  * and is not judged. A history whose newest snapshot cannot be read here (a template's older
  * format is one) tells no new address from an existing one, so none is judged, and the run says so:
- * the types do not depend on it, and two such names still clash by their type.
+ * the types do not depend on it, and two such names still clash by their type. No snapshot at all
+ * tells no more. A run that writes the types refuses such a pair there all the same, since it gives
+ * one type; a build that writes none goes on, and says so, since the pair may be an existing one.
  */
 async function oneAddressFormRefusal(
   entities: TypedEntities,
-  migrationsDir: string,
-  say: (line: string) => void
+  {
+    migrationsDir,
+    writesTypes,
+    command,
+    say,
+  }: Parameters<typeof oneTypeNameRefusal>[1]
 ): Promise<CliError | undefined> {
   let latest: Awaited<ReturnType<typeof loadLatestSnapshot>>;
   try {
@@ -93,6 +124,12 @@ async function oneAddressFormRefusal(
     if (!(error instanceof SnapshotFileError)) throw error;
     say(
       "Addresses that differ only by `-` and `_` were not checked: the newest migration snapshot is in a form this check does not read, so a new address can't be told from an existing one. A site made from a template starts with such a snapshot, until its first migration of its own. The generated files are not affected."
+    );
+    return undefined;
+  }
+  if (latest === null && !writesTypes) {
+    say(
+      "Addresses that differ only by `-` and `_` were not checked: no migration snapshot says which addresses already exist, so a new one can't be told from an existing one."
     );
     return undefined;
   }
@@ -106,6 +143,10 @@ async function oneAddressFormRefusal(
     why: refused
       .map(({ refusal }) => `${refusal.code}: ${refusal.message}`)
       .join("\n"),
-    next: `${REFUSED_ADDRESS_NEXT_STEP} Then run the command again.`,
+    next: nextStep(
+      command,
+      REFUSED_ADDRESS_NEXT_STEP,
+      "Then run the command again."
+    ),
   });
 }

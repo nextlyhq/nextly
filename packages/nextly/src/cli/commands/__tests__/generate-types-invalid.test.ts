@@ -370,6 +370,44 @@ describe.each(["generate:types", "build"])(
   }
 );
 
+/** A migration snapshot recording the collections `slugs`, as `migrate:create` records them. */
+const snapshotOf = (slugs: string[]) => ({
+  version: 1,
+  migrationHash: "0".repeat(64),
+  snapshot: { tables: [] },
+  entities: {
+    collections: Object.fromEntries(
+      slugs.map(slug => [slug, { source: "code", settings: {} }])
+    ),
+    singles: {},
+    fieldGroups: {},
+  },
+});
+
+/**
+ * A migration of the history, its snapshot recording the collections `slugs`. The SQL file is
+ * what says it was written: a snapshot without one is not read.
+ */
+function recorded(slugs: string[]): void {
+  mkdirSync(join(dir, "migrations/meta"), { recursive: true });
+  writeFileSync(
+    join(dir, "migrations/meta/20260101_000000_000_base.snapshot.json"),
+    JSON.stringify(snapshotOf(slugs))
+  );
+  writeFileSync(
+    join(dir, "migrations/20260101_000000_000_base.sql"),
+    "-- UP\nSELECT 1;\n"
+  );
+  exported.config = {
+    ...(exported.config as object),
+    db: { migrationsDir: "./migrations" },
+  };
+}
+
+/** The generated files, without the history's own. */
+const outsideHistory = () =>
+  generatedFiles().filter(file => !file.startsWith("migrations/"));
+
 describe("two entities that give one type and both hold content", () => {
   const both = { collections: [named("post"), named("post-create-input")] };
   const typesFile = () =>
@@ -390,6 +428,30 @@ describe("two entities that give one type and both hold content", () => {
     expect(kept.status, kept.output).toBe(0);
     expect(typesFile()).toBe(before);
   });
+
+  // `build` never writes the map, so only `generate:types` has something to say about it. What it
+  // names is run in `component-map-despite-one-type-name.integration.test.ts`.
+  it.each([
+    ["two names that give one type", both],
+    [
+      "two addresses that differ only by - and _",
+      { collections: [named("blog-posts"), named("blog_posts")] },
+    ],
+  ])(
+    "generate:types says what still updates the plugin import map, refusing %s",
+    async (_pair, config) => {
+      exported.config = config;
+
+      const types = await generate("generate:types");
+      const build = await generate("build");
+
+      expect(types.status, types.output).toBe(1);
+      expect(types.output).toContain(
+        "The plugin import map was not written either: the development server brings an existing one up to date when you open the admin."
+      );
+      expect(build.output).not.toContain("import map");
+    }
+  );
 
   it("generate:types, which only writes types, does not name it", async () => {
     exported.config = both;
@@ -420,59 +482,41 @@ describe("build that writes the Zod schemas and no types", () => {
     expect(files.some(file => file.endsWith("nextly-types.ts"))).toBe(false);
   });
 
-  it("refuses two new addresses that differ only by - and _, without speaking of types", async () => {
+  it("refuses a new address beside one the history records, without speaking of types", async () => {
     exported.config = {
-      collections: [named("blog-posts"), named("blog_posts")],
+      collections: [named("blog_posts"), named("blog-posts")],
     };
+    recorded(["blog_posts"]);
 
     const ran = await generate("build", ZOD_ALONE);
 
     expect(ran.status, ran.output).toBe(1);
     expect(ran.output).toContain("SLUG_SAME_SNAKE_CASE");
     expect(ran.output).not.toContain("No types were written");
-    expect(generatedFiles()).toEqual([]);
+    expect(outsideHistory()).toEqual([]);
   });
-});
 
-/** A migration snapshot recording the collections `slugs`, as `migrate:create` records them. */
-const snapshotOf = (slugs: string[]) => ({
-  version: 1,
-  migrationHash: "0".repeat(64),
-  snapshot: { tables: [] },
-  entities: {
-    collections: Object.fromEntries(
-      slugs.map(slug => [slug, { source: "code", settings: {} }])
-    ),
-    singles: {},
-    fieldGroups: {},
-  },
+  it("judges no address where no migration says which exist, and says so", async () => {
+    // Made through development, neither can be told from a new one.
+    exported.config = {
+      collections: [named("blog_posts"), named("blog-posts")],
+    };
+
+    const ran = await generate("build", ZOD_ALONE);
+
+    expect(ran.status, ran.output).toBe(0);
+    expect(ran.output).toMatch(
+      /were not checked: no migration snapshot says which addresses already exist/
+    );
+    expect(
+      generatedFiles().filter(file => /blog.posts\.zod\.ts$/.test(file))
+    ).toHaveLength(2);
+  });
 });
 
 describe.each(["generate:types", "build"])(
   "%s with two addresses that share one snake_case form",
   command => {
-    /**
-     * A migration of the history, its snapshot recording the collections `slugs`. The SQL file is
-     * what says it was written: a snapshot without one is not read.
-     */
-    function recorded(slugs: string[]): void {
-      mkdirSync(join(dir, "migrations/meta"), { recursive: true });
-      writeFileSync(
-        join(dir, "migrations/meta/20260101_000000_000_base.snapshot.json"),
-        JSON.stringify(snapshotOf(slugs))
-      );
-      writeFileSync(
-        join(dir, "migrations/20260101_000000_000_base.sql"),
-        "-- UP\nSELECT 1;\n"
-      );
-      exported.config = {
-        ...(exported.config as object),
-        db: { migrationsDir: "./migrations" },
-      };
-    }
-    const outsideHistory = () =>
-      generatedFiles().filter(file => !file.startsWith("migrations/"));
-
     it("refuses a new pair by the address rule alone, as migrate:check does, and writes nothing", async () => {
       exported.config = {
         collections: [named("blog-posts"), named("blog_posts")],
