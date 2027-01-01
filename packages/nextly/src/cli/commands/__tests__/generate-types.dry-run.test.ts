@@ -7,6 +7,7 @@
  * run adds are the files the dry run named, so a file the dry run leaves out
  * (or names but the real run never writes) fails here.
  */
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -106,13 +107,18 @@ function config(plugins: unknown[], typescript: { zod?: boolean } = {}): void {
   });
 }
 
-/** Runs the command in `cwd` and answers what it printed through `info`. */
+/** Runs the command in `cwd` and answers what it printed through `info` and, as a list, `item`. */
 async function run(
   cwd: string,
   options: { dryRun?: boolean; zod?: boolean } = {}
 ): Promise<string[]> {
   const context = createContext({ cwd });
-  const info = vi.spyOn(context.logger, "info").mockImplementation(() => {});
+  const printed: string[] = [];
+  for (const said of ["info", "item"] as const) {
+    vi.spyOn(context.logger, said).mockImplementation((line: string) => {
+      printed.push(line);
+    });
+  }
   for (const quiet of [
     "success",
     "header",
@@ -124,7 +130,7 @@ async function run(
     vi.spyOn(context.logger, quiet).mockImplementation(() => {});
   }
   await runGenerateTypes({ cwd, ...options }, context);
-  return info.mock.calls.map(call => String(call[0]));
+  return printed;
 }
 
 /** The lines from the first "Would" line on: the dry run's report. */
@@ -339,4 +345,19 @@ describe("generate:types --dry-run", () => {
       exit.mockRestore();
     }
   );
+});
+
+describe("generate:types once no plugin declares blocks", () => {
+  it("removes the manifest an earlier run wrote, and lists it as removed", async () => {
+    const cwd = await project();
+    const manifest = join(cwd, "src/types/blocks.manifest.json");
+    await run(cwd);
+    expect(existsSync(manifest)).toBe(true);
+    config([]);
+
+    const printed = await run(cwd);
+
+    expect(existsSync(manifest)).toBe(false);
+    expect(printed).toContain("Removed src/types/blocks.manifest.json");
+  });
 });
