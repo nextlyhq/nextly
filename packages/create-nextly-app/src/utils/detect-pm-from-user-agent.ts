@@ -30,6 +30,14 @@ export function detectPmFromUserAgent(
 }
 
 /**
+ * The manager of the command that launched this one, from its user agent,
+ * npm where none says: what installs a project nothing else names a manager
+ * for.
+ */
+export const launchingManager = (): PackageManager =>
+  detectPmFromUserAgent(process.env.npm_config_user_agent) ?? "npm";
+
+/**
  * The `packageManager` value the launching command's user agent names,
  * `<name>@<version>`, for pnpm and Yarn when the version is exact: Corepack
  * runs that version, and with no field falls back to its own default (Yarn

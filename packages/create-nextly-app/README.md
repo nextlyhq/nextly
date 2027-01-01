@@ -75,6 +75,7 @@ Without a terminal, a run missing an answer stops before writing anything and na
 | `--agent-rules <yes\|no>` |       | Whether the coding tools get their permission rules; recorded in the plan, not set up yet      | `yes`                                     |
 | `--package-manager <pm>`  |       | `npm`, `pnpm`, `yarn`, `bun`                                                                   | the one that ran the CLI                  |
 | `--git` / `--no-git`      |       | Make a git repository with a first commit                                                      | `--git` outside a repository              |
+| `--join-workspace`        |       | Inside a monorepo, add the project to the workspace's list and install from its root, unasked  | asked; outside a terminal, not joined     |
 | `--preset <name\|file>`   |       | Start from a saved preset or a preset file; any other flag wins                                |                                           |
 | `--yes`                   | `-y`  | Take the default for every answer not given                                                    | `false`                                   |
 | `--dry-run`               |       | Check everything, the connection included, and print the plan; write, install and send nothing | `false`                                   |
@@ -82,6 +83,10 @@ Without a terminal, a run missing an answer stops before writing anything and na
 | `--branch <branch>`       | `-b`  | Retired: changes nothing (no start is downloaded any more)                                     |                                           |
 | `--version`               | `-V`  | Print the CLI version                                                                          |                                           |
 | `--help`                  | `-h`  | Show help text                                                                                 |                                           |
+
+### Inside a monorepo
+
+Made in a folder inside a workspace (a `pnpm-workspace.yaml`, or a `package.json` with `workspaces`, in a parent folder of the same repository), a project is installed with the workspace's package manager, whichever command started the CLI. `--package-manager` naming another is refused. The CLI asks whether to add the folder to the workspace's list (yes by default). It adds the folder's exact path, never widening a glob, and keeps the file as it was everywhere else. Then it allows the native builds in the workspace's settings and installs from its root. Without a terminal, or with `--yes`, a folder the workspace's list does not name is not added unless `--join-workspace` is given: the steps to join are printed instead, and nothing in the workspace changes. A folder the list already names, by its path or a glob, is a member already, so it is installed from the root without asking. That install may allow the native builds in the root's settings and update the lockfile, as any member's install would. pnpm, npm and Bun workspaces are joined. For a Yarn workspace, the steps are printed. If the workspace has a `turbo.json`, it is left as it is, and the CLI prints what the pipeline needs: the build migrates the database, so the migration should not run inside a cached task.
 
 The old flags still work for now and print their new spelling: `-t`/`--template blank|plugin` is `--start`, `-d`/`--database` is `--db`, and `--no-skills` is `--agents none`. `-t blog` is refused: the Blog template was removed.
 
