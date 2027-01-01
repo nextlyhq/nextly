@@ -8,7 +8,10 @@
  */
 import { resolve } from "node:path";
 
-import { judgeMigrationAddresses } from "../../domains/schema/migrate-create/addresses";
+import {
+  judgeMigrationAddresses,
+  REFUSED_ADDRESS_NEXT_STEP,
+} from "../../domains/schema/migrate-create/addresses";
 import {
   loadLatestSnapshot,
   SnapshotFileError,
@@ -38,11 +41,14 @@ export async function oneTypeNameRefusal(
   {
     migrationsDir,
     writesTypes,
+    command,
     say,
   }: {
     /** Absolute. */
     migrationsDir: string;
     writesTypes: boolean;
+    /** The command asking, which decides what the refusal can offer. */
+    command: "generate:types" | "build";
     /** Told of a check that could not be made. */
     say: (line: string) => void;
   }
@@ -58,7 +64,13 @@ export async function oneTypeNameRefusal(
   return new CliError("CONFIG_INVALID", {
     what: `No types were written: ${clash.first} and ${clash.second} both generate the type '${clash.typeName}'.`,
     why: "TypeScript would merge the two into one type or refuse the file, so neither would describe what it is given.",
-    next: "Rename one of the two, then run the command again. The site still starts, and a command that writes no types still accepts this configuration.",
+    next: [
+      "Rename the one that holds no content, then run the command again. A renamed entity gets a new, empty table, and the migration for it drops the old one with its content.",
+      command === "build"
+        ? "If both hold content, types can't be written for both: run `nextly build --no-types` to build without writing them."
+        : "If both hold content, types can't be written for both.",
+      "The site still starts, and a command that writes no types still accepts this configuration.",
+    ].join(" "),
   });
 }
 
@@ -94,6 +106,6 @@ async function oneAddressFormRefusal(
     why: refused
       .map(({ refusal }) => `${refusal.code}: ${refusal.message}`)
       .join("\n"),
-    next: "Give the new one another address, then run the command again.",
+    next: `${REFUSED_ADDRESS_NEXT_STEP} Then run the command again.`,
   });
 }

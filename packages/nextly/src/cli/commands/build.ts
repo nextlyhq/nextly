@@ -426,6 +426,7 @@ export async function runBuild(
         configResult.config.db.migrationsDir
       ),
       writesTypes: options.types !== false,
+      command: "build",
       say: line => logger.warn(line),
     });
     if (refusal !== undefined) {

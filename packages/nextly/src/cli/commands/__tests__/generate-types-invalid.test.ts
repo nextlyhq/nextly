@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { REFUSED_ADDRESS_NEXT_STEP } from "../../../domains/schema/migrate-create/addresses";
 import { reviewWorkflow } from "../../../domains/workflows/preset";
 import { definePlugin } from "../../../plugins/define-plugin";
 import { clearConfigCache } from "../../utils/config-loader";
@@ -325,6 +327,23 @@ describe.each(["generate:types", "build"])(
       }
     );
 
+    it("says what a rename costs, and goes on once one of the two is renamed", async () => {
+      exported.config = {
+        collections: [named("post"), named("post-create-input")],
+      };
+      const refused = await generate(command);
+      expect(refused.status, refused.output).toBe(1);
+      expect(refused.output).toContain("Rename the one that holds no content");
+      expect(refused.output).toContain("a new, empty table");
+      exported.config = {
+        collections: [named("post"), named("post-entry")],
+      };
+
+      const ran = await generate(command);
+
+      expect(ran.status, ran.output).toBe(0);
+    });
+
     it("goes on where the names give two types (the control)", async () => {
       exported.config = {
         collections: [named("post"), named("post-draft")],
@@ -350,6 +369,37 @@ describe.each(["generate:types", "build"])(
     });
   }
 );
+
+describe("two entities that give one type and both hold content", () => {
+  const both = { collections: [named("post"), named("post-create-input")] };
+  const typesFile = () =>
+    readFileSync(join(dir, "types/generated/nextly-types.ts"), "utf-8");
+
+  it("build names the build that keeps both, and that one leaves the types file as it is", async () => {
+    exported.config = { collections: [named("post")] };
+    const first = await generate("build");
+    expect(first.status, first.output).toBe(0);
+    const before = typesFile();
+    exported.config = both;
+
+    const refused = await generate("build");
+    const kept = await generate("build", ["--no-types"]);
+
+    expect(refused.status, refused.output).toBe(1);
+    expect(refused.output).toContain("`nextly build --no-types`");
+    expect(kept.status, kept.output).toBe(0);
+    expect(typesFile()).toBe(before);
+  });
+
+  it("generate:types, which only writes types, does not name it", async () => {
+    exported.config = both;
+
+    const refused = await generate("generate:types");
+
+    expect(refused.status, refused.output).toBe(1);
+    expect(refused.output).not.toContain("--no-types");
+  });
+});
 
 describe("build that writes the Zod schemas and no types", () => {
   const ZOD_ALONE = ["--no-types", "--zod"];
@@ -446,6 +496,8 @@ describe.each(["generate:types", "build"])(
 
       expect(ran.status, ran.output).toBe(1);
       expect(ran.output).toContain("SLUG_SAME_SNAKE_CASE");
+      // The way on for an entity that already exists, in the migrate commands' own words.
+      expect(ran.output).toContain(REFUSED_ADDRESS_NEXT_STEP);
       expect(outsideHistory()).toEqual([]);
     });
 

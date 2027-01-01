@@ -129,7 +129,7 @@ export function judgeMigrationAddresses(
  * rule, or only by a development push before the first migration) cannot be
  * told apart from a new one here, since these commands read no database.
  */
-const REFUSED_ADDRESS_NEXT_STEP =
+export const REFUSED_ADDRESS_NEXT_STEP =
   "Give each refused address one the rule accepts. If an entity already exists under it (made before this rule, or only by a development push), remove it from the configuration, create and apply the migration, then add it back under an accepted address.";
 
 /** One line per judged address, naming the address and the reason. */

@@ -286,6 +286,7 @@ export async function runGenerateTypes(
       configResult.config.db.migrationsDir
     ),
     writesTypes: true,
+    command: "generate:types",
     say: line => logger.warn(line),
   });
   if (refusal !== undefined) {
