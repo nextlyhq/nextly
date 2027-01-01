@@ -297,14 +297,11 @@ export default function CollectionTable(): JSX.Element {
     }));
     deleteSelected(selected, {
       onSuccess: ({ message, items, errors }) => {
-        // Off the list already: deleted by somebody else, or by this delete, which then stopped
-        // with their tables still to go. Said, and selected no more.
-        const unfinished = errors.filter(
-          ({ outcome }) => outcome === "unfinished"
-        );
+        // Nothing of these is left to delete here: one not there any more, or one whose address
+        // names another collection now, which is selected only if the person selects it. Said, and
+        // selected no more.
         const gone = errors.filter(
-          ({ outcome }) =>
-            outcome === "already-deleted" || outcome === "unfinished"
+          ({ outcome }) => outcome === "not-found" || outcome === "replaced"
         );
         deselect([...items, ...gone].map(({ id }) => id));
         const reasons = errors.map(error => error.message).join(" ");
@@ -319,11 +316,8 @@ export default function CollectionTable(): JSX.Element {
           return;
         }
         setBulkDeleteDialogOpen(false);
-        if (unfinished.length > 0) {
-          toast.error(message, { description: reasons });
-        } else if (gone.length > 0) {
-          toast.info(message, { description: reasons });
-        } else toast.success(message);
+        if (gone.length > 0) toast.info(message, { description: reasons });
+        else toast.success(message);
       },
       onError: err => {
         toast.error("Deletion failed", { description: err.message });

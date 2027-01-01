@@ -31,6 +31,7 @@ const {
   deleteOne,
   toastError,
   toastWarning,
+  toastInfo,
 } = vi.hoisted(() => ({
   /** Whether a bulk delete asked for stays running, as until the server answers. */
   inFlight: { stays: false },
@@ -40,6 +41,7 @@ const {
   deleteOne: vi.fn(),
   toastError: vi.fn(),
   toastWarning: vi.fn(),
+  toastInfo: vi.fn(),
 }));
 
 vi.mock("@admin/services/collectionApi", async importOriginal => {
@@ -76,7 +78,12 @@ vi.mock("@admin/components/ui", async importOriginal => {
   const actual = await importOriginal<typeof import("@admin/components/ui")>();
   return {
     ...actual,
-    toast: { ...actual.toast, error: toastError, warning: toastWarning },
+    toast: {
+      ...actual.toast,
+      error: toastError,
+      warning: toastWarning,
+      info: toastInfo,
+    },
   };
 });
 
@@ -354,41 +361,27 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
     expect((await bar()).textContent).toContain("1 collection selected");
   }, 30_000);
 
-  it("closes, selects nothing and says why, where the delete stopped once they were off the list", async () => {
-    const reason =
-      '"c1" is off the list, but the delete stopped before it was done.';
-    answers({
-      message: "Deleted 0 of 1 collections.",
-      items: [],
-      errors: [{ id: "col_1", outcome: "unfinished", message: reason }],
-    });
-    await select("Collection 1");
-    await confirm(await openDelete(), "Delete 1 Collection");
+  it.each([
+    ["not-found", '"c1" is not there, or you may not see it.'],
+    ["replaced", '"c1" is no longer the collection that was selected.'],
+  ])(
+    "closes, selects nothing and says why, where the others were %s",
+    async (outcome, reason) => {
+      answers({
+        message: "Deleted 1 of 2 collections.",
+        items: [{ id: "col_0", slug: "c0" }],
+        errors: [{ id: "col_1", outcome, message: reason }],
+      });
+      await select("Collection 0");
+      await select("Collection 1");
+      await confirm(await openDelete(), "Delete 2 Collections");
 
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(toastError).toHaveBeenCalledWith("Deleted 0 of 1 collections.", {
-      description: reason,
-    });
-    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
-  }, 30_000);
-
-  it("closes, and selects nothing, where the others had been deleted already", async () => {
-    answers({
-      message: "Deleted 1 of 2 collections.",
-      items: [{ id: "col_0", slug: "c0" }],
-      errors: [
-        {
-          id: "col_1",
-          outcome: "already-deleted",
-          message: '"c1" had been deleted already.',
-        },
-      ],
-    });
-    await select("Collection 0");
-    await select("Collection 1");
-    await confirm(await openDelete(), "Delete 2 Collections");
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
-  }, 30_000);
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(toastInfo).toHaveBeenCalledWith("Deleted 1 of 2 collections.", {
+        description: reason,
+      });
+      expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+    },
+    30_000
+  );
 });

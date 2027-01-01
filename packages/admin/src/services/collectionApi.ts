@@ -160,8 +160,10 @@ export interface SelectedCollection {
 }
 
 /**
- * One that was not deleted, and why. `outcome` is `already-deleted` where it is
- * gone, and `kept` where it stays; any other says it may still be there.
+ * One that was not deleted, and why. `outcome` is `not-found` where it is not
+ * there or not for this person to see, `replaced` where its address names
+ * another collection now, and `kept` where it stays; any other says it may still
+ * be there.
  */
 export type NotDeletedCollection = PerItemError & {
   slug: string;
@@ -176,7 +178,7 @@ export type SelectedCollectionsDeleted = Omit<
 
 /**
  * Delete those of `collections` that can go, in one operation: `items` are the
- * deleted ones, and `errors` names each other one with why (deleted already,
+ * deleted ones, and `errors` names each other one with why (not there,
  * replaced under its slug, defined in code, or in use). A failure of the whole
  * delete rejects.
  */

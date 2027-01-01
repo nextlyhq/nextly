@@ -127,6 +127,11 @@ export interface EntityDependents {
   readonly fields: readonly FieldReference[];
   /** How many more fields there are that `fields` leaves out, as the reader may not know of them. */
   readonly hiddenFields?: number;
+  /**
+   * Whether keys and elements are named by their owner alone: a table's or a key's name can hold
+   * the slug of a collection the reader may not know of.
+   */
+  readonly ownersOnly?: boolean;
   readonly foreignKeys: readonly ForeignKeyInto[];
   /**
    * Keys the database holds into its tables that no configuration declares:
@@ -830,6 +835,16 @@ function describeElement(element: ElementOnTable): string {
   return `the ${ELEMENT_NOUNS[element.kind]} "${element.name}" on "${element.table}" (${describeOwner(element.owner)})`;
 }
 
+/** Whose `parts` are, each owner once. */
+function ownersOf(
+  parts: ReadonlyArray<{ owner: Parameters<typeof describeOwner>[0] | null }>
+): string[] {
+  const owners = parts.map(({ owner }) =>
+    owner === null ? "an owner nothing records" : describeOwner(owner)
+  );
+  return [...new Set(owners)].map(owner => `from ${owner}`);
+}
+
 /** What the fields that name an entity of each kind do to it, as a refusal says. */
 const FIELDS_THAT: Record<EntityKind, string> = {
   collection: "Fields that point at it",
@@ -851,17 +866,21 @@ function describeDependents(dependents: EntityDependents): string {
   if (fields.length > 0) {
     parts.push(`${FIELDS_THAT[dependents.kind]}: ${fields.join(", ")}.`);
   }
-  if (dependents.foreignKeys.length > 0 || dependents.retainedKeys.length > 0) {
-    parts.push(
-      `Foreign keys that point at its tables: ${[
+  const keys = dependents.ownersOnly
+    ? ownersOf([...dependents.foreignKeys, ...dependents.retainedKeys])
+    : [
         ...dependents.foreignKeys.map(describeForeignKey),
         ...dependents.retainedKeys.map(describeRetainedKey),
-      ].join(", ")}.`
-    );
+      ];
+  if (keys.length > 0) {
+    parts.push(`Foreign keys that point at its tables: ${keys.join(", ")}.`);
   }
-  if (dependents.elements.length > 0) {
+  const elements = dependents.ownersOnly
+    ? ownersOf(dependents.elements)
+    : dependents.elements.map(describeElement);
+  if (elements.length > 0) {
     parts.push(
-      `What other owners added to its tables: ${dependents.elements.map(describeElement).join(", ")}.`
+      `What other owners added to its tables: ${elements.join(", ")}.`
     );
   }
   return parts.join(" ");
@@ -951,7 +970,8 @@ function dependentsRefusal(
  * The refusal of one collection for what depends on it, for a delete that leaves
  * it and goes on with the others: the words a delete of it alone is refused with,
  * naming only the fields of what `readable` lets the reader know of and counting
- * the rest.
+ * the rest. One who may not read everything is told whose the keys and elements
+ * are, not which tables they are on.
  */
 export function dependentsRefusalOf(
   slug: string,
@@ -965,6 +985,8 @@ export function dependentsRefusalOf(
     ...dependents,
     fields,
     hiddenFields: dependents.fields.length - fields.length,
+    ownersOnly:
+      readable.collection !== undefined || readable.single !== undefined,
   };
   return dependentsRefusal(new Map([[slug, shown]]), [slug], [dependents.kind]);
 }

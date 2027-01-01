@@ -50,11 +50,11 @@ export interface ChosenRow {
 }
 
 /**
- * What became of a collection a bulk delete does not say it deleted: somebody
- * had `already-deleted` it, it was `kept` as it is, or the delete stopped with
- * it `unfinished`, off the list while its tables may still stand.
+ * What became of a collection a bulk delete did not delete: it was `not-found`,
+ * deleted by somebody else or not for this person to see, its address names
+ * another collection now and it was `replaced`, or it was `kept` as it is.
  */
-export type NotDeletedOutcome = "already-deleted" | "kept" | "unfinished";
+export type NotDeletedOutcome = "not-found" | "replaced" | "kept";
 
 /** A collection that can go, with its row, or one that can't, with why. */
 export interface JudgedCollections<Row extends ChosenRow> {
@@ -87,7 +87,7 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
 }): Promise<JudgedCollections<Row>> {
   const readable = args.readable ?? {};
   const reasons = new Map<string, NextlyError>();
-  const missing = new Set<string>();
+  const outcomes = new Map<string, NotDeletedOutcome>();
   let going: { chosen: ChosenCollection; row: Row }[] = [];
   for (const chosen of args.chosen) {
     const mayKnow = isReadableBy(
@@ -95,7 +95,10 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
       readable
     );
     const row = mayKnow ? await args.load(chosen.slug) : null;
-    if (row === null) missing.add(chosen.slug);
+    if (row === null) outcomes.set(chosen.slug, "not-found");
+    else if (!isTheOneChosen(chosen, row)) {
+      outcomes.set(chosen.slug, "replaced");
+    }
     const reason = reasonOfItsOwn(chosen, row);
     if (reason !== undefined) reasons.set(chosen.slug, reason);
     else if (row !== null) going.push({ chosen, row });
@@ -128,7 +131,7 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
     staying: args.chosen.flatMap(chosen => {
       const reason = reasons.get(chosen.slug);
       if (reason === undefined) return [];
-      const outcome = missing.has(chosen.slug) ? "already-deleted" : "kept";
+      const outcome = outcomes.get(chosen.slug) ?? "kept";
       return [{ chosen, outcome, reason }];
     }),
   };
@@ -166,8 +169,8 @@ function reasonOfItsOwn(
   const { slug } = chosen;
   if (row === null) {
     return NextlyError.notFound({
-      message: `"${slug}" had been deleted already.`,
-      logContext: { reason: "collection-already-deleted", slug },
+      message: `"${slug}" is not there, or you may not see it.`,
+      logContext: { reason: "collection-not-found", slug },
     });
   }
   // An address deleted and used again names another collection, which nobody chose.

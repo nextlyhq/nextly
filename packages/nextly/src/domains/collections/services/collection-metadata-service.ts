@@ -66,10 +66,7 @@ import type { ReadableOwnerSlugs } from "./collection-dependents";
 import type { ConfirmedEntries } from "./collection-entry-counts";
 import { collectionSaveIssuesDdl } from "./collection-save-issues-ddl";
 import { collectionTableName } from "./collection-utils";
-import type {
-  ChosenCollection,
-  NotDeletedOutcome,
-} from "./collections-that-can-go";
+import type { ChosenCollection } from "./collections-that-can-go";
 import { creationSecond } from "./creation-time";
 import { slugLettersOf } from "./slug-as-stored";
 import type { TeardownAdapter } from "./teardown-adapter-in-transaction";
@@ -1933,55 +1930,27 @@ export class CollectionMetadataService extends BaseService {
           ),
         ...(readable === undefined ? {} : { readable }),
       });
-      const removed = going.map(({ chosen: each, row }) => ({
-        slug: each.slug,
-        collection: row,
-      }));
-      let stopped: NextlyError | undefined;
-      if (removed.length > 0) {
-        try {
-          await this.removeJudged(removed, confirmedEntries);
-        } catch (error) {
-          stopped = await this.stoppedOnceUnregistered(removed, error);
-        }
-      }
-      const notDeleted = new Map<
-        string,
-        { outcome: NotDeletedOutcome; reason: NextlyError }
-      >(staying.map(each => [each.chosen.slug, each]));
-      if (stopped !== undefined) {
-        for (const { slug } of removed) {
-          notDeleted.set(slug, { outcome: "unfinished", reason: stopped });
-        }
+      if (going.length > 0) {
+        await this.removeJudged(
+          going.map(({ chosen: { slug }, row }) => ({ slug, collection: row })),
+          confirmedEntries
+        );
       }
       return {
         success: true,
         statusCode: 200,
-        message: bulkDeleteMessage(
-          chosen.length - notDeleted.size,
-          chosen.length
-        ),
+        message: bulkDeleteMessage(going.length, chosen.length),
         data: {
-          deleted: chosen
-            .filter(({ slug }) => !notDeleted.has(slug))
-            .map(({ id, slug }) => ({ id, slug })),
-          notDeleted: chosen.flatMap(({ id, slug }) => {
-            const why = notDeleted.get(slug);
-            if (why === undefined) return [];
-            const { outcome, reason } = why;
-            return [
-              {
-                id,
-                slug,
-                outcome,
-                code: String(reason.code),
-                message:
-                  outcome === "unfinished"
-                    ? `"${slug}" is off the list, but ${reason.publicMessage}`
-                    : reason.publicMessage,
-              },
-            ];
-          }),
+          deleted: going.map(({ chosen: { id, slug } }) => ({ id, slug })),
+          notDeleted: staying.map(
+            ({ chosen: { id, slug }, outcome, reason }) => ({
+              id,
+              slug,
+              outcome,
+              code: String(reason.code),
+              message: reason.publicMessage,
+            })
+          ),
         },
       };
     } catch (error: unknown) {
@@ -1991,36 +1960,6 @@ export class CollectionMetadataService extends BaseService {
         this.dialect
       );
     }
-  }
-
-  /**
-   * What to say of collections whose removal failed once every one of them was
-   * off the list, which the Builder's writer leaves so: their drop files run
-   * after the registry rows are gone, and stay for `nextly migrate` where one
-   * fails. Any other failure is thrown as it is: the collections still stand.
-   */
-  private async stoppedOnceUnregistered(
-    removed: ReadonlyArray<{ slug: string }>,
-    error: unknown
-  ): Promise<NextlyError> {
-    if (this.saveDeps() === undefined) throw error;
-    clearRegistryRowCache();
-    for (const { slug } of removed) {
-      if ((await this.registeredRow(slug)) !== null) throw error;
-    }
-    this.logger.error(
-      `A delete of ${removed.map(({ slug }) => JSON.stringify(slug)).join(", ")} stopped after they were unregistered: ${error instanceof Error ? error.message : String(error)}`
-    );
-    return new NextlyError({
-      code: "NEXTLY_MIGRATION_APPLY_FAILED",
-      publicMessage:
-        "the delete stopped before it was done: its tables may still stand, with their entries. Run `nextly migrate` to finish it.",
-      logContext: {
-        reason: "collection-delete-stopped",
-        slugs: removed.map(({ slug }) => slug),
-      },
-      ...(error instanceof Error ? { cause: error } : {}),
-    });
   }
 
   /** A collection's registry row, or null where none is registered. */

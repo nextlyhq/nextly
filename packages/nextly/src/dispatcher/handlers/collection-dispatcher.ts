@@ -1065,7 +1065,7 @@ const COLLECTIONS_METHODS: Record<
     },
   },
   // Deletes those of the named collections that can go, in one operation, and
-  // names each other one with why it stayed: deleted already, replaced under its
+  // names each other one with why it stayed: not there, replaced under its
   // address, defined in code by now, holding another number of entries than was
   // confirmed, or used by something that stays. Status 200
   // for a partial success, as the entries' bulk delete answers one. Each error

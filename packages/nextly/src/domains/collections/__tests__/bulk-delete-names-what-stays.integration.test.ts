@@ -120,9 +120,9 @@ describe.each(getConfiguredTestDialects())(
       expect(errors).toEqual([
         {
           ...named(set[0]),
-          outcome: "already-deleted",
+          outcome: "not-found",
           code: "NOT_FOUND",
-          message: '"posts" had been deleted already.',
+          message: '"posts" is not there, or you may not see it.',
         },
       ]);
       expect(await standing("tags", "notes")).toEqual({
@@ -150,7 +150,7 @@ describe.each(getConfiguredTestDialects())(
       expect(errors).toEqual([
         {
           ...named(set[0]),
-          outcome: "kept",
+          outcome: "replaced",
           code: "CONFLICT",
           message:
             '"posts" is no longer the collection that was selected: another may have been made under its address. It stays as it is. Select it again to delete it.',
@@ -301,40 +301,31 @@ describe.each(getConfiguredTestDialects())(
       expect(items).toEqual(set.map(named));
     }, 300_000);
 
-    it("says which are off the list with their tables still to go, where a drop fails", async () => {
-      for (const name of ["posts", "tags", "notes"]) await make(name);
-      const set = await chosen("posts", "tags", "notes");
+    it("passes on the delete's own failure where a drop fails, and claims nothing more", async () => {
+      for (const name of ["posts", "tags"]) await make(name);
+      const set = await chosen("posts", "tags");
       const failed = failStatements(project.adapter, dropOf("dc_tags"));
 
-      const { items, errors } = await project.deleteWhatCanGo(set);
+      const stopped = await project.deleteWhatCanGo(set).then(
+        () => undefined,
+        (error: unknown) => error
+      );
       vi.restoreAllMocks();
 
       expect(failed()).toBeGreaterThan(0);
-      expect(items).toEqual([]);
-      expect(errors).toEqual(
-        set.map(each => ({
-          ...named(each),
-          outcome: "unfinished",
-          code: "NEXTLY_MIGRATION_APPLY_FAILED",
-          message: `"${each.slug}" is off the list, but the delete stopped before it was done: its tables may still stand, with their entries. Run \`nextly migrate\` to finish it.`,
-        }))
-      );
-      expect(await project.listedInBuilder()).toEqual([]);
+      expect(NextlyError.is(stopped)).toBe(true);
       expect(await project.tableExists("dc_tags")).toBe(true);
 
-      // And `nextly migrate` does finish it, as the answer says.
-      await project.stop();
-      const migrated = await project.migrate(project.developmentDatabase());
-      expect(migrated.code, migrated.said).toBe(0);
-      for (const { slug } of set) {
-        expect(
-          await project.tableExists(
-            `dc_${slug}`,
-            project.developmentDatabase()
-          ),
-          slug
-        ).toBe(false);
-      }
+      // Asked again, it does not say that what is off the list was deleted: its table stands.
+      const { items, errors } = await project.deleteWhatCanGo(set);
+      expect(items).toEqual([]);
+      expect(errors.map(({ slug, outcome }) => ({ slug, outcome }))).toEqual([
+        { slug: "posts", outcome: "not-found" },
+        { slug: "tags", outcome: "not-found" },
+      ]);
+      expect(errors[1].message).toBe(
+        '"tags" is not there, or you may not see it.'
+      );
     }, 300_000);
 
     it("refuses the delete where a collection was replaced after it was judged", async () => {

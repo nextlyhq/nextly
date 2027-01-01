@@ -62,15 +62,15 @@ describe("whether an address still names the collection that was selected", () =
   it("leaves one with the same id created a second later", async () => {
     expect(
       await judged({ id: "a", createdAt: new Date(made.getTime() + 1_000) })
-    ).toBe("kept");
+    ).toBe("replaced");
   });
 
   it("leaves one with another id created at the same time", async () => {
-    expect(await judged({ id: "b", createdAt: made })).toBe("kept");
+    expect(await judged({ id: "b", createdAt: made })).toBe("replaced");
   });
 
   it("leaves one whose creation time can't be read", async () => {
-    expect(await judged({ id: "a", createdAt: null })).toBe("kept");
+    expect(await judged({ id: "a", createdAt: null })).toBe("replaced");
   });
 });
 
@@ -135,9 +135,43 @@ describe("what an answer may name to the person deleting", () => {
 
   it("answers about a collection they may not read as about one that is not there", async () => {
     expect(await answered(["people"], "salaries")).toEqual({
-      outcome: "already-deleted",
-      says: '"salaries" had been deleted already.',
+      outcome: "not-found",
+      says: '"salaries" is not there, or you may not see it.',
       loaded: [],
     });
+  });
+
+  /** The refusal of `people` for a key the app declares on a table named after `salaries`. */
+  async function keyRefusal(readable?: { collection: string[] }) {
+    const { staying } = await collectionsThatCanGo({
+      chosen: [{ ...SELECTED, slug: "people" }],
+      load: () => Promise.resolve({ id: "a", createdAt: SELECTED.createdAt }),
+      tablesOf: () => ["dc_people"],
+      sources: {
+        ...nothing,
+        recordedElements: () =>
+          Promise.resolve([
+            {
+              kind: "index" as const,
+              name: "dc_people_salaries_idx",
+              table: "dc_people",
+              owner: { kind: "plugin" as const, id: "payroll" },
+            },
+          ]),
+      },
+      moved: () => Promise.resolve([]),
+      ...(readable === undefined ? {} : { readable }),
+    });
+    return staying[0].reason.publicMessage;
+  }
+
+  it("names whose an added part is, and not the part, to one who may not read everything", async () => {
+    expect(await keyRefusal()).toContain("dc_people_salaries_idx");
+
+    const limited = await keyRefusal({ collection: ["people"] });
+    expect(limited).toContain(
+      'What other owners added to its tables: from plugin "payroll".'
+    );
+    expect(limited).not.toContain("salaries");
   });
 });
