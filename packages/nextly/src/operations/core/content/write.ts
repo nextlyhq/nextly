@@ -216,11 +216,14 @@ function ofAnotherLanguage(
 
 /**
  * `error` without the revision the entry has now, for an agent: given it, one can send its change
- * again over work it hasn't read.
+ * again over work it hasn't read. Nor the number of its newest version, which can be the same.
  */
 function withoutRevision(error: NextlyError): NextlyError {
-  const { currentVersion: now, ...told } = (error.publicData ??
-    {}) as Partial<StaleVersionPublicData>;
+  const {
+    currentVersion: now,
+    historyVersion: _newest,
+    ...told
+  } = (error.publicData ?? {}) as Partial<StaleVersionPublicData>;
   return new NextlyError({
     code: error.code,
     // The save's own refusal says it in its words.

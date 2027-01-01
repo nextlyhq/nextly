@@ -745,6 +745,15 @@ export interface OperationDefinition<
    * decide that.
    */
   readonly chatExposed?: boolean;
+  /**
+   * Set on an operation that coding tools are served through `nextly mcp`, on
+   * this machine and on a saved site, and that chat apps may not see: it runs
+   * on no chat door. One that chat apps may see (`chatExposed`) is served to
+   * coding tools too, and leaves this out.
+   *
+   * @experimental
+   */
+  readonly codingTools?: true;
   readonly permission: OperationPermission;
   /** Whether `--dry-run` returns the run's plan without changing anything. */
   readonly dryRun: boolean;

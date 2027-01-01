@@ -232,6 +232,8 @@ const contentCreateOperation = defineOperation({
   level: "draft",
   effects: SAVES_DRAFTS,
   doors: ["local", "site"],
+  // For coding tools alone. Whether apps from outside may save drafts is for a person to decide.
+  codingTools: true,
   permission: {
     kind: "entity",
     action: "create",
@@ -282,6 +284,8 @@ const contentUpdateOperation = defineOperation({
   level: "draft",
   effects: CHANGES_DRAFTS,
   doors: ["local", "site"],
+  // For coding tools alone. Whether apps from outside may save drafts is for a person to decide.
+  codingTools: true,
   permission: {
     kind: "entity",
     action: "update",

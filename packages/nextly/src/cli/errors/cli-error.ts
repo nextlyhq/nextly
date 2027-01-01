@@ -14,18 +14,9 @@
  */
 
 import { NextlyError } from "../../errors/nextly-error";
-import type {
-  PublicData,
-  ValidationPublicData,
-} from "../../errors/public-data";
+import type { PublicData } from "../../errors/public-data";
 
 import type { CliErrorCode } from "./registry";
-
-/** One thing wrong with values that were given, by its place in them. */
-export type ContentProblem = Pick<
-  ValidationPublicData["errors"][number],
-  "path" | "code" | "message" | "needs"
->;
 
 /** The parts of an error as the terminal shows them. */
 export interface CliErrorParts {
@@ -35,8 +26,6 @@ export interface CliErrorParts {
   why: string;
   /** The command or action that fixes it. */
   next: string;
-  /** Each thing `why` lists as wrong with values that were given, for a program to read. */
-  problems?: readonly ContentProblem[];
   /** What a script or an agent acts on, as the error it reads carries it. */
   data?: PublicData;
   /** Internal detail for `--verbose`, never shown without it. */
@@ -48,7 +37,6 @@ export class CliError extends NextlyError {
   readonly what: string;
   readonly why: string;
   readonly next: string;
-  readonly problems: readonly ContentProblem[] | undefined;
 
   constructor(code: CliErrorCode, parts: CliErrorParts, cause?: Error) {
     super({
@@ -62,6 +50,5 @@ export class CliError extends NextlyError {
     this.what = parts.what;
     this.why = parts.why;
     this.next = parts.next;
-    this.problems = parts.problems;
   }
 }

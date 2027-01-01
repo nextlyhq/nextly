@@ -224,6 +224,7 @@ describe("what a tool's row takes away", () => {
         [{ ...LIST_ROW, ...row }]
       );
     expect(build({ leftOut: ["everything"] })).toThrow(/"everything"/);
+    expect(build({ required: ["everything"] })).toThrow(/"everything"/);
     expect(build({ fixed: { shape: "round" } })).toThrow(/"shape"/);
     expect(build({ leftOut: ["collection"] })).toThrow(
       /"collection", which its operation requires/
