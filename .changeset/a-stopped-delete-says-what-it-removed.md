@@ -32,3 +32,5 @@
 A delete of several collections that stops part-way now says what became of each. One whose migration file failed is named as `unfinished`: it is off the list, but its table still stands, and the message gives the commands that finish it. On MySQL, where a table drop can't be undone, collections that are still listed but may have lost part of their content are named as `incomplete`, and deleting them again finishes. Deleting one collection says the same in its error.
 
 On MySQL, such a stop could take one collection off the list while the others stayed, with its migration file withdrawn. The collections now leave the list together or not at all. And where a migration file fails, the permissions of the deleted collections are removed and their cached reads expired, which used to be skipped on every database.
+
+In development, the Schema Builder now refuses to make a collection while a migration that has not run yet would drop one of its tables, and names the file. Made before, the next `nextly migrate` took the new collection's table with its entries.

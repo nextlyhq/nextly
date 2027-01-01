@@ -5,12 +5,21 @@ import { describe, expect, it } from "vitest";
 
 import { NextlyError } from "../../../../errors/nextly-error";
 import { collectionDeleteFailure } from "../collection-delete-failure";
-import { leftIncomplete, stoppedAtDropFile } from "../stopped-delete";
+import {
+  attemptedFilesOf,
+  leftIncomplete,
+  stoppedAtDropFile,
+} from "../stopped-delete";
 
 const SLUGS = ["notes", "posts", "tags"];
-const FILES = ["20270101_posts_adopt.sql", "20270101_posts_delete.sql"];
+const FILE = "20270101_posts_delete.sql";
 const stop = (at: number, partly: boolean, error: unknown = new Error("no")) =>
-  stoppedAtDropFile({ error, slugs: SLUGS, at, files: FILES, partly });
+  stoppedAtDropFile({
+    error,
+    slugs: SLUGS,
+    at,
+    resolveFirst: partly ? FILE : undefined,
+  });
 
 describe("a delete stopped at a drop file", () => {
   it("leaves the collection whose file failed and those after it, for `nextly migrate`", () => {
@@ -71,5 +80,30 @@ describe("a delete that failed while its collections are still listed", () => {
   it("is a failure of the whole where it was undone", () => {
     expect(leftIncomplete(failure("postgresql"), SLUGS)).toBeUndefined();
     expect(leftIncomplete(new Error("no"), SLUGS)).toBeUndefined();
+  });
+});
+
+describe("the files a refused run names", () => {
+  const refused = new NextlyError({
+    code: "NEXTLY_MIGRATION_PARTIALLY_APPLIED",
+    publicMessage: "stops",
+    logContext: { attempts: [{ filename: FILE, direction: "up" }] },
+  });
+
+  it("are read through the error a save's check wraps the refusal in", () => {
+    const wrapped = new NextlyError({
+      code: "NEXTLY_MIGRATION_HISTORY_REFUSED",
+      publicMessage: "stops",
+      cause: refused,
+    });
+
+    expect(attemptedFilesOf(wrapped)).toEqual([FILE]);
+  });
+
+  it("are not known of any other failure", () => {
+    expect(attemptedFilesOf(new Error("no"))).toBeUndefined();
+    expect(
+      attemptedFilesOf(NextlyError.conflict({ reason: "state", message: "no" }))
+    ).toBeUndefined();
   });
 });

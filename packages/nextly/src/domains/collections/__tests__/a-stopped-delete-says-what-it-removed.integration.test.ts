@@ -227,7 +227,7 @@ describe.each(getConfiguredTestDialects())(
         dialect === "mysql"
           ? {
               posts: expect.stringMatching(
-                /^"posts" is deleted, but only part of its migration ran\. Run `nextly migrate:resolve --failed-cleanup \S+\.sql` and then `nextly migrate` to finish\./
+                /^"posts" is deleted, but its migration stopped and may have run only in part\. Run `nextly migrate:resolve --failed-cleanup \S+\.sql` and then `nextly migrate` to finish\./
               ) as string,
               tags: '"tags" is deleted, but its table is still there. Once "posts" is settled, `nextly migrate` finishes this one too.',
             }
@@ -315,6 +315,42 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await listed()).toEqual({ list: ["notes"], file: ["notes"] });
       expect(await project.tableExists("dc_posts")).toBe(false);
+    }, 300_000);
+
+    it("lets no collection be made under the address while the old drop file waits, which would take it", async () => {
+      await make("posts");
+      failStatements(project.adapter, dropOf("dc_posts"));
+      const stopped: unknown = await project
+        .deleteCollections(["posts"])
+        .catch((error: unknown) => error);
+      vi.restoreAllMocks();
+
+      const refused: unknown = await make("posts").then(
+        () => undefined,
+        (error: unknown) => error
+      );
+
+      if (refused === undefined) {
+        // What making it would cost: the command the delete named takes the new collection's entry.
+        await project.nextly.create({
+          collection: "posts",
+          data: { title: "New", note: "new" },
+        });
+        await project.migrate(project.developmentDatabase(), {
+          acceptDataLoss: true,
+        });
+        expect
+          .soft(await project.tableExists("dc_posts"), "the new table")
+          .toBe(true);
+      }
+      expect(NextlyError.is(refused) && refused.publicMessage).toContain(
+        "nextly migrate"
+      );
+
+      await finishAs(NextlyError.is(stopped) ? stopped.publicMessage : "");
+      await make("posts");
+
+      expect(await project.tableExists("dc_posts")).toBe(true);
     }, 300_000);
 
     it("drops no table where the connection is lost as the collections leave the list", async () => {

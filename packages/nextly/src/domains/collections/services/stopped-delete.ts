@@ -36,25 +36,24 @@ export function stoppedAtDropFile(stop: {
   /** The collections deleted together, in the order their files run. */
   slugs: readonly string[];
   at: number;
-  /** The files of `slugs[at]`, in run order, its drop file last. */
-  files: readonly string[];
-  /** Whether `nextly migrate` refuses until that file's failed attempt is settled. */
-  partly: boolean;
+  /** The file of `slugs[at]` whose failed attempt `nextly migrate` refuses on, where it does. */
+  resolveFirst: string | undefined;
 }): StoppedDelete {
-  const { error, slugs, at, files, partly } = stop;
+  const { error, slugs, at, resolveFirst } = stop;
   const code = NextlyError.is(error)
     ? String(error.code)
     : "NEXTLY_MIGRATION_APPLY_FAILED";
   const stopped = slugs[at];
   // A drop file that ran in part can run again from its start: its table goes in the last
   // statement, and what goes before that is dropped only where it still stands.
-  const again = `\`nextly migrate:resolve --failed-cleanup ${files.at(-1) ?? ""}\``;
+  const again = `\`nextly migrate:resolve --failed-cleanup ${resolveFirst ?? ""}\``;
   const left = slugs.slice(at).map((slug): LeftByStop => {
-    const message = !partly
-      ? `"${slug}" is deleted, but its table is still there. Run \`nextly migrate\` to finish. It asks before it deletes the data.`
-      : slug === stopped
-        ? `"${slug}" is deleted, but only part of its migration ran. Run ${again} and then \`nextly migrate\` to finish. It asks before it deletes the data.`
-        : `"${slug}" is deleted, but its table is still there. Once "${stopped}" is settled, \`nextly migrate\` finishes this one too.`;
+    const message =
+      resolveFirst === undefined
+        ? `"${slug}" is deleted, but its table is still there. Run \`nextly migrate\` to finish. It asks before it deletes the data.`
+        : slug === stopped
+          ? `"${slug}" is deleted, but its migration stopped and may have run only in part. Run ${again} and then \`nextly migrate\` to finish. It asks before it deletes the data.`
+          : `"${slug}" is deleted, but its table is still there. Once "${stopped}" is settled, \`nextly migrate\` finishes this one too.`;
     return { slug, outcome: "unfinished", code, message };
   });
   const whole = slugs.slice(0, at).map(slug => `"${slug}"`);
@@ -76,7 +75,7 @@ export function stoppedAtDropFile(stop: {
         reason: "collection-delete-stopped-at-drop-file",
         deleted: slugs.slice(0, at),
         unfinished: slugs.slice(at),
-        files: [...files],
+        ...(resolveFirst === undefined ? {} : { resolveFirst }),
       },
       ...(error instanceof Error ? { cause: error } : {}),
     }),
@@ -105,4 +104,24 @@ export function leftIncomplete(
     code,
     message: `"${slug}" is still in the list, but part of its content may be gone. Delete it again to finish.`,
   }));
+}
+
+/**
+ * The files whose failed attempt refuses a run, as the check that refused names them, or undefined
+ * where `refusal` is not that check's (`refuseUnresolvedAttempts`, which a save's check wraps).
+ */
+export function attemptedFilesOf(refusal: unknown): string[] | undefined {
+  for (
+    let error = refusal;
+    NextlyError.is(error);
+    error = (error as { cause?: unknown }).cause
+  ) {
+    const { attempts } = (error.logContext ?? {}) as { attempts?: unknown };
+    if (!Array.isArray(attempts)) continue;
+    return attempts.flatMap((attempt: unknown) => {
+      const { filename } = (attempt ?? {}) as { filename?: unknown };
+      return typeof filename === "string" ? [filename] : [];
+    });
+  }
+  return undefined;
 }

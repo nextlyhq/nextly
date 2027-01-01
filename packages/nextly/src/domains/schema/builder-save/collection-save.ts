@@ -2731,6 +2731,63 @@ export async function checkSaveHistory(
 }
 
 /**
+ * Refuses a create while a migration that has not run drops one of the `tables` it would make: run
+ * later, as `nextly migrate` runs every file that waits, it would take the new table with what was
+ * stored in it since. A delete whose drop file failed leaves one, and so does a file another branch
+ * brought in. Asked before the create changes anything.
+ *
+ * @throws NextlyError (conflict) naming the file and the command that finishes it
+ */
+export async function refuseOverWaitingDrop(
+  deps: CollectionSaveDeps,
+  slug: string,
+  tables: readonly string[]
+): Promise<void> {
+  const [
+    { readAppHistory },
+    { migrationStanding },
+    { tablesLeftDropped },
+    { splitSqlStatements },
+  ] = await Promise.all([
+    import("../../../cli/commands/migrate/files-and-history"),
+    import("../events/migration-state"),
+    import("../migrate/file-deletions"),
+    import("../migrate/split-sql"),
+  ]);
+  const { dialect } = deps.adapter.getCapabilities();
+  const history = await readAppHistory({
+    adapter: deps.adapter,
+    db: deps.adapter.getDrizzle(),
+    dialect,
+    migrationsDir: deps.migrationsDir,
+    logger: commandLogger(deps.logger),
+  });
+  if (history === undefined) return;
+  const wanted = new Set(tables.map(table => table.toLowerCase()));
+  const waiting = history.files.find(file => {
+    const filename = `${file.name}.sql`;
+    const rows = history.rows.filter(row => row.filename === filename);
+    return (
+      migrationStanding(rows).state !== "applied" &&
+      tablesLeftDropped(
+        splitSqlStatements(file.upSql, dialect, file),
+        dialect
+      ).some(table => wanted.has(table))
+    );
+  });
+  if (waiting === undefined) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message: `"${slug}" can't be created yet: the migration ${waiting.name}.sql, which drops a table of that name, hasn't run, and would take the new one. Run \`nextly migrate\` first, then create it again.`,
+    logContext: {
+      reason: "create-over-waiting-drop",
+      slug,
+      file: `${waiting.name}.sql`,
+    },
+  });
+}
+
+/**
  * A logger in the command's shape for the history checks, which say only what
  * they find (`info`, `warn`, `error`); the rest of the command's output has no
  * reader here.

@@ -976,6 +976,20 @@ export class CollectionMetadataService extends BaseService {
             this.dialect
           );
         }
+        // Nor is a table made that a migration still waiting to run would drop again.
+        const deps = this.saveDeps();
+        if (deps !== undefined) {
+          const [{ refuseOverWaitingDrop }, { collectionOwnTables }] =
+            await Promise.all([
+              loadCollectionSave(),
+              import("../../schema/services/field-column-descriptor"),
+            ]);
+          await refuseOverWaitingDrop(
+            deps,
+            artifacts.metadata.slug,
+            collectionOwnTables(artifacts.tableName, artifacts.metadata.fields)
+          );
+        }
         // A table already standing where this create builds is never adopted: empty, it is
         // dropped so the create renders every column from this request; holding rows, the create
         // is refused before any statement runs (`clearLeftoverStorage`). What it throws is always
@@ -2679,8 +2693,7 @@ export class CollectionMetadataService extends BaseService {
           error,
           slugs: ordered.map(({ slug }) => slug),
           at,
-          files: save.files,
-          partly: await this.attemptLeft(deps, error),
+          resolveFirst: await this.attemptLeft(deps, save.files, error),
         });
       }
     }
@@ -2688,26 +2701,28 @@ export class CollectionMetadataService extends BaseService {
   }
 
   /**
-   * Whether `nextly migrate` refuses until a drop file's failed attempt is settled: asked by the
-   * check it makes itself, which passed before the delete began. On MySQL it refuses a file of
-   * several statements even where the first had nothing left to drop. Where the check can't be made,
-   * the failure's own account decides.
+   * The one of a collection's `files` whose failed attempt must be settled before `nextly migrate`
+   * runs, or undefined: asked by the check it makes itself, which passed before the delete began. On
+   * MySQL it refuses a file of several statements even where the first had nothing left to drop.
+   * Where the check can't be made, the failure's own account decides, and the drop file is the last.
    */
   private async attemptLeft(
     deps: CollectionSaveDeps,
+    files: readonly string[],
     error: unknown
-  ): Promise<boolean> {
+  ): Promise<string | undefined> {
     const { checkSaveHistory, partlyApplied } = await loadCollectionSave();
     try {
       await checkSaveHistory(deps);
-      return false;
+      return undefined;
     } catch (refusal) {
-      const by = NextlyError.is(refusal)
-        ? (refusal.logContext as { refusedBy?: unknown } | undefined)?.refusedBy
-        : undefined;
-      return by === undefined
-        ? partlyApplied(error)
-        : by === "NEXTLY_MIGRATION_PARTIALLY_APPLIED";
+      const { attemptedFilesOf } = await import("./stopped-delete");
+      const attempted = attemptedFilesOf(refusal);
+      const last = files.at(-1);
+      if (attempted !== undefined) {
+        return files.find(file => attempted.includes(file)) ?? last;
+      }
+      return partlyApplied(error) ? last : undefined;
     }
   }
 
