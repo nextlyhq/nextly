@@ -519,4 +519,78 @@ export const KNOWN_ESCAPES: readonly KnownEscape[] = [
       "packages/nextly/src/domains/users/__tests__/user-delete-refused-by-relationship.integration.test.ts",
     reason: CALLER,
   },
+  // A role created with permissions inside a plugin's transaction: the role
+  // service's own reads, the permission epoch and the retired answers' check
+  // still reach the pool from inside it. Its content expiry and that expiry's
+  // job no longer do, so none of theirs is listed.
+  {
+    dialect: "mysql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select roles",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "mysql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select permissions",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "mysql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select nextly_rbac_epoch",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "mysql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 insert nextly_rbac_epoch",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "mysql",
+    key: "packages/nextly/src/init/retired-permission-answers.ts#Object.tableExists \u00b7 select tables",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "postgresql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select roles",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "postgresql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select permissions",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "postgresql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select nextly_rbac_epoch",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "postgresql",
+    key: "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts#<anonymous> (opened the transaction) \u00b7 insert nextly_rbac_epoch",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
+  {
+    dialect: "postgresql",
+    key: "packages/nextly/src/init/retired-permission-answers.ts#Object.tableExists \u00b7 select tables",
+    witness:
+      "packages/nextly/src/domains/auth/__tests__/grants-change-in-callers-transaction.integration.test.ts",
+    reason: PLUGIN,
+  },
 ];
