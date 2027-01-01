@@ -227,6 +227,7 @@ async function refuseWhereInUse(
     schema === null || madeAgain.length === 0
       ? schema
       : withHeldKeysOnly(
+          args.dialect,
           schema,
           entities
             .filter((_, each) => madeAgain.includes(retired[each]))
@@ -264,11 +265,13 @@ async function refuseWhereInUse(
 
 /** `schema` with the keys it declares into `tables` only where the database holds them. */
 async function withHeldKeysOnly(
+  dialect: SupportedDialect,
   schema: ExtensionSchemaRecord,
   tables: readonly string[],
   liveKeys: (tables: readonly string[]) => Promise<readonly LiveKeyInto[]>
 ): Promise<ExtensionSchemaRecord> {
-  const into = new Set(tables);
+  const same = (one: string, other: string) =>
+    tableKey(one, dialect) === tableKey(other, dialect);
   const held = await liveKeys(tables);
   return {
     ...schema,
@@ -276,11 +279,11 @@ async function withHeldKeysOnly(
       ...spec,
       foreignKeys: spec.foreignKeys?.filter(
         key =>
-          !into.has(key.referencesTable) ||
+          !tables.some(table => same(table, key.referencesTable)) ||
           held.some(
             live =>
-              live.table === spec.name &&
-              live.referencesTable === key.referencesTable
+              same(live.table, spec.name) &&
+              same(live.referencesTable, key.referencesTable)
           )
       ),
     })),
@@ -368,7 +371,7 @@ function fieldsLeftAt(
     ...left,
     ...registry.flatMap(owner =>
       left.some(each => ownerKey(each) === ownerKey(owner))
-        ? fieldsOnlyRegistered(args, owner)
+        ? fieldsOnlyRegistered(ofRun, owner)
         : []
     ),
     ...registry.filter(owner => {
@@ -379,33 +382,39 @@ function fieldsLeftAt(
 }
 
 /**
- * What the registry's row of an entity points at and no snapshot of the history does: a field
- * `db:sync` or a reload of `next dev` added, which no file of the run takes away. A field a file is
- * about to remove is not one: a snapshot before that file records it.
+ * What the registry's row of an entity points at and no snapshot of `ofRun` does, the run's starting
+ * one and those of its files so far: a field `db:sync` or a reload of `next dev` added, which none
+ * of those files takes away. A field one of them removes is in a snapshot before it. Another file's
+ * says nothing: an older one may hold a field removed since, and a later one a field made again.
  *
- * Nothing is told of an entity the run's starting snapshot does not record: its row may hold what an
- * older file, with no declarations beside it, removes.
+ * Nothing is told of an entity whose fields the starting snapshot does not list: its row may hold
+ * what a file of the run removes.
  */
 function fieldsOnlyRegistered(
-  args: DropsInUseArgs,
+  ofRun: readonly (SnapshotFile | null | undefined)[],
   { entityType, entitySlug, fields }: FieldOwner
 ): FieldOwner[] {
   const key = RECORDED_KINDS.find(([kind]) => kind === entityType)?.[1];
-  const fieldsIn = (snapshot: SnapshotFile | null | undefined) =>
+  const [start, ...files] = ofRun.map(snapshot =>
     key === undefined
       ? undefined
-      : snapshot?.entities?.[key]?.[entitySlug]?.settings;
-  if (fieldsIn(startSnapshot(args)) === undefined) return [];
-  const pointsAt = (settings: unknown) =>
-    referencingFields((settings as { fields?: unknown }).fields).flatMap(
-      ({ path, targets }) => targets.map(target => ({ path, target }))
+      : (
+          snapshot?.entities?.[key]?.[entitySlug]?.settings as
+            | { fields?: unknown }
+            | undefined
+        )?.fields
+  );
+  if (!Array.isArray(start)) return [];
+  const pointsAt = (list: unknown) =>
+    referencingFields(list).flatMap(({ path, targets }) =>
+      targets.map(target => ({ path, target }))
     );
   const recorded = new Set(
-    args.files.flatMap(({ snapshot }) =>
-      pointsAt(fieldsIn(snapshot) ?? {}).map(each => JSON.stringify(each))
+    [start, ...files].flatMap(list =>
+      pointsAt(list).map(each => JSON.stringify(each))
     )
   );
-  const only = pointsAt({ fields }).filter(
+  const only = pointsAt(fields).filter(
     each => !recorded.has(JSON.stringify(each))
   );
   return only.length === 0
