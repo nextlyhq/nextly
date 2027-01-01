@@ -4532,6 +4532,9 @@ export class CollectionQueryService extends BaseService {
         total: totalDocs,
         page,
         limit,
+        // No count ran, so the total is a lower bound; said so, so a caller
+        // never reads it as a count, and the page stays the one asked for.
+        totalSkipped,
         // An offset read reports its paging from where it started.
         ...(params.offset === undefined ? {} : { offset: params.offset }),
       });
@@ -4542,9 +4545,6 @@ export class CollectionQueryService extends BaseService {
         paginatedResponse.totalDocs = cappedAt;
         paginatedResponse.totalCapped = true;
       }
-      // No count ran, so the total above is a lower bound; said so, so a
-      // caller never reads it as a count.
-      if (totalSkipped) paginatedResponse.totalSkipped = true;
       // A `_waitingForMe` read that stopped before reading everything keeps
       // the documents it read: more may wait, so the total is a floor.
       if (await this.waitingCapped(workflowFilter)) {

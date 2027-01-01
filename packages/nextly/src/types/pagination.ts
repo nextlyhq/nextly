@@ -116,6 +116,13 @@ export interface BuildPaginatedResponseOptions {
   limit: number;
 
   /**
+   * Whether the read skipped its total, `total` being a lower bound then. The page is the one asked for:
+   * an empty page past the end proves nothing of where the last one is, and bringing it back to page 1, as
+   * a total of 0 would, leaves a reader no way back to the pages there are.
+   */
+  totalSkipped?: boolean;
+
+  /**
    * Where the read started, when it named an offset rather than a page. The
    * paging fields then follow the offset: the first row's position, and
    * whether rows lie before it or after the rows returned. `page` is the page
@@ -166,7 +173,9 @@ export function buildPaginatedResponse<T>(
   docs: T[],
   options: BuildPaginatedResponseOptions
 ): PaginatedResponse<T> {
-  const { total, page, limit, offset } = options;
+  const { total, page, limit, offset, totalSkipped } = options;
+  // Carried only when set, so an exact total's response is unchanged.
+  const skipped = totalSkipped ? { totalSkipped: true as const } : {};
 
   if (offset !== undefined) {
     const totalPages = Math.max(1, Math.ceil(total / limit));
@@ -186,14 +195,18 @@ export function buildPaginatedResponse<T>(
       hasNextPage,
       prevPage: hasPrevPage ? Math.max(1, startPage - 1) : null,
       nextPage: hasNextPage ? startPage + 1 : null,
+      ...skipped,
     };
   }
 
   // Calculate total pages (minimum 1 to avoid division issues)
   const totalPages = Math.max(1, Math.ceil(total / limit));
 
-  // Ensure page is within valid bounds
-  const currentPage = Math.max(1, Math.min(page, totalPages));
+  // Ensure page is within valid bounds: no further than the last page, where the total was counted
+  const currentPage = Math.max(
+    1,
+    totalSkipped ? page : Math.min(page, totalPages)
+  );
 
   // Calculate pagingCounter (1-indexed position of first doc on current page)
   // For page 1 with limit 10, pagingCounter = 1
@@ -211,6 +224,7 @@ export function buildPaginatedResponse<T>(
     hasNextPage: currentPage < totalPages,
     prevPage: currentPage > 1 ? currentPage - 1 : null,
     nextPage: currentPage < totalPages ? currentPage + 1 : null,
+    ...skipped,
   };
 }
 

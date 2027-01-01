@@ -191,7 +191,9 @@ page.meta.totalSkipped; // true: no count ran
 page.meta.total; // NOT a count: a lower bound, the rows before this page plus those read
 ```
 
-Don't show `meta.total` as a total while `totalSkipped` is set, and don't offer a jump to the last page.
+Don't show `meta.total` as a total while `totalSkipped` is set, and don't offer a jump to the last page. An empty page past the end keeps the `page` you asked for, and `meta.hasPrev` is `true`, so a list can go back.
+
+A find filtered by distance, with `near` or `within` on a point field, reads every match to measure it: its total is exact and it carries no `totalSkipped`, with `count: "none"` too.
 
 ### findByID
 

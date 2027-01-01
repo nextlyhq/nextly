@@ -31,6 +31,6 @@
 
 A collection list can skip its total. The REST list takes `?count=none`, and the Direct API's `find` takes `count: "none"`. Such a list runs no count of the matching entries at all, which is the slowest part of a list on a large collection. The page reads one entry past its end, so `meta.hasNext` still says whether there is a next page.
 
-The list's `meta` then carries `totalSkipped: true`, and `meta.total` is not a count but a lower bound: the entries before the page plus those read, or 0 for an empty page. Don't show it as a total.
+The list's `meta` then carries `totalSkipped: true`, and `meta.total` is not a count but a lower bound: the entries before the page plus those read, or 0 for an empty page. Don't show it as a total. An empty page past the end keeps the page that was asked for, with `hasPrev` true. A list filtered by distance (`near` or `within`) keeps its exact total and has no marker.
 
 `PaginationMeta` gains one optional field, `totalSkipped`; nothing is changed or removed. A list that doesn't ask, or asks for `count=exact` or `count=capped`, counts as before.
