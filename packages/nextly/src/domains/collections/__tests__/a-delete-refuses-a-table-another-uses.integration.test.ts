@@ -4,9 +4,10 @@
  *
  * `posts` keeps its translations in `dc_posts_locales`, which is also the table a collection
  * `posts_locales` would have. Making such a pair is refused, but a database from before that can
- * hold one: one table, two records. Deleting `posts_locales` dropped the table, and with it every
- * translation of `posts`. It is refused before anything changes, told by the columns the table
- * really has, so a collection that only has such a name still goes.
+ * hold one: one table, two records. Deleting `posts_locales` took it off the list, then stopped at
+ * its drop file, whose history does not match the table, and `nextly migrate` stops there too. It is
+ * refused before anything changes, told by the columns the table really has, so a collection that
+ * only has such a name still goes.
  */
 // Set before the harness boots (env validation reads it once).
 process.env.NEXTLY_SECRET =

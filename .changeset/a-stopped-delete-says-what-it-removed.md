@@ -36,3 +36,5 @@ On MySQL, such a stop could take one collection off the list while the others st
 In development, the Schema Builder now refuses to make a collection while a migration that has not run yet would drop one of its tables, and names the file. Made before, the next `nextly migrate` took the new collection's table with its entries.
 
 `nextly prune` no longer drops a table that only has the name of a translations table while a collection that is still registered keeps its entries there. It leaves the table and names it, and it also leaves a removed collection whose table such a one has a foreign key to. The rest is dropped as before, with the same consent.
+
+A database from an earlier version can hold a collection whose own table is where another one keeps its translations, such as `posts_locales` beside a translated `posts`. `nextly prune` dropped that table with every translation of `posts`, and now leaves the collection and names it. Deleting it in the Schema Builder took it off the list and then stopped; it is refused now before anything changes, and a bulk delete keeps it and deletes the others.
