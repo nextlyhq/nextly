@@ -337,6 +337,10 @@ async function refuseMissingCompanionColumns(
   const present = new Set(
     await companionColumnsRead(adapter, companionTableName)
   );
+  // No column at all is no table: every translations table has `_parent` and `_locale`. One
+  // dropped since it was remembered is not a table missing columns; the statement that reaches
+  // it finds it missing (`companionFoundMissing`), after the write's own checks, as before.
+  if (present.size === 0) return;
   let seen = columnVerdicts(adapter).get(companionTableName);
   if (!seen) {
     seen = new Map<string, number>();
