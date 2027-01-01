@@ -125,6 +125,10 @@ function sameOriginPath(
   // origin impossible, and this is what notices if one of them is wrong.
   if (parsed.origin !== base) return null;
 
+  // Checked again after it is normalized: a path has one leading slash there
+  // too, so what is returned is an address this function keeps as it is.
+  if (parsed.pathname.startsWith("//")) return null;
+
   // The normalized form, not the input: returning the original would hand the
   // browser a string it still has to resolve, which is where the gap was.
   return {

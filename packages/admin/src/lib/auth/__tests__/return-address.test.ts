@@ -23,6 +23,21 @@ import {
 const CALLBACK =
   "/admin/api/plugins/@nextlyhq/plugin-seo/connections/search-console/callback?code=4%2F0Ab&state=s-1";
 
+/** Addresses whose normalized form is no path on this site. */
+const NO_PATH_ONCE_NORMALIZED = [
+  "/.//evil.example",
+  "/..//evil.example",
+  "/a/..//evil.example",
+  "/%2e%2e//evil.example",
+  "/admin/..//evil.example",
+  "/./\\evil.example",
+  "/.\\/evil.example",
+  "/.%2e//evil.example",
+  "/a/b/../..//evil.example",
+  "/./..//evil.example?tab=1#top",
+  "/.//",
+];
+
 function at(address: string): void {
   window.history.replaceState(null, "", address);
 }
@@ -76,6 +91,14 @@ describe("returnAddress", () => {
     expect(returnAddress()).toBe(expected);
   });
 
+  it.each(NO_PATH_ONCE_NORMALIZED)(
+    "is none for %j, checked again after it is normalized",
+    next => {
+      signInReturningTo(next);
+      expect(returnAddress()).toBeNull();
+    }
+  );
+
   it("is none when nothing was asked", () => {
     at(ROUTES.LOGIN);
     expect(returnAddress()).toBeNull();
@@ -120,6 +143,14 @@ describe("landingAfterSignIn", () => {
     );
   });
 
+  it.each(NO_PATH_ONCE_NORMALIZED)(
+    "is the dashboard for a person signing in with %j asked for",
+    next => {
+      signInReturningTo(next);
+      expect(landingAfterSignIn("/admin")).toBe(ROUTES.DASHBOARD);
+    }
+  );
+
   it("is the dashboard with neither", () => {
     at(ROUTES.LOGIN);
     expect(landingAfterSignIn("/admin")).toBe(ROUTES.DASHBOARD);
@@ -142,6 +173,17 @@ describe("returnWithSession", () => {
     expect(returnWithSession(open)).toBe(false);
     expect(open).not.toHaveBeenCalled();
   });
+
+  it.each(NO_PATH_ONCE_NORMALIZED)(
+    "opens nothing for a person already signed in with %j asked for",
+    next => {
+      signInReturningTo(next);
+      const open = vi.fn();
+
+      expect(returnWithSession(open)).toBe(false);
+      expect(open).not.toHaveBeenCalled();
+    }
+  );
 
   it("does not open the same address again when it sent the browser straight back", () => {
     // The address refused the session the sign-in page found. Opening it
