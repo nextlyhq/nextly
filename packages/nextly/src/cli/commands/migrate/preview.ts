@@ -28,7 +28,10 @@ import {
   markedFileChange,
   readOldBuilderLedger,
 } from "../../../domains/schema/migrate/old-builder-ledger";
-import { assertDeclaredTablesProduced } from "../../../domains/schema/migrate/plugin/declared-tables";
+import {
+  assertDeclaredTablesProduced,
+  type DeclaredTablesRun,
+} from "../../../domains/schema/migrate/plugin/declared-tables";
 import {
   appliedPluginShas,
   pluginMigrationArgs,
@@ -146,10 +149,14 @@ export async function previewMigrate(args: {
     await pluginMigrationArgs(args.plugins);
   // A plugin declaring a table its own modules do not make, refused before anything is listed, as
   // a real run refuses it (`assertDeclaredTablesProduced`).
-  assertDeclaredTablesProduced(
+  await assertDeclaredTablesProduced(
     args.extensionSchema,
     pluginMigrationSets,
-    dialect
+    dialect,
+    {
+      database: adapter as unknown as DeclaredTablesRun["database"],
+      warn: line => logger.warn(line),
+    }
   );
   const modules = await previewPluginMigrations(pluginMigrationSets, {
     dialect,

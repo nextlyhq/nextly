@@ -711,7 +711,12 @@ async function connect(
     const { assertDeclaredTablesProduced } = await import(
       "../../domains/schema/migrate/plugin/declared-tables"
     );
-    assertDeclaredTablesProduced(extensionSchema, pluginMigrationSets, dialect);
+    await assertDeclaredTablesProduced(
+      extensionSchema,
+      pluginMigrationSets,
+      dialect,
+      { database: drizzleAdapter, warn: m => context.logger.warn(m) }
+    );
 
     await runPluginPhase({
       extensionSchema,

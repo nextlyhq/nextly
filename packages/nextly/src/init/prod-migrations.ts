@@ -27,6 +27,10 @@ import {
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import type { DeployStepDeps } from "../domains/schema/migrate/deploy-step-deps";
 import {
+  missingTablesNotice,
+  type PluginTablesNotMade,
+} from "../domains/schema/migrate/plugin/declared-tables";
+import {
   pluginMigrationArgs,
   type PluginMigrationSet,
 } from "../domains/schema/migrate/plugin/run-plugin-migrations";
@@ -88,6 +92,8 @@ interface MigrateCoreLike {
       tables?: ReadonlySet<string>;
     };
     pluginMigrationSets?: readonly PluginMigrationSet[];
+    /** See `MigrateCoreDeps.onTablesNotMade`. */
+    onTablesNotMade?: (missing: PluginTablesNotMade) => void;
     /**
      * Declared here so the value `pluginMigrationArgs` spreads in is checked
      * against a type. A spread is exempt from excess-property checks, so
@@ -508,6 +514,10 @@ async function applyBootMigrations(
     // skipped them would serve against a schema missing every plugin
     // table while reporting a clean migrate.
     ...(await pluginMigrationArgs(args.config.plugins ?? [])),
+    // A plugin's table no module creates is an error in the log, with what to do. The start goes
+    // on, so the app's own pending files still run.
+    onTablesNotMade: missing =>
+      logger.error(`[Nextly] ${missingTablesNotice(missing)}`),
     ensureLedger: run.ensureLedger,
     // The access `nextly migrate` adds once the registry rows are written:
     // a production start adds none, so these migrations are the deploy step.

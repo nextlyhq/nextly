@@ -1,13 +1,16 @@
 /**
  * A plugin declaring a table its own migration modules do not create, on every configured dialect:
- * every road that runs plugin modules refuses before any of them runs, naming the plugin, the
+ * every command that runs plugin modules refuses before any of them runs, naming the plugin, the
  * table and the module to generate, rather than let a later module, its own or a dependent
- * plugin's, fail on the missing table with the database's own error.
+ * plugin's, fail on the missing table with the database's own error. A start goes on and says so,
+ * since refusing would leave the app's own pending files unapplied.
  *
  * Plugin A declares two tables and ships one module that creates only one; plugin B depends on A
- * and keys its table to A's missing one. `nextly migrate`, its dry run, `nextly plugins install`
- * and a production start that runs its own migrations each refuse, and no module of either plugin
- * has run. With A's module regenerated for both tables, `nextly migrate` applies both plugins'
+ * and keys its table to A's missing one. `nextly migrate`, its dry run and `nextly plugins install`
+ * each refuse, and no module of either plugin has run; where somebody made the table by hand they
+ * go on with a warning.
+ * A production start that runs its own migrations logs it as an error and applies the app's files;
+ * a development start applies them too, and makes the table. With A's module regenerated for both tables, `nextly migrate` applies both plugins'
  * modules; and a plugin whose second module renames its first module's table to the declared name
  * runs as before, keeping the table's rows.
  *
@@ -21,7 +24,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -223,6 +226,26 @@ function renameModule(first: PluginMigration): PluginMigration {
   return { ...content, checksum: migrationChecksum(content) };
 }
 
+/** `module` as an author writes one by hand: each of its tables created `IF NOT EXISTS`. */
+function ifAbsent(module: PluginMigration): PluginMigration {
+  const { checksum: _sealed, ...content } = module;
+  const guarded = (dialect: Dialect) => ({
+    ...content.dialects[dialect],
+    up: content.dialects[dialect].up.map(statement =>
+      statement.replace(/^CREATE TABLE (?!IF )/, "CREATE TABLE IF NOT EXISTS ")
+    ),
+  });
+  const rewritten: MigrationContent = {
+    ...content,
+    dialects: {
+      postgresql: guarded("postgresql"),
+      mysql: guarded("mysql"),
+      sqlite: guarded("sqlite"),
+    },
+  };
+  return { ...rewritten, checksum: migrationChecksum(rewritten) };
+}
+
 let freshSpecs: ByDialect<TableSpec[]>;
 let modules: {
   aNotesOnly: PluginMigration;
@@ -370,7 +393,7 @@ function asLoaded(site: Site): unknown {
 
 /** The refusal every road gives for A's missing table. */
 const REFUSAL =
-  /Plugin "@acme\/pa" declares the table pa__tags, which none of its migration modules creates\. Nothing was run[\s\S]*Generate a module for it with `nextly migrate:create --plugin <entry>`/;
+  /Plugin "@acme\/pa" declares the table pa__tags, which none of its migration modules creates\. Nothing was run[\s\S]*Generate a module for it with `nextly migrate:create --plugin <entry>`[\s\S]*use a release of it that ships a module for it, or the release before/;
 
 for (const dialect of getConfiguredTestDialects()) {
   describe(`a plugin table no module of its own creates (${dialect})`, () => {
@@ -535,9 +558,43 @@ for (const dialect of getConfiguredTestDialects()) {
       await expectNothingRan();
     }, 240_000);
 
-    it("refuses the migrate step of a production start that runs its own migrations, and says so", async () => {
-      // A installed while its release declared `notes` alone; its next release declares `tags`
-      // too, and ships the same module.
+    it("lets `nextly migrate` and its dry run go on where somebody made the table by hand, with a warning", async () => {
+      await adapter.executeQuery(
+        "CREATE TABLE pa__tags (id varchar(36) PRIMARY KEY, label text)"
+      );
+      const site: Site = { a: [modules.aNotesOnly] };
+      const warned =
+        /declares the table pa__tags, which none of its migration modules creates\. This database has it already, so the run goes on, but the next database built from these modules would lack it/;
+
+      const previewed = await migrate(site, { dryRun: true });
+      expect(previewed.thrown, told(previewed)).toBeUndefined();
+      expect(previewed.said).toMatch(warned);
+      expect(await ledger(A)).toEqual([]);
+
+      const ran = await migrate(site);
+      expect(ran.thrown, told(ran)).toBeUndefined();
+      expect(ran.said).toMatch(warned);
+      expect(await ledger(A)).toEqual([
+        `plugin:${A}/${modules.aNotesOnly.name} applied`,
+      ]);
+      expect(await tablesThere()).toEqual(["pa__notes", "pa__tags"]);
+    }, 240_000);
+
+    /** The app's own pending migration, which a start applies. */
+    const writeAppMigration = () =>
+      writeFileSync(
+        join(dir, "migrations", "20260101_000000_app_extra.sql"),
+        "-- UP\nCREATE TABLE app_extra (id integer);\n-- DOWN\nDROP TABLE app_extra;\n"
+      );
+
+    /**
+     * A start of A's next release, which declares `tags` too and ships the same module, over a
+     * database where the release before is installed and the app has a pending migration. Answers
+     * what the start logged, by level.
+     */
+    async function startWithMissingTable(
+      env: "production" | "development"
+    ): Promise<{ errors: string; warnings: string }> {
       const prepared = await migrate({});
       expect(prepared.thrown, told(prepared)).toBeUndefined();
       const installed = await install({
@@ -545,43 +602,69 @@ for (const dialect of getConfiguredTestDialects()) {
         aTables: [notes],
       });
       expect(installed.thrown, told(installed)).toBeUndefined();
-      vi.stubEnv("NODE_ENV", "production");
+      writeAppMigration();
+      const site: Site = { a: [modules.aNotesOnly] };
+      loaded.config = asLoaded(site);
+      vi.stubEnv("NODE_ENV", env);
       _resetEnvCache();
       // The start's own log, which the fallback logger writes to the console.
-      const logged: string[] = [];
+      const errors: string[] = [];
+      const warnings: string[] = [];
       vi.spyOn(console, "error").mockImplementation((...line: unknown[]) => {
-        logged.push(line.map(String).join(" "));
+        errors.push(line.map(String).join(" "));
       });
-      const config = sanitizeConfig(
-        defineConfig(written({ a: [modules.aNotesOnly] }) as never)
-      );
-      // A start serves on after a migrate step that failed, as after any but the fatal ones
-      // (`fatalBootMigrationError`): what is asked here is that the step refused before any module
-      // ran, and named the plugin and the table.
-      await (async () => {
-        try {
-          await getNextly({
-            config: {
-              ...config,
-              db: {
-                ...config.db,
-                migrationsDir: "./migrations",
-                runMigrationsOnBoot: true,
-              },
-            } as never,
-          });
-          await startSettled();
-        } catch {
-          // A start that stops is not what is judged; its log is.
-        }
-      })();
+      vi.spyOn(console, "warn").mockImplementation((...line: unknown[]) => {
+        warnings.push(line.map(String).join(" "));
+      });
+      const config = sanitizeConfig(defineConfig(written(site) as never));
+      await getNextly({
+        config: {
+          ...config,
+          db: {
+            ...config.db,
+            migrationsDir: "./migrations",
+            runMigrationsOnBoot: true,
+          },
+        } as never,
+      });
+      await startSettled();
+      return { errors: errors.join("\n"), warnings: warnings.join("\n") };
+    }
 
-      expect(logged.join("\n")).toMatch(REFUSAL);
-      // Nothing more ran: A's one module stays the only one applied, and `tags` was never made.
-      expect(await ledger(A)).toEqual([
-        `plugin:${A}/${modules.aNotesOnly.name} applied`,
-      ]);
+    it("lets a production start go on, logs the missing table as an error with what to do, and applies the app's pending files", async () => {
+      const logged = await startWithMissingTable("production");
+
+      expect(logged.errors).toMatch(
+        /Plugin "@acme\/pa" declares the table pa__tags, which none of its migration modules creates\. This start goes on without it, and whatever uses it fails[\s\S]*use a release of it that ships a module for it, or the release before/
+      );
+      expect(logged.errors).not.toMatch(/Boot migrations failed/);
+      expect(await adapter.tableExists("app_extra")).toBe(true);
       expect(await adapter.tableExists("pa__tags")).toBe(false);
+    }, 240_000);
+
+    it("lets a development start go on, applies the app's pending files, and makes the table", async () => {
+      const logged = await startWithMissingTable("development");
+
+      expect(logged.warnings).not.toMatch(/Migration auto-apply skipped/);
+      expect(await adapter.tableExists("app_extra")).toBe(true);
+      expect(await adapter.tableExists("pa__tags")).toBe(true);
+      // And its author is told what a release still needs.
+      expect(logged.warnings).toMatch(
+        /Plugin "@acme\/pa" declares the table pa__tags[\s\S]*the next database built from these modules would lack it[\s\S]*nextly migrate:create --plugin/
+      );
+    }, 240_000);
+
+    it("runs a plugin whose hand-written module creates its tables with IF NOT EXISTS", async () => {
+      const byHand = ifAbsent(modules.aBoth);
+      const creates = byHand.dialects[dialect].up.filter(statement =>
+        statement.startsWith("CREATE TABLE IF NOT EXISTS ")
+      );
+      expect(creates).toHaveLength(2);
+
+      const ran = await migrate({ a: [byHand] });
+
+      expect(ran.thrown, told(ran)).toBeUndefined();
+      expect(await tablesThere()).toEqual(["pa__notes", "pa__tags"]);
     }, 240_000);
 
     it("applies both plugins' modules once A's module creates both its tables", async () => {

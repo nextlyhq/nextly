@@ -41,6 +41,7 @@ import { emitHeldBuilderWarning } from "../di/builder-problems-at-start";
 import { perLanguageStorageEnabled } from "../domains/i18n/per-language-storage";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import type { reconcileCore } from "../domains/schema/migrate/core-reconcile";
+import type { PluginTablesNotMade } from "../domains/schema/migrate/plugin/declared-tables";
 import type {
   PluginMigrationSet,
   pluginMigrationArgs,
@@ -788,6 +789,8 @@ export interface DevBootMigrateDeps<TLogger> {
   extensionSchema: ExtensionSchema | undefined;
   pluginMigrationSets: PluginMigrationSet[];
   pluginsWithMigrations: Set<string>;
+  /** Said and passed over, where the start could not make the table (`MigrateCoreDeps.onTablesNotMade`). */
+  onTablesNotMade: (missing: PluginTablesNotMade) => void;
   dialect: DrizzleAdapter["dialect"];
   db: ReturnType<DrizzleAdapter["getDrizzle"]>;
   adapter: DrizzleAdapter;
@@ -862,10 +865,14 @@ export async function migrateAtDevBoot<
   const { startBusyTableBounds, startReconcileCore } = await import(
     "../domains/schema/migrate/core-in-development"
   );
+  const { missingTablesNotice } = await import(
+    "../domains/schema/migrate/plugin/declared-tables"
+  );
   const warn = (line: string) => consoleLogger.warn(`${label} ${line}`);
   return args.migrateCore({
     extensionSchema: args.extensionSchema,
     ...args.pluginMigrations,
+    onTablesNotMade: missing => warn(missingTablesNotice(missing)),
     dialect: adapter.dialect,
     db: adapter.getDrizzle(),
     adapter,

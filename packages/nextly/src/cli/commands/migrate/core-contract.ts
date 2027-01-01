@@ -10,6 +10,7 @@ import type {
 } from "../../../domains/schema/migrate/core-reconcile";
 import type { DataLossConsent } from "../../../domains/schema/migrate/data-loss-consent";
 import type { MigrationOrphanScope } from "../../../domains/schema/migrate/permission-orphans";
+import type { PluginTablesNotMade } from "../../../domains/schema/migrate/plugin/declared-tables";
 import type { PluginEntitySources } from "../../../domains/schema/migrate/plugin/plugin-collection-sources";
 import type { PluginMigrationSet } from "../../../domains/schema/migrate/plugin/run-plugin-migrations";
 import type { reconcileMigrationMetadata } from "../../../domains/schema/migrate/reconcile-metadata";
@@ -65,6 +66,12 @@ export interface MigrateCoreDeps {
    * the run. Omitted by callers with no plugin migrations to run.
    */
   pluginMigrationSets?: readonly PluginMigrationSet[];
+  /**
+   * Told of each plugin declaring a table none of its own modules creates and the database lacks,
+   * and the run goes on: set by the starts, which refusing would keep from applying the app's own files. Absent, as from
+   * the command, such a plugin refuses the run (`assertDeclaredTablesProduced`).
+   */
+  onTablesNotMade?: (missing: PluginTablesNotMade) => void;
   /**
    * Every plugin the configuration declares, a plugin shipping no modules
    * included (`pluginMigrationArgs`), so the history check finds a module

@@ -191,6 +191,7 @@ import {
 } from "./drop-guard/statement-lists";
 import {
   placesNames,
+  mayMakeUnreadTable,
   writtenName,
   storedNameKey,
   changesNameResolution,
@@ -2623,15 +2624,46 @@ export function tablesCreatedBy(
 }
 
 /**
+ * Reads a list for the tables it leaves standing in a database that had none, which is another
+ * question than the guard's: what a list is credited with having made. There, `CREATE TABLE IF NOT
+ * EXISTS` makes its table, and a rename that runs leaves a table under its new name, whatever it
+ * was called. A table under a name that is not local, or that a statement may make without naming
+ * it (`mayMakeUnreadTable`), leaves the answer not known (`unread`).
+ */
+class StandingReader extends DropReader {
+  unread = false;
+
+  override read(statement: string): void {
+    super.read(statement);
+    const tokens = new Lexer(this.dialect, statement).tokens(statement);
+    if (mayMakeUnreadTable(tokens)) this.unread = true;
+  }
+
+  override create(table: TableRef): void {
+    super.create(table);
+    if (!table.local) this.unread = true;
+  }
+
+  override fillIfVacated(table: TableRef): void {
+    this.create(table);
+  }
+
+  override rename(from: TableRef, to: TableRef): void {
+    super.rename(from, to);
+    this.create(to);
+  }
+}
+
+/**
  * The local tables a list creates and leaves standing once it has run, lower-cased: each one a
- * CREATE TABLE made, or a table it made renamed to that name, that no later statement dropped,
- * renamed or moved away. Read as if no table existed before the list, as `tablesCreatedBy` reads
- * it, with every complete rebuild block read as keeping its table (`rebuildBlocksKeepingTables`):
- * the question is only whether the table stands, not what the block takes from it. MySQL's runs
- * built from the live catalog are read as the plain statements each amounts to, as the guard reads
- * them. Undefined where the list cannot be read, or holds a statement that may change which table
- * an unqualified name reaches, after which no creation is credited: what it leaves is then not
- * known.
+ * CREATE TABLE made, `IF NOT EXISTS` included, or a rename put under that name, that no later
+ * statement dropped, renamed or moved away. Read as if no table existed before the list, as
+ * `tablesCreatedBy` reads it, with every complete rebuild block read as keeping its table
+ * (`rebuildBlocksKeepingTables`): the question is only whether the table stands, not what the block
+ * takes from it. MySQL's runs built from the live catalog are read as the plain statements each
+ * amounts to, as the guard reads them. Undefined where that is not known: the list cannot be read,
+ * it may change which table an unqualified name reaches, or it may make a table under a name its
+ * text does not show (`StandingReader`).
  */
 export function tablesStandingAfter(
   statements: readonly string[],
@@ -2639,7 +2671,7 @@ export function tablesStandingAfter(
 ): ReadonlySet<string> | undefined {
   const list =
     dialect === "mysql" ? plainMysqlEquivalents(statements) : statements;
-  const reader = new DropReader(dialect, new Set());
+  const reader = new StandingReader(dialect, new Set());
   try {
     readWith(
       list,
@@ -2650,7 +2682,7 @@ export function tablesStandingAfter(
     if (error instanceof UnparsableDropTarget) return undefined;
     throw error;
   }
-  if (reader.resolutionMayChange) return undefined;
+  if (reader.resolutionMayChange || reader.unread) return undefined;
   return new Set(reader.standing());
 }
 
