@@ -685,8 +685,9 @@ A plugin's [`onMigrate`](/docs/plugins/lifecycle#after-a-migrate) runs once a ru
 nothing pending, and can set off event handlers that do its work. `nextly migrate` waits
 for them for at most 30 seconds. Where some are still running then, it stops them, names
 each plugin whose work was cut short, and exits 6: nothing failed and the schema is applied,
-but that work is unfinished. Earlier releases said so without naming the plugins, and
-exited 0. A deploy script that treats any non-zero exit as a failure now stops there.
+but that work is unfinished. It says so on standard error, with `--quiet` too. Earlier
+releases said so without naming the plugins, and exited 0. A deploy script that treats any
+non-zero exit as a failure now stops there.
 Running `nextly migrate` again finishes the work: each hook is written to run again, and
 the next run's handlers pick up what the stopped ones left. A hook that throws still exits 1,
 also when another plugin's work was cut short in the same run.

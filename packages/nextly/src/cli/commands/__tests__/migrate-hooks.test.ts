@@ -10,7 +10,10 @@
  * The boot is a double here: what booting does, and its teardown, is the
  * lifecycle runner's suite's subject, through the same helper.
  */
-import { describe, expect, it, vi } from "vitest";
+import { Console } from "node:console";
+import { Writable } from "node:stream";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { PluginLifecycleRecord } from "../../../domains/schema/ownership/plugin-lifecycle-state";
 import { isLifecycleCommandBoot } from "../../../domains/schema/ownership/plugin-lifecycle-state";
@@ -19,6 +22,7 @@ import type {
   PluginDefinition,
 } from "../../../plugins/plugin-context";
 import { NextlyError } from "../../../errors/nextly-error";
+import { createLogger } from "../../utils/logger";
 import { runOnMigrateHooks, runPluginsOnMigrate } from "../migrate-hooks";
 import type { withBootedPlugins } from "../plugin-hook-boot";
 
@@ -268,9 +272,61 @@ describe("running the plugins' onMigrate", () => {
     expect(logged).toEqual([
       "ok @acme/slow: onMigrate done.",
       "ok @acme/quick: onMigrate done.",
-      "warn @acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped.",
-      "warn The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it.",
+      "error @acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped.",
+      "error The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it.",
     ]);
+  });
+
+  describe("where a real logger writes the unfinished work", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    /** A stream that keeps what is written to it. */
+    function kept(): { stream: Writable; text: () => string } {
+      const chunks: string[] = [];
+      const stream = new Writable({
+        write(chunk, _encoding, done) {
+          chunks.push(String(chunk));
+          done();
+        },
+      });
+      return { stream, text: () => chunks.join("") };
+    }
+
+    it.each([
+      { mode: "under --quiet", quiet: true },
+      { mode: "without --quiet", quiet: false },
+    ])("says both lines on standard error $mode", async ({ quiet }) => {
+      // The console the logger writes through, over streams of the test's own:
+      // what each holds is what that stream of a real run is given.
+      const out = kept();
+      const err = kept();
+      vi.stubGlobal(
+        "console",
+        new Console({ stdout: out.stream, stderr: err.stream })
+      );
+      const { withBoot } = bootDouble(["@acme/slow"]);
+      await runPluginsOnMigrate({
+        plugins: [plugin("@acme/slow", vi.fn())],
+        applied: 1,
+        boot: BOOT,
+        lifecycle: async () => new Map([["@acme/slow", INSTALLED]]),
+        logger: createLogger({ quiet }),
+        withBoot,
+      });
+
+      for (const line of [
+        "@acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped.",
+        "The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it.",
+      ]) {
+        expect(err.text()).toContain(line);
+        expect(out.text()).not.toContain(line);
+      }
+      // CONTROL: the logger is the one the flag gives, which keeps back the
+      // hook's other line under --quiet alone.
+      expect(out.text().includes("@acme/slow: onMigrate done.")).toBe(!quiet);
+    });
   });
 
   it("answers a hook's failure over another's unfinished work, and says both", async () => {
@@ -298,7 +354,7 @@ describe("running the plugins' onMigrate", () => {
       "error @acme/broken: onMigrate failed: the index is unreachable"
     );
     expect(logged).toContain(
-      "warn @acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped."
+      "error @acme/slow: event handlers its onMigrate set off were still running after 30s and were stopped."
     );
   });
 });

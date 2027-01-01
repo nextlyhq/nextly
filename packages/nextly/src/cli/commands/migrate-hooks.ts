@@ -167,14 +167,16 @@ export async function runPluginsOnMigrate(args: {
   }
   // Said whether or not a hook failed too: the hooks ran to their end and are
   // written to run again, so the next migrate picks up what a handler stopped
-  // part way through had not finished.
+  // part way through had not finished. Both lines go out as errors, which is
+  // standard error in every mode and the one level `--quiet` keeps: a deploy
+  // script that stops at the exit code must be able to read why.
   for (const plugin of outcome.unfinished) {
-    args.logger.warn(
+    args.logger.error(
       `${plugin}: event handlers its onMigrate set off were still running after ${PLUGIN_HOOK_HANDLER_WAIT_MS / 1000}s and were stopped.`
     );
   }
   if (outcome.unfinished.length > 0) {
-    args.logger.warn(
+    args.logger.error(
       "The schema is applied, but this after-migrate work is unfinished: run nextly migrate again to finish it."
     );
   }

@@ -14,7 +14,8 @@
  *
  * Where the hook sets off an event handler that outlasts the time the run
  * waits for it, the run names the plugin, says to run it again, and ends
- * with its own code; the next run, whose handler finishes, ends as any other.
+ * with its own code, under `--quiet` too, where a deploy script reads standard
+ * error; the next run, whose handler finishes, ends as any other.
  * The handler is the plugin's own, waiting on a gate the test holds, and the
  * wait is cut from 30 s to a fraction of a second for these cases only.
  *
@@ -22,9 +23,11 @@
  * boot; the commands are driven themselves, with the config handed to the
  * loader rather than read from disk.
  */
+import { Console } from "node:console";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -576,6 +579,56 @@ describe.each(getConfiguredTestDialects())(
       expect(said).toContain(CUT_SHORT);
       expect(said).toContain(RUN_AGAIN);
       expect(code, said).toBe(6);
+    }, 60_000);
+
+    it("says so on standard error under --quiet too, and ends with 6", async () => {
+      const config = await installedAndMigrated();
+      handlerLimit.ms = 300;
+      hookSetsOff = true;
+      gate = closedGate();
+
+      // The CLI's own logger as `--quiet` makes it, and the console it writes
+      // through over streams of the test's own: what they hold is what the
+      // run's standard output and standard error are given.
+      let out = "";
+      let err = "";
+      const into = (keep: (chunk: string) => void) =>
+        new Writable({
+          write(chunk, _encoding, done) {
+            keep(String(chunk));
+            done();
+          },
+        });
+      vi.stubGlobal(
+        "console",
+        new Console({
+          stdout: into(chunk => (out += chunk)),
+          stderr: into(chunk => (err += chunk)),
+        })
+      );
+      loaded.config = config;
+      tick();
+      process.exitCode = undefined;
+      const context = {
+        logger: createLogger({ quiet: true }),
+        options: { quiet: true },
+        cwd: dir,
+      } as CommandContext;
+      let exited: number | undefined;
+      try {
+        exited = await exiting(() =>
+          runMigrate({ cwd: dir, quiet: true }, context)
+        );
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      expect(exited ?? Number(process.exitCode ?? 0), err).toBe(6);
+      expect(err).toContain(CUT_SHORT);
+      expect(err).toContain(RUN_AGAIN);
+      // CONTROL: the run was a quiet one, which keeps its other lines back.
+      expect(out).not.toContain("migrate completed");
+      expect(err).not.toContain("@test/omg: onMigrate done.");
     }, 60_000);
 
     it("ends as today where the handler finishes within the limit", async () => {
