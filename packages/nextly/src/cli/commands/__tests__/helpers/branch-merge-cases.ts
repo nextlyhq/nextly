@@ -1108,6 +1108,8 @@ export function branchMergeCases(args: {
           const rebuild = {
             name: "require_rank",
             project: { numbers: ["rank"], required: ["rank"] },
+            // MySQL asks before it changes the column in place.
+            consent: { acceptDataLoss: true as const },
           };
           const inOrder =
             first === "the field" ? [field, rebuild] : [rebuild, field];
@@ -1119,7 +1121,7 @@ export function branchMergeCases(args: {
           } else {
             // Changed in place there, so both apply.
             expect(upOf(await recorded(both))).toBe("");
-            await migrated(both);
+            await migrated(both, { acceptDataLoss: true });
           }
         },
         240_000
