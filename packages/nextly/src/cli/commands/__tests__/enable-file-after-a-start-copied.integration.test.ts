@@ -30,6 +30,7 @@ import {
 import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
 import type { mergeSetupResultIntoConfig as MergeSetupResultIntoConfig } from "../../utils/config-loader";
+import { createCliAdapter } from "../../utils/adapter";
 import { createLogger } from "../../utils/logger";
 import { ensureLocalizedCompanions } from "../dev-build";
 import { runMigrate } from "../migrate";
@@ -212,20 +213,24 @@ describe.each(getConfiguredTestDialects())(
 
       // Now translated: a development start makes the translations table and copies the value.
       state.config = configWith(false);
-      await withAdapter(async adapter => {
+      // On the connection a command opens, as a development start's pass runs on it.
+      const started = await createCliAdapter({ dialect, databaseUrl: url });
+      try {
         await ensureLocalizedCompanions(
           state.config as never,
-          adapter as never,
+          started,
           command(),
           "beforeApply"
         );
         await ensureLocalizedCompanions(
           state.config as never,
-          adapter as never,
+          started,
           command(),
           "afterApply"
         );
-      });
+      } finally {
+        await started.disconnect();
+      }
       const [copied] = await sql(
         `SELECT ${id("subtitle")} AS ${id("subtitle")} FROM ${id(`${TABLE}_locales`)} WHERE ${id("_parent")} = 'note-1' AND ${id("_locale")} = 'en'`
       );
