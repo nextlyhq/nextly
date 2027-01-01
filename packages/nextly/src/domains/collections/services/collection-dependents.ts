@@ -343,11 +343,18 @@ function unreadableRefusal(
       ? `"${slugs[0]}" was not deleted`
       : `Nothing was deleted`;
   const first = [...failed.values()][0];
+  const why = `${subject}, because ${joinWords(what)} could not be read, so whether anything depends on ${slugs.length === 1 ? "it" : "them"} is unknown.`;
   return NextlyError.serviceUnavailable({
-    publicMessage: `${subject}, because ${joinWords(what)} could not be read, so whether anything depends on ${slugs.length === 1 ? "it" : "them"} is unknown. Nothing was removed. Fix the cause in the server log and try again.`,
+    publicMessage: `${why} Nothing was removed. Fix the cause in the server log and try again.`,
     ...(first instanceof Error ? { cause: first } : {}),
     logContext: {
       reason: `${logSubject(kinds)}-dependents-unreadable`,
+      // As a command prints it.
+      parts: {
+        what: "Whether something still uses what this would delete could not be read.",
+        why: `${why} Nothing was removed.`,
+        next: "Run the command again with `--verbose` to see what failed, fix that, then run it once more.",
+      },
       slugs: [...slugs],
       unreadable: [...failed.keys()],
       errors: [...failed.values()].map(error =>
@@ -925,6 +932,12 @@ function dependentsRefusal(
     message,
     logContext: {
       reason: `${logSubject(kinds)}-has-dependents`,
+      // As a command prints it.
+      parts: {
+        what: "Something still uses what this would delete, so nothing was deleted.",
+        why: message,
+        next: "Remove the uses named above, or keep what they use, then run the command again.",
+      },
       slugs: [...slugs],
       dependents: Object.fromEntries(found),
     },

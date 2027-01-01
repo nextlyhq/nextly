@@ -122,6 +122,8 @@
     "dialect-not-stated",
     "drop-of-foreign-table",
     "entities-not-synced",
+    "entity-in-use",
+    "entity-uses-unreadable",
     "field-group-backup-not-confirmed",
     "field-group-history-behind-storage",
     "field-group-history-names-unrecorded",

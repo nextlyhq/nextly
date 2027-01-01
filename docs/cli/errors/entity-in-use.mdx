@@ -1,0 +1,28 @@
+---
+title: ENTITY_IN_USE
+description: "A change would delete a collection, Single or field group that a field, a foreign key or another owner's column or index still uses, so it was refused and deleted nothing."
+---
+
+## Cause
+
+A change would delete a collection, Single or field group that a field, a foreign key or another owner's column or index still uses, so it was refused and deleted nothing.
+
+Three things can use one: a field that points at the collection or places the field group, at any depth; a foreign key on another table that points at its tables; and a column, index, foreign key or check another owner, such as a plugin, added to them. The message names each one.
+
+`nextly migrate` refuses before the run's first file, so nothing of the run is applied. A field that only `nextly db:sync` added, and no migration records, counts too. What a plugin no longer in the configuration left on the table, or points at it from a table of its own, is refused as [`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed). `nextly migrate:create` refuses before it writes a file. A site that runs its migrations at start logs the refusal, drops nothing, and serves the database as it is.
+
+## Fix
+
+- **A field:** remove it, or point it at another collection, in a migration before the drop or earlier in the same run. Where only `nextly db:sync` added it, run `nextly db:sync` from a configuration without it.
+- **A foreign key, column or index a plugin or the app declares:** take it out of that plugin or the app's schema, and apply that first.
+- **A foreign key into a Single or field group that nothing declares any more:** drop the key, or the table it is on, by hand, once you are sure nothing needs it.
+- Or keep the collection, Single or field group.
+
+## Example
+
+```text
+✗ Something still uses what this would delete, so nothing was deleted.
+  Why:  "tags" cannot be deleted while other schema depends on it. Fields that point at it: posts.tag. Remove those fields, or point them at another collection, then delete "tags".
+  Next: Remove the uses named above, or keep what they use, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/entity-in-use  (ENTITY_IN_USE)
+```

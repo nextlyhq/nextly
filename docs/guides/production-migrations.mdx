@@ -187,7 +187,9 @@ drops a collection or Single: each document gets its event as soon as the DOWN c
 The run refuses to drop a collection or Single that something still uses, as the Schema Builder and
 `migrate:create` do. It stops before the first app migration, with nothing dropped, and names each
 use: a field that points at the entity, a foreign key a plugin or the app declares into its tables,
-or a column, index, foreign key or check another owner added to them. Remove what it names first,
+or a column, index, foreign key or check another owner added to them. A field that only a
+`nextly db:sync` added, and no migration records, counts too; run `nextly db:sync` from a
+configuration without that field to take it back. Remove what it names first,
 in a migration of its own or earlier in the same run, then run `nextly migrate` again. A migration
 written by hand with no snapshot beside it is judged the same way.
 

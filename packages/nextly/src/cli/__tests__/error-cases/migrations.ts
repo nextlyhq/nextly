@@ -3,6 +3,11 @@
  *
  * @module cli/__tests__/error-cases/migrations
  */
+import {
+  assertNothingDependsOn,
+  type DependentsSources,
+  type FieldOwner,
+} from "../../../domains/collections/services/collection-dependents";
 import { tableBusyError } from "../../../domains/schema/busy-table/report";
 import { assertNoLegacyBookkeeping } from "../../../domains/schema/events/legacy-detection";
 import {
@@ -203,6 +208,21 @@ async function thrown(thrower: () => Promise<unknown>): Promise<unknown> {
   throw new Error("expected it to throw");
 }
 
+/** A collection whose field points at `tags`. */
+const TAGGED_POSTS: FieldOwner = {
+  entityType: "collection",
+  entitySlug: "posts",
+  fields: [{ name: "tag", type: "relationship", relationTo: "tags" }],
+};
+
+/** The check of a drop of the collection `tags`, over what `fieldOwners` answers. */
+const dropOfTags = (fieldOwners: DependentsSources["fieldOwners"]) =>
+  assertNothingDependsOn([{ slug: "tags", tables: ["dc_tags"] }], {
+    fieldOwners,
+    extensionSchema: () => Promise.resolve(null),
+    recordedElements: () => Promise.resolve([]),
+  });
+
 export const MIGRATION_CASES = {
   // As `refusalFor` in `domains/schema/pipeline/schema-lock.ts` builds it, with the holder in the
   // lock's own words.
@@ -244,6 +264,14 @@ export const MIGRATION_CASES = {
       ],
       new Set(["20261020_120000_add_posts", "20261021_090000_add_tags"])
     ) as NextlyError,
+  // As `nextly migrate` refuses a file that drops a collection another one's field points at.
+  ENTITY_IN_USE: () =>
+    thrown(() => dropOfTags(() => Promise.resolve([TAGGED_POSTS]))),
+  // As it refuses the same file where the registry does not answer.
+  ENTITY_USES_UNREADABLE: () =>
+    thrown(() =>
+      dropOfTags(() => Promise.reject(new Error("the connection was closed")))
+    ),
   // As `nextly migrate` refuses a file that drops a column a plugin's index stands on.
   FOREIGN_ELEMENT_REMOVED: () =>
     thrown(() =>

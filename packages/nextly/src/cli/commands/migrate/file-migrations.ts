@@ -317,17 +317,22 @@ async function refuseFilesDroppingInUse(
     ownerRows: readonly OwnerRecord[];
   }
 ): Promise<void> {
+  if (run.runs.size === 0) return;
   const { dialect } = args;
   const judged: JudgedFile[] = [];
   let before: SnapshotFile | null = null;
   for (const file of run.files) {
     const snapshot = await loadTargetSnapshot(run.metaDir, file.name);
+    const runs = run.runs.has(file);
     judged.push({
       name: file.name,
-      statements: splitSqlStatements(file.upSql, dialect, file),
       snapshot,
-      runs: run.runs.has(file),
-      retirements: retirementsOfFile(file, before, snapshot, dialect),
+      runs,
+      // Of a file applied already only what it recorded is asked.
+      statements: runs ? splitSqlStatements(file.upSql, dialect, file) : [],
+      retirements: runs
+        ? retirementsOfFile(file, before, snapshot, dialect)
+        : undefined,
     });
     before = snapshot ?? before;
   }

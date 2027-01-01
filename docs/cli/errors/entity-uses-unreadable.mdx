@@ -1,0 +1,25 @@
+---
+title: ENTITY_USES_UNREADABLE
+description: "What still uses a collection, Single or field group a change would delete could not be read, so it was refused and deleted nothing."
+---
+
+## Cause
+
+What still uses a collection, Single or field group a change would delete could not be read, so it was refused and deleted nothing.
+
+A delete goes ahead only once nothing is found to use the entity. Where one of the records that say so does not answer, "nothing found" would be a guess, so the command stops instead. The message names the record: the fields of collections, Singles and field groups, the foreign keys plugins and the app declare or the database holds, or what other owners added to its tables.
+
+## Fix
+
+- Run the command again with `--verbose` to see what failed.
+- If the database did not answer, run the command again once it does.
+- If a stored field list is damaged, the log names its collection or Single. Put that row right, then run the command again.
+
+## Example
+
+```text
+✗ Whether something still uses what this would delete could not be read.
+  Why:  "tags" was not deleted, because the fields of collections, Singles and field groups could not be read, so whether anything depends on it is unknown. Nothing was removed.
+  Next: Run the command again with `--verbose` to see what failed, fix that, then run it once more.
+  Docs: https://nextlyhq.com/docs/cli/errors/entity-uses-unreadable  (ENTITY_USES_UNREADABLE)
+```

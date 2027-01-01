@@ -594,6 +594,10 @@ function refusalOverOthersElements(error: NextlyError): CliErrorParts {
   };
 }
 
+/** A delete refused for what uses the entity, as the three parts it was built from, else as it reads. */
+const refusalOfDelete = (error: NextlyError): CliErrorParts =>
+  contextParts(error) ?? refusalOverOthersElements(error);
+
 /** A writer of migration files that another overtook, as its three parts. */
 function overtakenParts(error: NextlyError): CliErrorParts {
   return refusalParts(error, "Another run wrote a migration meanwhile.");
@@ -652,6 +656,37 @@ export const MIGRATION_CODES = defineCodes({
         code: "CONFLICT",
         reason: "field-change-removes-others-elements",
         describe: refusalOverOthersElements,
+      },
+    ],
+  },
+  ENTITY_IN_USE: {
+    cause:
+      "A change would delete a collection, Single or field group that a field, a foreign key or another owner's column or index still uses, so it was refused and deleted nothing.",
+    from: [
+      {
+        code: "CONFLICT",
+        // One reason for each kind of entity, and one for several (`dependentsRefusal`).
+        when: error =>
+          String(error.logContext?.reason).endsWith("-has-dependents") &&
+          contextParts(error) !== undefined,
+        describe: refusalOfDelete,
+      },
+    ],
+  },
+  ENTITY_USES_UNREADABLE: {
+    cause:
+      "What still uses a collection, Single or field group a change would delete could not be read, so it was refused and deleted nothing.",
+    from: [
+      {
+        code: "SERVICE_UNAVAILABLE",
+        when: error =>
+          String(error.logContext?.reason).endsWith("-dependents-unreadable"),
+        describe: refusalOfDelete,
+      },
+      {
+        code: "SERVICE_UNAVAILABLE",
+        reason: "drops-in-use-registry-unreadable",
+        describe: refusalOfDelete,
       },
     ],
   },

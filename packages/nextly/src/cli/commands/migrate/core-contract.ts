@@ -54,9 +54,10 @@ export interface MigrateCoreDeps {
    */
   extensionSchema: ExtensionSchema | undefined;
   /**
-   * The same configuration compiled with entities removed from it seeded back, so what a plugin
-   * still adds to a table a file drops is named (`drops-in-use.ts`). Without it, only what
-   * `extensionSchema` and the database's own record say is.
+   * The same configuration, as the check of what is still in use asks it (`drops-in-use.ts`): which
+   * entities it declares, and compiled with removed ones seeded back, so what a plugin still adds to
+   * a table a file drops is named. Without it, only what `extensionSchema` and the database's own
+   * record say is.
    */
   extensionSchemaWith?: ExtensionSchemaWithRemoved;
   /**

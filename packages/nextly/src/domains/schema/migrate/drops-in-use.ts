@@ -11,11 +11,15 @@
  * Each file is judged as the files up to it leave the project, so one that first removes the field
  * or the key, in the same run, lets the drop through:
  *
- * - **Fields** are the newest snapshot's at that point, over the registry's rows, which hold what no
- *   snapshot of the run records.
+ * - **Fields** are the newest snapshot's at that point, and what the registry's rows hold that no
+ *   snapshot of the run does: a whole entity, or one field of a recorded one (`fieldsOnlyRegistered`).
  * - **Keys and elements** are those the configuration declares now, and those the database holds
  *   whose owner cannot take them away: a plugin no longer configured. What a configured owner has
- *   stopped declaring goes with the table, as `removed-elements.ts` lets it go.
+ *   stopped declaring goes with the table, as `removed-elements.ts` lets it go, and a key a plugin
+ *   no longer configured left into a collection is that check's to name.
+ * - An entity the configuration declares again was dropped and made once more. A key declared into
+ *   it may be the later one's, which the database does not hold yet, so only a key that is there
+ *   counts.
  *
  * Only a table that stands before the run is judged. A new database applies its whole history, and a
  * table the run itself makes and drops on the way holds nothing anyone uses.
@@ -29,6 +33,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import {
   assertNothingDependsOn,
   databaseDependentsSources,
+  referencingFields,
   type DependentsSources,
   type EntityToDelete,
   type FieldOwner,
@@ -74,10 +79,15 @@ export interface JudgedFile {
   retirements: Retirements | undefined;
 }
 
-/** The compiled extension schema with removed entities seeded back, so what still adds to them is in it. */
-export type ExtensionSchemaWithRemoved = (
-  removed: readonly RemovedCollectionSeed[]
-) => Promise<ExtensionSchemaRecord | null>;
+/** The run's configuration, as the check asks about entities a file drops. */
+export interface ExtensionSchemaWithRemoved {
+  /** Whether the configuration declares the entity: one a later file makes again. */
+  declares(entity: Pick<RetiredEntity, "kind" | "slug">): boolean;
+  /** The compiled extension schema with removed entities seeded back, so what still adds to them is in it. */
+  compile(
+    removed: readonly RemovedCollectionSeed[]
+  ): Promise<ExtensionSchemaRecord | null>;
+}
 
 /**
  * How a run compiles its configuration with removed entities seeded back. One the configuration
@@ -89,23 +99,26 @@ export function extensionSchemaWithRemoved(
     "removedCollections" | "logger"
   >
 ): ExtensionSchemaWithRemoved {
-  const declares = (entities: readonly unknown[] | undefined, slug: string) =>
-    (entities ?? []).some(
+  const declares: ExtensionSchemaWithRemoved["declares"] = ({ kind, slug }) => {
+    const entities: readonly unknown[] | undefined =
+      kind === "single" ? input.config.singles : input.config.collections;
+    return (entities ?? []).some(
       entity => (entity as { slug?: unknown }).slug === slug
     );
-  return removed =>
-    compileExtensionSchemaWith({
-      ...input,
-      removedCollections: removed.filter(
-        ({ kind, slug }) =>
-          !declares(
-            kind === "single" ? input.config.singles : input.config.collections,
-            slug
-          )
-      ),
-      // The run's own compile has said what there is to warn of.
-      logger: { warn: () => {} },
-    });
+  };
+  return {
+    declares,
+    compile: removed =>
+      compileExtensionSchemaWith({
+        ...input,
+        removedCollections: removed.filter(
+          ({ kind, slug }) =>
+            !declares({ kind: kind === "single" ? kind : "collection", slug })
+        ),
+        // The run's own compile has said what there is to warn of.
+        logger: { warn: () => {} },
+      }),
+  };
 }
 
 /** What the check reads of the run and its database. */
@@ -159,9 +172,8 @@ async function registeredEntities(
   const rows = await readRegistryEntityRows(args.db, args.dialect);
   if (rows === undefined) {
     // Taken for an empty one, it would let a drop of an entity in use through.
-    throw NextlyError.conflict({
-      reason: "state",
-      message:
+    throw NextlyError.serviceUnavailable({
+      publicMessage:
         "The record of the collections and Singles in this database could not be read, so whether a migration drops one still in use cannot be told. Nothing was applied. Run `nextly migrate` again once the database answers.",
       logContext: { reason: "drops-in-use-registry-unreadable" },
     });
@@ -206,13 +218,28 @@ async function refuseWhereInUse(
   const database = databaseDependentsSources(args.adapter, () =>
     Promise.resolve(args.extensionSchema)
   );
+  const liveKeys = async (tables: readonly string[]) =>
+    keysLeftAt(args, at, (await database.liveKeysInto?.(tables)) ?? []);
+  const madeAgain = retired.filter(
+    entity => args.extensionSchemaWith?.declares(entity) === true
+  );
+  const heldKeysOnly = async (schema: ExtensionSchemaRecord | null) =>
+    schema === null || madeAgain.length === 0
+      ? schema
+      : withHeldKeysOnly(
+          schema,
+          entities
+            .filter((_, each) => madeAgain.includes(retired[each]))
+            .flatMap(entity => entity.tables),
+          liveKeys
+        );
   const sources: DependentsSources = {
     ...database,
     fieldOwners: async () =>
       fieldsLeftAt(args, at, await database.fieldOwners(), gone),
     recordedElements: tables => Promise.resolve(elementsLeftOn(args, tables)),
-    liveKeysInto: async tables =>
-      keysLeftAt(args, at, (await database.liveKeysInto?.(tables)) ?? []),
+    extensionSchema: () => heldKeysOnly(args.extensionSchema),
+    liveKeysInto: liveKeys,
   };
   await assertNothingDependsOn(entities, sources);
   // The run's schema is compiled from a configuration without the entity, where a plugin that adds
@@ -222,15 +249,42 @@ async function refuseWhereInUse(
   if (seeded === undefined) return;
   await assertNothingDependsOn(entities, {
     ...sources,
-    extensionSchema: () =>
-      seeded(
-        retired.map(({ kind, slug, table }) => ({
-          kind,
-          slug,
-          tableName: table,
-        }))
+    extensionSchema: async () =>
+      heldKeysOnly(
+        await seeded.compile(
+          retired.map(({ kind, slug, table }) => ({
+            kind,
+            slug,
+            tableName: table,
+          }))
+        )
       ),
   });
+}
+
+/** `schema` with the keys it declares into `tables` only where the database holds them. */
+async function withHeldKeysOnly(
+  schema: ExtensionSchemaRecord,
+  tables: readonly string[],
+  liveKeys: (tables: readonly string[]) => Promise<readonly LiveKeyInto[]>
+): Promise<ExtensionSchemaRecord> {
+  const into = new Set(tables);
+  const held = await liveKeys(tables);
+  return {
+    ...schema,
+    specs: schema.specs.map(spec => ({
+      ...spec,
+      foreignKeys: spec.foreignKeys?.filter(
+        key =>
+          !into.has(key.referencesTable) ||
+          held.some(
+            live =>
+              live.table === spec.name &&
+              live.referencesTable === key.referencesTable
+          )
+      ),
+    })),
+  };
 }
 
 /** `entity` as the check asks about it: with every table it owns, and the plugin that declares it. */
@@ -272,7 +326,8 @@ const startSnapshot = (args: DropsInUseArgs) =>
  * Every entity's fields once the file at `at` has run: as its newest snapshot records them, and as
  * the registry holds them for an entity no snapshot of the run records. One a snapshot of the run
  * recorded, and the newest does not, is gone, and so is one a file with no snapshot dropped (`gone`,
- * by the place of the file) unless a later snapshot records it made again.
+ * by the place of the file) unless a later snapshot records it made again. Of an entity that is
+ * left, a field only the registry holds is there too (`fieldsOnlyRegistered`).
  */
 function fieldsLeftAt(
   args: DropsInUseArgs,
@@ -311,11 +366,61 @@ function fieldsLeftAt(
   }
   return [
     ...left,
+    ...registry.flatMap(owner =>
+      left.some(each => ownerKey(each) === ownerKey(owner))
+        ? fieldsOnlyRegistered(args, owner)
+        : []
+    ),
     ...registry.filter(owner => {
       const key = ownerKey(owner);
       return !known.has(key) && !gone.has(key);
     }),
   ];
+}
+
+/**
+ * What the registry's row of an entity points at and no snapshot of the history does: a field
+ * `db:sync` or a reload of `next dev` added, which no file of the run takes away. A field a file is
+ * about to remove is not one: a snapshot before that file records it.
+ *
+ * Nothing is told of an entity the run's starting snapshot does not record: its row may hold what an
+ * older file, with no declarations beside it, removes.
+ */
+function fieldsOnlyRegistered(
+  args: DropsInUseArgs,
+  { entityType, entitySlug, fields }: FieldOwner
+): FieldOwner[] {
+  const key = RECORDED_KINDS.find(([kind]) => kind === entityType)?.[1];
+  const fieldsIn = (snapshot: SnapshotFile | null | undefined) =>
+    key === undefined
+      ? undefined
+      : snapshot?.entities?.[key]?.[entitySlug]?.settings;
+  if (fieldsIn(startSnapshot(args)) === undefined) return [];
+  const pointsAt = (settings: unknown) =>
+    referencingFields((settings as { fields?: unknown }).fields).flatMap(
+      ({ path, targets }) => targets.map(target => ({ path, target }))
+    );
+  const recorded = new Set(
+    args.files.flatMap(({ snapshot }) =>
+      pointsAt(fieldsIn(snapshot) ?? {}).map(each => JSON.stringify(each))
+    )
+  );
+  const only = pointsAt({ fields }).filter(
+    each => !recorded.has(JSON.stringify(each))
+  );
+  return only.length === 0
+    ? []
+    : [
+        {
+          entityType,
+          entitySlug,
+          fields: only.map(({ path, target }) => ({
+            name: path,
+            type: "relationship",
+            relationTo: target,
+          })),
+        },
+      ];
 }
 
 const ownerKey = (owner: FieldOwner) =>

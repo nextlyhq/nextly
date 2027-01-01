@@ -1355,6 +1355,20 @@ exports[`each code, as a command ends with it > ENTITIES_NOT_SYNCED 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/entities-not-synced  (ENTITIES_NOT_SYNCED)"
 `;
 
+exports[`each code, as a command ends with it > ENTITY_IN_USE 1`] = `
+"✗ Something still uses what this would delete, so nothing was deleted.
+  Why:  "tags" cannot be deleted while other schema depends on it. Fields that point at it: posts.tag. Remove those fields, or point them at another collection, then delete "tags".
+  Next: Remove the uses named above, or keep what they use, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/entity-in-use  (ENTITY_IN_USE)"
+`;
+
+exports[`each code, as a command ends with it > ENTITY_USES_UNREADABLE 1`] = `
+"✗ Whether something still uses what this would delete could not be read.
+  Why:  "tags" was not deleted, because the fields of collections, Singles and field groups could not be read, so whether anything depends on it is unknown. Nothing was removed.
+  Next: Run the command again with \`--verbose\` to see what failed, fix that, then run it once more.
+  Docs: https://nextlyhq.com/docs/cli/errors/entity-uses-unreadable  (ENTITY_USES_UNREADABLE)"
+`;
+
 exports[`each code, as a command ends with it > FIELD_GROUP_BACKUP_NOT_CONFIRMED 1`] = `
 "✗ \`nextly migrate:field-groups --apply\` did not run: it needs \`--backup-confirmed\`.
   Why:  Applying renames field-group tables and rewrites stored rows, so it runs only once you confirm a restorable backup of the database exists.
