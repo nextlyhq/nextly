@@ -228,7 +228,8 @@ export interface MigrateCoreDeps {
   judgeLeftoverTranslations?: boolean;
   /**
    * Say before the run what its migrations are to delete, and once it has
-   * ended what the database shows was deleted and what is still there. Set by
+   * ended what the database shows this run deleted, what is still there and
+   * what could not be checked: nothing another run deleted meanwhile. Set by
    * the migrations at start, whose log is all an operator has to go by; the
    * command says as it goes and keeps its own words.
    */

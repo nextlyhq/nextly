@@ -296,8 +296,9 @@ export async function judgeFileDeletions(
 
 /**
  * Says what became of `judged` now the run has ended, however it ended
- * (`deletionsDone`): what is gone, and what is still there. For a run whose
- * log is read afterwards (`tellDeletionsAfter`). It only reads and says, so a
+ * (`deletionsDone`): what is gone, what is still there and what could not be
+ * checked. For a run whose log is read afterwards (`tellDeletionsAfter`), asked
+ * while it still holds the lock. It only reads and says, so a
  * failure of its own is said and changes nothing of how the run ended.
  */
 export async function tellDeletionsDone(

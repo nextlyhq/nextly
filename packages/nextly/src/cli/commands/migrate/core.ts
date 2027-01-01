@@ -40,6 +40,7 @@ import {
 } from "../../../domains/schema/schema-version";
 import { NextlyError } from "../../../errors";
 import type { SupportedDialect } from "../../utils/adapter";
+import { CORE_UPGRADE_LABEL } from "../upgrade-steps/core-upgrade-consent";
 
 import {
   assertAppliedFilesPresent,
@@ -174,7 +175,10 @@ export async function migrateCore(
   // Before the lock as well, so a person is asked without other runs waiting
   // on them; judged again under the lock, below, against the database as it
   // stands then, accepting only what was agreed here.
-  const { agreement: agreedDeletions, judged } = await judgeFileDeletions(deps);
+  const { agreement: agreedDeletions } = await judgeFileDeletions(deps);
+  // What this run is to delete itself, each with the unit it is listed under: judged under the
+  // lock, so what another run deleted while this one waited for it is not among them.
+  const toDelete = new Map<Deletion, string>();
   // The translations tables deleted entities left that the judgement under the lock covered, for
   // the metadata pass to drop (`judgeLeftoverTranslations`).
   let judgedLeftovers: readonly string[] = [];
@@ -185,7 +189,27 @@ export async function migrateCore(
   const runFiles = deps.runFileMigrationsFn ?? runFileMigrations;
   const reconcileMetadata =
     deps.reconcileMetadataFn ?? reconcileMigrationMetadata;
-  const lock = deps.withLock ?? withMigrateLock;
+  const withLock = deps.withLock ?? withMigrateLock;
+  // What the run deleted is read before the lock is let go, however the run ended (a file that
+  // failed may follow others that deleted): after it, another run's deletions would read as its own.
+  const lock = (
+    adapter: DrizzleAdapter,
+    dialect: SupportedDialect,
+    run: () => Promise<void>,
+    options: Parameters<typeof withMigrateLock>[3]
+  ) =>
+    withLock(
+      adapter,
+      dialect,
+      async () => {
+        try {
+          await run();
+        } finally {
+          await tellDeletionsDone(deps, toDelete, coreUpgraded);
+        }
+      },
+      options
+    );
   let applied = 0;
   let pluginModulesApplied = 0;
   let coreChanged = false;
@@ -405,7 +429,7 @@ export async function migrateCore(
       `Registry record taken at ${point ?? "the point before any app migration"}, with the registry as it stands as its baseline, before ${migration}.sql applies.`
     );
   };
-  const running = lock(
+  const outcome = await lock(
     deps.adapter as unknown as DrizzleAdapter,
     deps.dialect,
     async () => {
@@ -458,11 +482,13 @@ export async function migrateCore(
       // A file that deletes data runs only with consent covering each
       // deletion, judged from the database this run holds the lock on. The
       // files run only as they were judged here (`assertRunsAsJudged`).
-      const { files: judgedFiles, leftovers } = await judgeFileDeletions(
-        deps,
-        agreedDeletions
-      );
+      const {
+        files: judgedFiles,
+        leftovers,
+        judged,
+      } = await judgeFileDeletions(deps, agreedDeletions);
       judgedLeftovers = leftovers;
+      for (const [deletion, unit] of judged) toDelete.set(deletion, unit);
       // And the history as one line, read again under the lock and after the
       // files this run applies were read from the folder: a migration written
       // beside another while the run waited is among those files only if it
@@ -529,8 +555,16 @@ export async function migrateCore(
         ...(deps.allowDestructive === true
           ? {}
           : {
-              judgeDeletions: (deletions: readonly Deletion[]) =>
-                judgeCoreDeletionsAgreed(deps, deletions, agreedDeletions),
+              judgeDeletions: async (deletions: readonly Deletion[]) => {
+                await judgeCoreDeletionsAgreed(
+                  deps,
+                  deletions,
+                  agreedDeletions
+                );
+                for (const deletion of deletions) {
+                  toDelete.set(deletion, CORE_UPGRADE_LABEL);
+                }
+              },
             }),
         ...(deps.dropRetiredAuthTables === true
           ? { dropRetiredAuthTables: true }
@@ -660,13 +694,6 @@ export async function migrateCore(
     },
     lockOptionsOf(deps)
   );
-  let outcome: Awaited<typeof running>;
-  try {
-    outcome = await running;
-  } finally {
-    // However the run ended: a file that failed may follow others that deleted.
-    await tellDeletionsDone(deps, judged, coreUpgraded);
-  }
 
   return {
     applied,

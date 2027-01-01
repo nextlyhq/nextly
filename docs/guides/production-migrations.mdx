@@ -606,7 +606,9 @@ export default defineConfig({
   as the command: set `NEXTLY_ACCEPT_DATA_LOSS` to the tables it may delete from. Without it the
   start refuses that file, logs why, and serves the database as it is.
   With it, the log lists what is to be deleted before the migrations run and, once they have
-  ended, what was deleted. Anything still in the database is listed apart, with the reason logged.
+  ended, what this start deleted. Anything still in the database is listed apart, with the reason
+  logged, and so is anything the start could not check. Where several servers start together, each
+  lists only what it deleted itself.
 - **An older build** whose migrations folder lacks a migration the database records applied (a
   rollback, or an old preview sharing the database) writes nothing, logs a warning naming each
   missing migration, and starts, serving the database as the newer build left it.

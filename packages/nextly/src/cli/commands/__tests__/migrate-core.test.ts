@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SchemaEventsRepository } from "../../../domains/schema/events/schema-events-repository";
 import { buildExtensionSchema } from "../../../domains/schema/extension/build-extension-schema";
 import { col, defineTable } from "../../../domains/schema/extension/dsl";
 import { createLogger } from "../../utils/logger";
@@ -796,6 +797,119 @@ describe("a pending plugin module that deletes data", () => {
     await expect(migrateCore(d as never)).rejects.toThrow(
       /could not read whether this database has DDL event triggers/
     );
+  });
+});
+
+describe("what a run says was deleted, for a log read afterwards", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const OLD_TABLE = { kind: "table" as const, table: "nextly_old" };
+  const pruning: PluginMigration = (() => {
+    const statements = { up: ["DROP TABLE fx__old"], down: [] };
+    const none = { tables: [] };
+    const content = {
+      name: "002_prune",
+      schemaVersion: 2,
+      dialects: {
+        postgresql: statements,
+        mysql: statements,
+        sqlite: statements,
+      },
+      snapshot: { postgresql: none, mysql: none, sqlite: none },
+      before: { postgresql: none, mysql: none, sqlite: none },
+    };
+    return { ...content, checksum: migrationChecksum(content) };
+  })();
+
+  /**
+   * The run's log where the core upgrade drops a table and a plugin's module another, both agreed
+   * before the lock. The database holds neither table once the run has ended. With `another`, a
+   * second server did it all while this run waited for the lock.
+   */
+  async function logged(another: boolean) {
+    const warnings: string[] = [];
+    let held = false;
+    let appliedModules = new Map<string, string | null>();
+    // The ledger once the run has ended: the module stands applied where the other server ran it.
+    vi.spyOn(
+      SchemaEventsRepository.prototype,
+      "appliedFileReader"
+    ).mockReturnValue(() => Promise.resolve(another));
+    const d = deps({
+      logger: {
+        ...createLogger({ quiet: true }),
+        warn: (line: string) => warnings.push(line),
+      },
+      tellDeletionsAfter: true,
+      interactive: false,
+      consent: resolveDataLossConsent({ flag: true, env: {} }),
+      readEventTriggersFn: vi.fn(async () => []),
+      pluginMigrationSets: [
+        { pluginName: "fx", pluginVersion: "1.0.0", migrations: [pruning] },
+      ],
+      appliedPluginModulesFn: vi.fn(async () => appliedModules),
+      planCoreDeletionsFn: vi.fn(async () => [OLD_TABLE]),
+      withLock: async (
+        _db: unknown,
+        _d: unknown,
+        fn: () => Promise<unknown>
+      ) => {
+        if (another) {
+          appliedModules = new Map([["plugin:fx/002_prune", pruning.checksum]]);
+        }
+        held = true;
+        try {
+          return { ran: true as const, value: await fn() };
+        } finally {
+          held = false;
+        }
+      },
+      // As the reconcile does: it asks about what its own diff, read under the lock, deletes.
+      reconcileCoreFn: vi.fn(
+        async (args: {
+          judgeDeletions?: (deletions: unknown[]) => Promise<void>;
+        }) => {
+          if (!another) await args.judgeDeletions?.([{ ...OLD_TABLE }]);
+          return { changed: !another };
+        }
+      ),
+      // The modules run here, so the run ends once what it deletes has been judged.
+      documentColumnsFn: vi.fn(async () => {
+        throw new Error("stopped here");
+      }),
+    });
+    const said = d.logger.warn;
+    const heldWhenTold: boolean[] = [];
+    d.logger.warn = (line: string) => {
+      if (/^(Deleted|Not deleted|Could not be checked)/.test(line)) {
+        heldWhenTold.push(held);
+      }
+      said(line);
+    };
+    await expect(migrateCore(d as never)).rejects.toThrow("stopped here");
+    return { log: warnings.join("\n"), heldWhenTold };
+  }
+
+  it("names what it deleted itself, before it lets the lock go", async () => {
+    const { log, heldWhenTold } = await logged(false);
+
+    expect(log).toContain("Deleted, with consent (2 items):");
+    const told = log.slice(log.indexOf("Deleted, with consent"));
+    expect(told).toContain("- table nextly_old");
+    expect(told).toContain("- table fx__old");
+    // Told later, it would take another server's deletions for its own.
+    expect(heldWhenTold).toEqual([true]);
+  });
+
+  it("names nothing another server deleted while it waited for the lock", async () => {
+    const { log } = await logged(true);
+
+    // CONTROL: both were to be deleted when it started to wait.
+    expect(log).toContain("To delete, with consent (2 items):");
+    expect(log).not.toContain("Deleted, with consent");
+    expect(log).not.toContain("Not deleted");
   });
 });
 

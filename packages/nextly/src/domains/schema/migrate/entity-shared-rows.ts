@@ -157,6 +157,9 @@ const UNKNOWN_ARCHIVE_KIND = "unknown";
 
 const FIELD_GROUP_REASON = "its field-group values";
 
+/** Why an entry of values below counted ones goes, listed without a count by design (`fieldGroupRows`). */
+const NESTED_VALUES_REASON = "the field-group values nested in them";
+
 /** Whether an entity's rows in `table` are its field-group values, at any level, not another kind of shared row. */
 export function holdsFieldGroupValues(table: string): boolean {
   return !SHARED_TABLES.some(shared => shared.table === table);
@@ -396,18 +399,31 @@ export async function countEntityRows(
   return out;
 }
 
-/** An entity's rows in a shared table, not yet counted. */
-type EntityRows = Extract<Deletion, { kind: "rows" }> & {
+/** An entity's rows in a shared table. */
+export type EntityRows = Extract<Deletion, { kind: "rows" }> & {
   of: EntityRef;
   owner: string;
 };
 
-function isUncountedEntityRows(deletion: Deletion): deletion is EntityRows {
+export function isEntityRows(deletion: Deletion): deletion is EntityRows {
   return (
     deletion.kind === "rows" &&
     deletion.of !== undefined &&
-    deletion.owner !== undefined &&
-    deletion.count === undefined
+    deletion.owner !== undefined
+  );
+}
+
+function isUncountedEntityRows(deletion: Deletion): deletion is EntityRows {
+  return isEntityRows(deletion) && deletion.count === undefined;
+}
+
+/**
+ * Whether `deletion`, as `countEntityRows` answered it, could not be counted, so nothing says
+ * whether it holds rows. Values nested in counted ones are listed without a count too, and are there.
+ */
+export function countFailed(deletion: Deletion): boolean {
+  return (
+    isUncountedEntityRows(deletion) && deletion.reason !== NESTED_VALUES_REASON
   );
 }
 
@@ -539,7 +555,7 @@ async function boundedCount(
 }
 
 /** `work`'s value, or undefined when it fails or has not settled by `deadline`; a late one is not waited for. */
-async function within<T>(
+export async function within<T>(
   work: Promise<T>,
   deadline: number
 ): Promise<T | undefined> {
@@ -582,7 +598,7 @@ async function fieldGroupRows(
   if (direct.length === 0) return [];
   return [
     ...countedIn(deletion, direct),
-    { ...deletion, reason: "the field-group values nested in them" },
+    { ...deletion, reason: NESTED_VALUES_REASON },
   ];
 }
 

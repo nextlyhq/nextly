@@ -8,7 +8,8 @@
  * which can fail on its own. So nothing here is taken from the listing: a
  * table is looked for, a file's other deletions are believed only once the
  * ledger records it applied, and an entity's shared rows are counted again.
- * What cannot be told is in neither list.
+ * What cannot be told is listed as that, never as gone or as still there, and
+ * the whole of it takes no longer than `OUTCOME_BUDGET_MS`.
  *
  * @module domains/schema/migrate/deletions-done
  */
@@ -16,17 +17,20 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { introspectTableNames } from "../pipeline/diff/introspect-live";
 
-import {
-  deletionLines,
-  type Deletion,
-  type EntityRef,
-} from "./data-loss-consent";
+import { deletionLines, type Deletion } from "./data-loss-consent";
 import {
   countEntityRows,
+  countFailed,
   entityRowsOf,
   FIELD_GROUP_TABLES,
   holdsFieldGroupValues,
+  isEntityRows,
+  within,
+  type EntityRows,
 } from "./entity-shared-rows";
+
+/** How long reading the outcome may take in all: a start answers nobody until it has been said. */
+const OUTCOME_BUDGET_MS = 5_000;
 
 /** What reading the outcome needs. */
 export interface DeletionsDoneReader {
@@ -37,50 +41,59 @@ export interface DeletionsDoneReader {
   ran: (label: string) => Promise<boolean>;
 }
 
-/** The deletions that happened, and those whose data is still there, with what is left counted. */
+/** What became of the deletions a run judged. */
 export interface DeletionsDone {
+  /** Those that happened. */
   deleted: Deletion[];
+  /** Those whose data is still there, with what is left counted. */
   kept: Deletion[];
+  /** Those the database gave no answer about, in time or at all. */
+  unchecked: Deletion[];
 }
 
-/** An entity's rows in a shared table. */
-type EntityRows = Extract<Deletion, { kind: "rows" }> & {
-  of: EntityRef;
-  owner: string;
-};
-
-function isEntityRows(deletion: Deletion): deletion is EntityRows {
-  return (
-    deletion.kind === "rows" &&
-    deletion.of !== undefined &&
-    deletion.owner !== undefined
-  );
+/** `read`'s answer, or undefined where it fails or has none by `deadline`; not asked after it. */
+async function answerOf<T>(
+  read: () => Promise<T>,
+  deadline: number
+): Promise<T | undefined> {
+  return Date.now() < deadline ? within(read(), deadline) : undefined;
 }
 
 /** The entity's rows still in shared tables: one entry per table, uncounted where a count failed. */
 async function rowsLeft(
   { of, owner }: EntityRows,
-  reader: DeletionsDoneReader
+  reader: DeletionsDoneReader,
+  deadline: number
 ): Promise<Deletion[]> {
-  return countEntityRows(
-    entityRowsOf({ ...of, table: owner, tables: [owner] }),
-    reader
-  );
+  const rows = entityRowsOf({ ...of, table: owner, tables: [owner] });
+  return Date.now() < deadline ? countEntityRows(rows, reader, deadline) : rows;
 }
 
 /**
- * Whether `left` holds rows of the kind `listed` names. The field groups' tables as a whole stand
+ * Whether `left` is of the kind of rows `listed` names. The field groups' tables as a whole stand
  * for each of them, on either side: values nested below others are listed so, uncounted.
  */
-function stillHeld(listed: EntityRows, left: readonly Deletion[]): boolean {
-  return left.some(
-    each =>
-      each.kind === "rows" &&
-      (each.table === listed.table ||
-        (holdsFieldGroupValues(each.table) &&
-          holdsFieldGroupValues(listed.table) &&
-          [each.table, listed.table].includes(FIELD_GROUP_TABLES)))
+function sameRows(listed: EntityRows, left: Deletion): boolean {
+  return (
+    left.kind === "rows" &&
+    (left.table === listed.table ||
+      (holdsFieldGroupValues(left.table) &&
+        holdsFieldGroupValues(listed.table) &&
+        [left.table, listed.table].includes(FIELD_GROUP_TABLES)))
   );
+}
+
+/** Whether the table `deletion` drops is gone, its unit not known to have run; undefined where that cannot be told. */
+async function tableGone(
+  deletion: Extract<Deletion, { kind: "table" }>,
+  reader: DeletionsDoneReader,
+  deadline: number
+): Promise<boolean | undefined> {
+  const standing = await answerOf(
+    () => introspectTableNames(reader.db, reader.dialect, [deletion.table]),
+    deadline
+  );
+  return standing === undefined ? undefined : standing.length === 0;
 }
 
 /** What became of `judged`, each deletion with the unit it was listed under. */
@@ -88,31 +101,41 @@ export async function deletionsDone(
   judged: ReadonlyMap<Deletion, string>,
   reader: DeletionsDoneReader
 ): Promise<DeletionsDone> {
-  const done: DeletionsDone = { deleted: [], kept: [] };
+  const deadline = Date.now() + OUTCOME_BUDGET_MS;
+  const done: DeletionsDone = { deleted: [], kept: [], unchecked: [] };
   const left = new Map<string, Deletion[]>();
   for (const [deletion, label] of judged) {
     if (isEntityRows(deletion)) {
       const key = `${deletion.of.kind}:${deletion.of.slug}`;
       let rows = left.get(key);
       if (rows === undefined) {
-        rows = await rowsLeft(deletion, reader);
+        rows = await rowsLeft(deletion, reader, deadline);
         left.set(key, rows);
         // Said as they stand now, once for the entity.
-        done.kept.push(...rows);
+        done.kept.push(...rows.filter(each => !countFailed(each)));
       }
-      if (!stillHeld(deletion, rows)) done.deleted.push(deletion);
+      const same = rows.filter(each => sameRows(deletion, each));
+      if (same.length === 0) {
+        done.deleted.push(deletion);
+      } else if (same.every(countFailed)) {
+        // Without the count it was listed with, which says nothing of what is there now.
+        const { count: _before, ...uncounted } = deletion;
+        done.unchecked.push(uncounted);
+      }
       continue;
     }
-    if (await reader.ran(label)) {
+    const ran = await answerOf(() => reader.ran(label), deadline);
+    if (ran === true) {
       done.deleted.push(deletion);
       continue;
     }
     // A file that stopped part-way may still have dropped a table: MySQL commits each statement.
-    if (deletion.kind !== "table") continue;
-    const standing = await introspectTableNames(reader.db, reader.dialect, [
-      deletion.table,
-    ]);
-    (standing.length === 0 ? done.deleted : done.kept).push(deletion);
+    const gone =
+      deletion.kind === "table"
+        ? await tableGone(deletion, reader, deadline)
+        : undefined;
+    if (gone === undefined) done.unchecked.push(deletion);
+    else (gone ? done.deleted : done.kept).push(deletion);
   }
   return done;
 }
@@ -132,5 +155,9 @@ export function deletionsDoneLines(
   return [
     ...said("Deleted, with consent", done.deleted),
     ...said("Not deleted, still in the database", done.kept),
+    ...said(
+      "Could not be checked, so they may still be in the database",
+      done.unchecked
+    ),
   ];
 }
