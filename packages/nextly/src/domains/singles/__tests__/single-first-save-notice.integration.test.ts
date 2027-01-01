@@ -250,6 +250,7 @@ describeEachDialect("a plugin hears a Single's first save", dialect => {
     const published = await singlesOf(t).publishAllLocales(PREFS, {
       overrideAccess: true,
       actor: { type: "user", id: "editor" },
+      data: { _overwrite: true },
     });
     expect(published).toMatchObject({ success: true });
     expect(told).toHaveLength(1);
