@@ -169,7 +169,7 @@ export function isOpenRecord(schema: JsonSchema): boolean {
 /** What a tool's row takes away from what its operation takes and answers. */
 export type ToolShape = Pick<
   ToolTableRow,
-  "leftOut" | "fixed" | "pageStatedIn" | "whole"
+  "leftOut" | "required" | "fixed" | "pageStatedIn" | "whole"
 >;
 
 /** The names of the operation's inputs the tool doesn't take. */
@@ -195,6 +195,15 @@ function shapeProblems(
       .map(
         name =>
           `${label}: its row leaves out or sets the input "${name}", which its operation doesn't take`
+      ),
+    ...(shape.required ?? [])
+      .filter(
+        name =>
+          !Object.hasOwn(inputs, name) || untakenInputs(shape).includes(name)
+      )
+      .map(
+        name =>
+          `${label}: its row requires the input "${name}", which the tool doesn't take`
       ),
     ...(shape.leftOut ?? [])
       .filter(name => required.includes(name))
@@ -237,6 +246,15 @@ function withoutProperties(
   };
 }
 
+/** `schema` with the inputs `names` listed as required too. */
+function requiring(schema: JsonSchema, names: readonly string[]): JsonSchema {
+  if (names.length === 0) return schema;
+  const already: readonly unknown[] = Array.isArray(schema.required)
+    ? schema.required
+    : [];
+  return { ...schema, required: [...new Set([...already, ...names])] };
+}
+
 /** Both described sides with what `shape` takes away gone, or what is wrong with it. */
 function shapedSides(
   label: string,
@@ -247,8 +265,12 @@ function shapedSides(
   | { readonly input: JsonSchema; readonly output: JsonSchema }
   | { readonly problems: readonly string[] } {
   const untaken = untakenInputs(shape);
-  const { pageStatedIn } = shape;
-  if (untaken.length === 0 && pageStatedIn === undefined) {
+  const { pageStatedIn, required = [] } = shape;
+  if (
+    untaken.length === 0 &&
+    required.length === 0 &&
+    pageStatedIn === undefined
+  ) {
     return { input, output };
   }
   // The properties of a schema declared with an ID are its definition's.
@@ -258,7 +280,7 @@ function shapedSides(
   return problems.length > 0
     ? { problems }
     : {
-        input: withoutProperties(from, untaken),
+        input: requiring(withoutProperties(from, untaken), required),
         output: withoutProperties(
           to,
           pageStatedIn === undefined ? [] : [pageStatedIn]

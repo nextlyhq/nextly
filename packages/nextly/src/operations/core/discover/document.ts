@@ -88,6 +88,11 @@ const OPERATION_ENTRY = z.object({
   doors: z.array(WORD),
   /** Whether AI apps may see it. */
   chatExposed: z.boolean(),
+  /**
+   * Whether coding tools are served it through `nextly mcp`, though AI apps may not see it. Absent
+   * where they aren't, or where AI apps may see it too. @experimental
+   */
+  codingTools: z.boolean().optional(),
   permission: z.object({
     kind: WORD,
     /** The permission, spelled as stored, where it needs one. */
@@ -257,6 +262,7 @@ export function operationEntry(op: ListedOperation): CommandEntry {
     effects: { ...op.effects },
     doors: [...op.doors],
     chatExposed: op.chatExposed,
+    ...(op.codingTools === true ? { codingTools: true } : {}),
     permission,
     dryRun: op.dryRun,
     long: op.long,

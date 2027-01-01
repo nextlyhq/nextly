@@ -32,6 +32,7 @@ import {
   cachedRegistryListing,
   cachedRegistryRow,
   clearRegistryRowCache,
+  listedRegistryRow,
   registryReadTransaction,
   registryRowOnTransaction,
 } from "../domains/dynamic-collections/services/collection-row-cache";
@@ -46,6 +47,7 @@ import {
   recentItemsPresent,
 } from "../domains/versions/entity-teardown";
 import { NextlyError } from "../errors";
+import { isProductionStart } from "../init/production-start";
 
 import { BaseService } from "./base-service";
 import { canonicalJson } from "./lib/canonical-json";
@@ -341,13 +343,7 @@ export abstract class BaseRegistryService<
           : (this.readsRowsFromCache || forRead) &&
               executor === undefined &&
               !this.adapter.transactionOpenInFlow()
-            ? // Its own key space: `getCollection` caches collection rows of another shape.
-              await cachedRegistryRow(
-                this.adapter,
-                `record:${table}`,
-                slug,
-                read
-              )
+            ? await this.cachedRecordRow(table, slug, read)
             : await read();
 
       return result ? this.deserializeRecord(result) : null;
@@ -359,6 +355,26 @@ export abstract class BaseRegistryService<
       // this, a real unique-violation collapses to INTERNAL_ERROR.
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
+  }
+
+  /**
+   * The row for `slug`, kept by the registry row cache. In production, from
+   * the registry's cached listing where one may be served
+   * (`listedRegistryRow`): a production start keeps the listing it read, so a
+   * lookup after the start reads nothing, a slug the registry lacks included.
+   * Otherwise, and in development, as the row cache keeps one row, in its own
+   * key space since `getCollection` caches collection rows of another shape.
+   */
+  private async cachedRecordRow(
+    table: string,
+    slug: string,
+    read: () => Promise<Record<string, unknown> | null>
+  ): Promise<Record<string, unknown> | null> {
+    if (isProductionStart()) {
+      const listed = await listedRegistryRow(this.adapter, table, slug);
+      if (listed !== undefined) return listed;
+    }
+    return cachedRegistryRow(this.adapter, `record:${table}`, slug, read);
   }
 
   /**

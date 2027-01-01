@@ -451,6 +451,7 @@ import {
   companionFoundMissing,
   companionNotReadyMessage,
   isCompanionReady,
+  type ReadinessAsk,
   resolveCompanionSchemaReadiness,
   resolveCompanionWriteReadiness,
 } from "../../i18n/runtime/companion-readiness";
@@ -597,6 +598,7 @@ import {
   saveRewrittenDraft,
   sharedRewriteJudgedIn,
 } from "../../versions/field-rewrite-copies";
+import { firstVersionRow } from "../../versions/first-version-values";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
@@ -2175,6 +2177,8 @@ export class CollectionMutationService extends BaseService {
       actor?: RequestActor;
       /** The locale this create's translatable values were written in, if any. */
       localeTag?: string;
+      /** The status the create gave that language, where it holds its own. */
+      localeStatus?: unknown;
       /**
        * `false` for a restore, which records its versions as the source held
        * them (`restoreEntryOnTx`): the create's events are recorded without
@@ -2237,7 +2241,7 @@ export class CollectionMutationService extends BaseService {
         needsRelations: true,
       });
     const createdVersionNo =
-      args.captureVersion === false
+      args.captureVersion === false || !versionsConfig?.enabled
         ? null
         : await this.captureTxVersion(tx, {
             lifecycle: hasLifecycle(args.collection),
@@ -2246,7 +2250,18 @@ export class CollectionMutationService extends BaseService {
             contentStatus: args.entry.status,
             createdBy: args.user?.id ?? null,
             versionsConfig,
-            documentParts: createdParts,
+            documentParts: {
+              ...createdParts,
+              parentRow: await this.createdParentRow(tx, {
+                collectionName: args.collectionName,
+                tableName: args.tableName,
+                entryId,
+                fields: args.fields,
+                writeLocale: args.localeTag,
+                companionStatus: args.localeStatus,
+                written: createdParts.parentRow,
+              }),
+            },
             fields: args.fields,
             // See `captureTxVersion`: a create that wrote translatable values put
             // them in one language, and an untagged snapshot of them reads as
@@ -11490,7 +11505,22 @@ export class CollectionMutationService extends BaseService {
                   : (entry as { status?: unknown }).status,
               // Tagged for the snapshot alone: `documentParts` is also what the
               // outbox event below carries, and that payload is read shape.
-              parts: await this.snapshotPartsFor(documentParts, fields, tx),
+              parts: await this.snapshotPartsFor(
+                {
+                  ...documentParts,
+                  parentRow: await this.createdParentRow(tx, {
+                    collectionName: params.collectionName,
+                    tableName,
+                    entryId: entry.id as string,
+                    fields,
+                    writeLocale: localizedWrite?.writeLocale,
+                    companionStatus: createCompanionStatus,
+                    written: snapshotParent,
+                  }),
+                },
+                fields,
+                tx
+              ),
               createdBy: params.user?.id ?? null,
               locale: createdLocale,
               // The shared row the create begins, and the language the snapshot
@@ -12653,7 +12683,9 @@ export class CollectionMutationService extends BaseService {
     );
     const companionReady =
       !!companion &&
-      (await isCompanionReady(this.adapter, companion.companionTableName));
+      (await isCompanionReady(this.adapter, companion.companionTableName, {
+        forWrite: true,
+      }));
     const companionPublishable =
       !!companion &&
       companion.hasStatus &&
@@ -16443,7 +16475,11 @@ export class CollectionMutationService extends BaseService {
     // Refused first when the collection is removed from code, before the
     // translation table's shape is read: whatever it holds, the write is refused.
     await refuseWriteIfRemovedFromCode("collection", params.collectionName);
-    if (await this.companionLacksStatus(params.collectionName)) {
+    // For a write: a table made since it was found missing holds a status of
+    // its own, which would stay published.
+    if (
+      await this.companionLacksStatus(params.collectionName, { forWrite: true })
+    ) {
       return {
         success: false,
         statusCode: 409,
@@ -16899,12 +16935,19 @@ export class CollectionMutationService extends BaseService {
    * Draft/Published was enabled (see {@link unpublishAllLocales}). Asked of the
    * physical table, never the declared shape, before any transaction opens.
    */
-  private async companionLacksStatus(collectionName: string): Promise<boolean> {
+  private async companionLacksStatus(
+    collectionName: string,
+    ask: ReadinessAsk = {}
+  ): Promise<boolean> {
     const companion =
       await this.fileManager.loadCompanionSchema(collectionName);
     return (
       companion?.hasStatus === true &&
-      (await isCompanionReady(this.adapter, companion.companionTableName)) &&
+      (await isCompanionReady(
+        this.adapter,
+        companion.companionTableName,
+        ask
+      )) &&
       !(await companionHasStatusColumn(
         this.adapter,
         companion.companionTableName
@@ -18648,6 +18691,59 @@ export class CollectionMutationService extends BaseService {
     );
     this.redactSnapshotRow(parent, fields, tableName, reach);
     return parent;
+  }
+
+  /**
+   * The row a create has just written, in the read shape, for the version the
+   * create records: read back on the create's transaction through the
+   * collection's schema, as every later save reads the row it records
+   * (`firstVersionRow`). The row an insert returns holds each value as the
+   * driver gives it, a checkbox as 0 or 1 where the database keeps it so.
+   */
+  private async createdParentRow(
+    tx: TransactionContext,
+    args: {
+      collectionName: string;
+      tableName: string;
+      entryId: string;
+      fields: FieldDefinition[];
+      /** The language the create's translatable values went into, if any. */
+      writeLocale: string | undefined;
+      /** The status the create gave that language, where it holds its own. */
+      companionStatus: unknown;
+      /** The row as the create wrote it, in the read shape. */
+      written: Record<string, unknown>;
+    }
+  ): Promise<Record<string, unknown>> {
+    const schema = await this.fileManager.loadDynamicSchema(
+      args.collectionName,
+      tx.getDrizzle()
+    );
+    const [row] = (await tx
+      .getDrizzle<typeof this.db>()
+      .select()
+      .from(schema)
+      .where(eq(schema.id, args.entryId))
+      .limit(1)) as Record<string, unknown>[];
+    const localizedValues =
+      args.writeLocale === undefined
+        ? {}
+        : await this.readCompanionLocalizedValues(
+            tx,
+            args.collectionName,
+            args.entryId,
+            args.writeLocale,
+            row
+          );
+    const stored = this.storedParentRow(
+      row,
+      args.fields,
+      args.tableName,
+      localizedValues,
+      typeof args.companionStatus === "string" ? args.companionStatus : null,
+      await this.passwordReach(args.fields, tx.getDrizzle())
+    );
+    return firstVersionRow(stored, args.written, args.fields);
   }
 
   /**
@@ -27888,6 +27984,7 @@ export class CollectionMutationService extends BaseService {
           // The language this create's translatable values went into, so the
           // version snapshot is tagged with it rather than reading as shared.
           localeTag: localizedWrite?.writeLocale,
+          localeStatus: localizedWrite?.companionData._status,
         });
 
         // Last of the write itself, on the caller's transaction, before the

@@ -883,6 +883,8 @@ describe.each(getConfiguredTestDialects())(
                 ...op,
                 doors: [...op.doors, "chat" as const],
                 chatExposed: true,
+                // For coding tools alone as it is declared, which goes with no chat door.
+                codingTools: undefined,
               }
             : op
         ),

@@ -93,6 +93,8 @@ export interface AgentOperation {
   readonly doors: readonly Door[];
   /** Whether chat apps may see it. */
   readonly chatExposed: boolean;
+  /** Whether coding tools alone are served it, on every door but the chat apps'. */
+  readonly codingTools?: boolean;
   /**
    * Whether it runs in the background with an ID to check or cancel: a run
    * answers at once with its `job`, and its result comes later, through the

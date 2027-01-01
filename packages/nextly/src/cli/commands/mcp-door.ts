@@ -24,6 +24,7 @@ import {
 } from "../../operations/run/activity";
 import type { OperationRunPage } from "../../operations/run/request";
 import { toolNameMap } from "../../operations/tool-names";
+import { isContentCode } from "../errors/areas/content";
 import { CliError } from "../errors/cli-error";
 
 import { terminalText } from "./login-site";
@@ -168,6 +169,8 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = Object.freeze({
  * site's code and status; any other is a refusal of the person, as a site's door answers it
  * (`refusalOf`). An error that is no refusal, a site's failure among them, is kept as it is. The
  * error's `next` stays out: it is for the person at the terminal, and may name acting as another.
+ * A refused save of content is answered as the operation refused it, by its own code, so an agent
+ * reads the same whether the site is on this machine or not.
  */
 export function refusalForAgent(error: unknown): unknown {
   if (!(error instanceof CliError)) return error;
@@ -179,12 +182,15 @@ export function refusalForAgent(error: unknown): unknown {
     return error;
   }
   const siteCode = error.logContext?.code;
+  const { cause } = error;
+  const refusedSave = isContentCode(error.code) && NextlyError.is(cause);
   return new NextlyError({
-    code:
-      error.code === "SITE_CALL_FAILED" && typeof siteCode === "string"
+    code: refusedSave
+      ? cause.code
+      : error.code === "SITE_CALL_FAILED" && typeof siteCode === "string"
         ? siteCode
         : error.code,
-    publicMessage: error.publicMessage,
+    publicMessage: refusedSave ? cause.publicMessage : error.publicMessage,
     publicData: error.publicData,
     statusCode:
       REFUSAL_STATUS[error.code] ??
