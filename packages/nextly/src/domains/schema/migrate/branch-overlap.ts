@@ -1,15 +1,22 @@
 /**
  * What two branches of a migration history both change, so that their migrations cannot be applied
  * one after the other: each was written against it as it stood before the other. Read from the
- * snapshots, each branch against what both have, and from the files where one makes a table again.
+ * snapshots, each branch against what both have: the tables, and the fields inside a group, which
+ * its column does not tell (`fieldsBothChange`); and from the files where one makes a table again.
  *
  * @module domains/schema/migrate/branch-overlap
  */
 import { readFile } from "node:fs/promises";
 
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import type { EntitySettingsRecord } from "../migrate-create/entity-settings";
 import { rebuiltTableNames } from "../pipeline/filter-unsafe-statements";
 
+import {
+  fieldsBothChange,
+  recordedFieldsOf,
+  type RecordedFields,
+} from "./branch-field-overlap";
 import { splitSqlStatements } from "./split-sql";
 import { parseSqlSections } from "./sql-sections";
 
@@ -97,6 +104,8 @@ function changedBetween(from: SnapshotTables, to: SnapshotTables): Set<string> {
 /** What branches are compared by of a snapshot. */
 interface Compared {
   tables: SnapshotTables;
+  /** Each entity's fields; none where it records none, as an earlier release's does not. */
+  fields: RecordedFields;
   /** Whether it says its field groups are on their current names. */
   onCurrentNames: boolean;
   /** Whether it records tables at all: a project template's lists its collections alone. */
@@ -107,16 +116,23 @@ interface Compared {
 async function comparedAt(path: string | undefined): Promise<Compared> {
   const nothing: Compared = {
     tables: new Map(),
+    fields: new Map(),
     onCurrentNames: false,
     recordsTables: false,
   };
   if (path === undefined) return nothing;
   try {
-    const { snapshot, fieldGroupStorage } = JSON.parse(
+    const { snapshot, entities, fieldGroupStorage } = JSON.parse(
       await readFile(path, "utf-8")
-    ) as { snapshot?: unknown; fieldGroupStorage?: unknown };
+    ) as {
+      snapshot?: unknown;
+      entities?: EntitySettingsRecord;
+      fieldGroupStorage?: unknown;
+    };
+    const tables = tablesIn(snapshot);
     return {
-      tables: tablesIn(snapshot),
+      tables,
+      fields: recordedFieldsOf(entities, new Set(tables.keys())),
       onCurrentNames: fieldGroupStorage === "current",
       recordsTables: Array.isArray(
         (snapshot as { tables?: unknown } | undefined)?.tables
@@ -281,11 +297,20 @@ export async function overlapOf(args: {
             .flatMap(base => rebuilt.get(base) ?? [])
         ),
       });
-      const found = sharedChanges(
+      const sides = [
         await sideOf(one, ones, others),
-        await sideOf(other, others, ones)
-      );
-      for (const name of found) overlap.add(name);
+        await sideOf(other, others, ones),
+      ] as const;
+      const [mine, theirs] = sides.map(side => ({
+        from: side.from.map(each => each.fields),
+        end: side.end.fields,
+      }));
+      for (const name of [
+        ...sharedChanges(...sides),
+        ...fieldsBothChange(mine, theirs),
+      ]) {
+        overlap.add(name);
+      }
     }
   }
   return { overlap: [...overlap].sort() };

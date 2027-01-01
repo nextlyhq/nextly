@@ -32,7 +32,7 @@ function nameOf(field: FieldDefinition): string | undefined {
  * parents is seen under both, and one that holds itself (possible in code) ends, since the
  * containers above a path are never entered again below it.
  */
-function everyField(fields: readonly FieldDefinition[]): NamedAt[] {
+export function everyField(fields: readonly FieldDefinition[]): NamedAt[] {
   const out: NamedAt[] = [];
   const pending: {
     list: readonly FieldDefinition[];

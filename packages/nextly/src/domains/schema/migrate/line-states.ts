@@ -15,6 +15,10 @@ import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  keepsTranslationsInside,
+  type StructuredField,
+} from "../../i18n/shared-structure";
+import {
   loadRecordedSnapshot,
   newestSnapshotName,
   recordedSnapshotNames,
@@ -22,6 +26,7 @@ import {
   type SnapshotFile,
   type TemplateStart,
 } from "../migrate-create/snapshot-io";
+import { toSnakeCase } from "../services/field-column-descriptor";
 
 import {
   headerLinesOf,
@@ -31,6 +36,7 @@ import {
 } from "./history-line";
 import { RECORDS_MERGE_LINE } from "./history-line-names";
 import { compareMigrationBaseNames } from "./migration-order";
+import { recordedTablesOfEntities } from "./recorded-entity-tables";
 
 const SNAPSHOT_SUFFIX = ".snapshot.json";
 
@@ -40,14 +46,50 @@ const migrationOf = (name: string) => name.slice(0, -SNAPSHOT_SUFFIX.length);
 /** A migration's snapshot by the migration's name, or null where it has none. */
 type SnapshotOf = (name: string) => Promise<SnapshotFile | null>;
 
+/**
+ * How each field of a snapshot is joined where two branches' are read as one (`withBranch`,
+ * `ofFile`), and the one place that says so. Every field is here: one added to `SnapshotFile` does
+ * not compile until it is.
+ *
+ * - `changes`: what it records of the schema. Each branch's change to it stands.
+ * - `said by both`: a word about all of the parts above, such as that they record something at
+ *   all. One branch's word does not cover what the other recorded, so it holds only where both say
+ *   it: taken from one file, it would vouch for entries that file never saw.
+ * - `either`: where one branch moved the whole history, which moved it for both.
+ * - `its own`: what a file says of itself and its statements, which no other file changes.
+ */
+const JOINED = {
+  snapshot: "changes",
+  contributions: "changes",
+  owners: "changes",
+  entities: "changes",
+  permissions: "changes",
+  translatedFieldsRecorded: "said by both",
+  fieldGroupStorage: "either",
+  version: "either",
+  migrationHash: "its own",
+  parent: "its own",
+  migration: "its own",
+  merges: "its own",
+  accountsFor: "its own",
+  goingIndexDrops: "its own",
+  leftoverUniqueDrops: "its own",
+} as const satisfies Record<
+  keyof SnapshotFile,
+  "changes" | "said by both" | "either" | "its own"
+>;
+
+/** The fields of a snapshot joined as `how` says. */
+const joinedAs = (how: (typeof JOINED)[keyof SnapshotFile]) =>
+  (Object.keys(JOINED) as (keyof SnapshotFile)[]).filter(
+    part => JOINED[part] === how
+  );
+
 /** What a snapshot records of the schema, apart from what it says of its own file. */
-const RECORDED_PARTS = [
-  "snapshot",
-  "contributions",
-  "owners",
-  "entities",
-  "permissions",
-] as const;
+const RECORDED_PARTS = joinedAs("changes");
+
+/** The words that hold of several branches together only where each of them says so. */
+const SAID_BY_BOTH = joinedAs("said by both");
 
 type Plain = Record<string, unknown>;
 
@@ -63,6 +105,22 @@ function entryKey(entry: unknown): string | undefined {
     if (typeof entry[key] === "string") return entry[key];
   }
   return undefined;
+}
+
+/**
+ * The lists of a table a snapshot leaves out where there is nothing in them (`withLocalizedMarker`):
+ * left out is empty, where either side of a change holds one. `localizedColumns` is not among them:
+ * left out, it says there is no translations table.
+ */
+const LEFT_OUT_WHEN_EMPTY = ["overlayColumns", "uniqueLocalizedColumns"];
+
+/** `value` with each of `keys` it leaves out as an empty list. */
+function withEmptyLists(value: unknown, keys: readonly string[]): unknown {
+  if (!isPlain(value)) return value;
+  const missing = keys.filter(key => value[key] === undefined);
+  return missing.length === 0
+    ? value
+    : { ...value, ...Object.fromEntries(missing.map(key => [key, []])) };
 }
 
 /** `list` by each entry's key, or undefined where one has none or two share one. */
@@ -105,13 +163,18 @@ export function withChange(onto: unknown, from: unknown, to: unknown): unknown {
   if (isDeepStrictEqual(from, to) || isDeepStrictEqual(onto, to)) return onto;
   if (isDeepStrictEqual(onto, from)) return to;
   if (isPlain(onto) && isPlain(to)) {
-    return Object.fromEntries(
-      changedEntries(
-        new Map(Object.entries(onto)),
-        new Map(Object.entries(isPlain(from) ? from : {})),
-        new Map(Object.entries(to))
-      )
+    const lists = LEFT_OUT_WHEN_EMPTY.filter(key =>
+      [onto, from, to].some(each => isPlain(each) && Array.isArray(each[key]))
     );
+    const [a, b, c] = [onto, isPlain(from) ? from : {}, to].map(
+      each => new Map(Object.entries(withEmptyLists(each, lists) as Plain))
+    );
+    const changed = changedEntries(a, b, c);
+    for (const key of lists) {
+      const list = changed.get(key);
+      if (Array.isArray(list) && list.length === 0) changed.delete(key);
+    }
+    return Object.fromEntries(changed);
   }
   if (Array.isArray(onto) && Array.isArray(to)) {
     const lists = [onto, Array.isArray(from) ? from : [], to].map(byEntryKey);
@@ -185,6 +248,47 @@ function statesOf(
   return stateOf;
 }
 
+/**
+ * Puts back in `merged` each group column `shared` lists for a group that keeps a text in what the
+ * branches make together. A branch that deletes a group's only text lists the column no longer,
+ * though its file leaves it there, and the other branch's text is in it. A branch whose file drops
+ * it, moving that text out, is never recorded beside one that gives the group a text
+ * (`fieldsBothChange`).
+ */
+function keepStandingOverlays(merged: Plain, shared: SnapshotFile): void {
+  const { snapshot, entities } = merged as Partial<SnapshotFile>;
+  if (snapshot === undefined || entities === undefined) return;
+  const listed = new Map(
+    shared.snapshot.tables.map(table => [table.name, table.overlayColumns])
+  );
+  const fieldsOf = new Map(
+    recordedTablesOfEntities(
+      entities,
+      new Set(snapshot.tables.map(table => table.name))
+    ).map(({ table, settings }) => [table, settings.fields])
+  );
+  merged.snapshot = {
+    ...snapshot,
+    tables: snapshot.tables.map(table => {
+      const fields = fieldsOf.get(table.name);
+      const there = table.overlayColumns ?? [];
+      const standing = Array.isArray(fields)
+        ? (fields as unknown as (StructuredField & { name?: string })[])
+            .filter(field => keepsTranslationsInside(field, true))
+            .map(field => toSnakeCase(field.name ?? ""))
+            .filter(
+              column =>
+                !there.includes(column) &&
+                listed.get(table.name)?.includes(column) === true
+            )
+        : [];
+      return standing.length === 0
+        ? table
+        : { ...table, overlayColumns: [...there, ...standing] };
+    }),
+  };
+}
+
 /** `state` with what a branch changed: from `shared`, which both have, to `end`, its snapshot. */
 function withBranch(
   state: SnapshotFile,
@@ -198,9 +302,9 @@ function withBranch(
     if (value === undefined) delete merged[part];
     else merged[part] = value;
   }
-  // Said of every translated table in the snapshot, so only where both sides say it.
-  if (state.translatedFieldsRecorded !== true) {
-    delete merged.translatedFieldsRecorded;
+  if (shared !== null) keepStandingOverlays(merged, shared);
+  for (const word of SAID_BY_BOTH) {
+    if (state[word] === undefined) delete merged[word];
   }
   // A branch that moved the history to the current field-group names moved it for both.
   if (state.fieldGroupStorage === "current") {
@@ -542,6 +646,9 @@ function ofFile(
   for (const part of RECORDED_PARTS) {
     if (state[part] === undefined) delete merged[part];
     else merged[part] = state[part];
+  }
+  for (const word of SAID_BY_BOTH) {
+    if (state[word] === undefined) delete merged[word];
   }
   return merged as unknown as SnapshotFile;
 }
