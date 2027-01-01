@@ -28,7 +28,7 @@ import {
 } from "../migrate-create/snapshot-io";
 import { toSnakeCase } from "../services/field-column-descriptor";
 
-import { accountingRecords } from "./hand-written-history";
+import { accountingRecords, asAccountedFor } from "./hand-written-history";
 import {
   headerLinesOf,
   readHistoryLine,
@@ -441,8 +441,8 @@ export interface RollbackSides {
    */
   left: () => Promise<SnapshotFile | undefined>;
   /**
-   * The snapshot that accounts for a rolled-back hand-written migration, where the rollback undoes
-   * the last of those it accounts for: what the registry recorded with it, since its own file has
+   * The snapshot that accounts for a rolled-back hand-written migration, where it is the first
+   * undone of those it accounts for: what the registry recorded with it, since its own file has
    * none. Null for any other migration.
    */
   recordedWith: (name: string) => Promise<SnapshotFile | null>;
@@ -461,9 +461,11 @@ export interface RollbackSides {
  * undoes those with it: once it is rolled back, what it merged beside its parent counts as undone,
  * though the database records those migrations applied.
  *
- * A snapshot that accounts for hand-written migrations (`accountsFor`) holds what they made, and
- * its own file changes nothing. So what it holds stands while any of them stays applied, whether or
- * not its file does, and goes with the last of them.
+ * A snapshot that accounts for hand-written migrations (`accountsFor`) holds what they made, all
+ * of them together, and its own file changes nothing. So what it holds stands while every one of
+ * them stays applied, whether or not its file does, and goes with the first one undone: what the
+ * others made is then registered no more though its columns are there, which shows nobody a field
+ * that cannot be read.
  *
  * What branches make together is listed in the order the file rolled back had it, so undoing a
  * record that holds nothing leaves each entity as it was.
@@ -484,14 +486,11 @@ export async function sidesOfRollback(args: {
     recordedWith: () => Promise.resolve(null),
   };
   const line = await readHistoryLine(dirname(metaDir));
-  // The snapshots that account for a hand-written migration this database has.
+  // The snapshots that account for hand-written migrations this database has, all of them.
   const accounting = new Map(
-    (await accountingRecords(metaDir))
-      .map(({ record, accountsFor }): [string, string[]] => [
-        record,
-        accountsFor.map(each => each.migration),
-      ])
-      .filter(([, names]) => names.some(name => args.applied.has(name)))
+    (await recordsStillTrue(metaDir)).filter(([, names]) =>
+      names.every(name => args.applied.has(name))
+    )
   );
   if (!hasBranches(line) && accounting.size === 0) return filed;
 
@@ -526,7 +525,7 @@ export async function sidesOfRollback(args: {
     // everything it was written after is there.
     for (const [record, accountedFor] of accounting) {
       const stands =
-        accountedFor.some(name => left.has(name)) &&
+        accountedFor.every(name => left.has(name)) &&
         [...line.known(record)].every(
           name => !recorded.has(name) || left.has(name)
         );
@@ -589,6 +588,28 @@ export async function sidesOfRollback(args: {
       return undone === undefined ? null : snapshotOf(undone);
     },
   };
+}
+
+/**
+ * Each snapshot of the folder that accounts for hand-written migrations, by its migration's name,
+ * with theirs. One that accounts for a migration edited since is left out: what it holds is no
+ * longer what that migration makes.
+ */
+async function recordsStillTrue(
+  metaDir: string
+): Promise<[string, string[]][]> {
+  const found: [string, string[]][] = [];
+  for (const { record, accountsFor } of await accountingRecords(metaDir)) {
+    const names = accountsFor.map(each => each.migration);
+    const now = await asAccountedFor(dirname(metaDir), names);
+    const same = accountsFor.every(({ files }, index) =>
+      Object.entries(files).every(
+        ([file, hash]) => now[index].files[file] === hash
+      )
+    );
+    if (same) found.push([record, names]);
+  }
+  return found;
 }
 
 /**
