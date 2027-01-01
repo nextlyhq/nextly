@@ -776,6 +776,8 @@ export class DynamicCollectionRegistryService extends BaseService {
     versions: ReadonlyMap<string, number>;
     /** Each held row's `schema_hash`, which a save's file moves with the fields it writes. */
     hashes: ReadonlyMap<string, string>;
+    /** When each held row was created, which tells it from another made since under its slug. */
+    createdAts: ReadonlyMap<string, unknown>;
     release: () => Promise<void>;
   }> {
     const none = (): Promise<void> => Promise.resolve();
@@ -785,6 +787,7 @@ export class DynamicCollectionRegistryService extends BaseService {
         ids: new Map(),
         versions: new Map(),
         hashes: new Map(),
+        createdAts: new Map(),
         release: none,
       };
     }
@@ -816,6 +819,7 @@ export class DynamicCollectionRegistryService extends BaseService {
       id: unknown;
       schemaVersion: unknown;
       schemaHash: unknown;
+      createdAt: unknown;
     }[];
     try {
       rows = await tx.select<{
@@ -823,8 +827,9 @@ export class DynamicCollectionRegistryService extends BaseService {
         id: unknown;
         schemaVersion: unknown;
         schemaHash: unknown;
+        createdAt: unknown;
       }>("dynamic_collections", {
-        columns: ["slug", "id", "schema_version", "schema_hash"],
+        columns: ["slug", "id", "schema_version", "schema_hash", "created_at"],
         where: { and: [{ column: "slug", op: "IN", value: [...slugs] }] },
         ...(strength === "update" ? { forUpdate: true } : { forShare: true }),
       });
@@ -841,11 +846,13 @@ export class DynamicCollectionRegistryService extends BaseService {
       rows.map(row => [row.slug, Number(row.schemaVersion)])
     );
     const hashes = new Map(rows.map(row => [row.slug, String(row.schemaHash)]));
+    const createdAts = new Map(rows.map(row => [row.slug, row.createdAt]));
+    const held = { existing, ids, versions, hashes, createdAts };
     if (strength === "share") {
       await named.release();
-      return { existing, ids, versions, hashes, release: none };
+      return { ...held, release: none };
     }
-    return { existing, ids, versions, hashes, release: named.release };
+    return { ...held, release: named.release };
   }
 
   /**

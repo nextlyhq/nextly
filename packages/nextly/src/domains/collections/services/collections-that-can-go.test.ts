@@ -4,7 +4,7 @@
  * same id, and the time it was created tells the two apart. Judged here on rows alone; what the
  * delete then does is the integration test's.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { DependentsSources } from "./collection-dependents";
 import { collectionsThatCanGo } from "./collections-that-can-go";
@@ -32,6 +32,7 @@ async function judged(
     load: () => Promise.resolve(row),
     tablesOf: () => ["dc_posts"],
     sources: nothing,
+    moved: () => Promise.resolve([]),
   });
   return going.length === 1 ? "goes" : staying[0].outcome;
 }
@@ -70,5 +71,73 @@ describe("whether an address still names the collection that was selected", () =
 
   it("leaves one whose creation time can't be read", async () => {
     expect(await judged({ id: "a", createdAt: null })).toBe("kept");
+  });
+});
+
+describe("what an answer may name to the person deleting", () => {
+  /** `people`, which a field of `salaries` and one of `teams` point at. */
+  const pointedAt = (slug: string) => ({
+    entityType: "collection" as const,
+    entitySlug: slug,
+    fields: [
+      {
+        name: "person",
+        type: "relationship",
+        options: { target: "people", relationType: "manyToOne" },
+      },
+    ],
+  });
+
+  /** The answer about one collection, `people` unless said, to one who may read `readable`. */
+  async function answered(readable: readonly string[], slug = "people") {
+    const load = vi.fn(() =>
+      Promise.resolve({ id: "a", createdAt: SELECTED.createdAt })
+    );
+    const { staying } = await collectionsThatCanGo({
+      chosen: [{ ...SELECTED, slug }],
+      load,
+      tablesOf: () => [`dc_${slug}`],
+      sources: {
+        ...nothing,
+        fieldOwners: () =>
+          Promise.resolve([pointedAt("salaries"), pointedAt("teams")]),
+      },
+      moved: () => Promise.resolve([]),
+      readable: { collection: readable },
+    });
+    const [{ outcome, reason }] = staying;
+    return { outcome, says: reason.publicMessage, loaded: load.mock.calls };
+  }
+
+  it("names every use to one who may read them all", async () => {
+    const { outcome, says } = await answered(["people", "salaries", "teams"]);
+    expect(outcome).toBe("kept");
+    expect(says).toContain(
+      "Fields that point at it: salaries.person, teams.person."
+    );
+  });
+
+  it("counts a use by a collection they may not read, and does not name it", async () => {
+    const { outcome, says } = await answered(["people", "teams"]);
+    expect(outcome).toBe("kept");
+    expect(says).toContain(
+      "Fields that point at it: teams.person, and 1 more you can't see."
+    );
+    expect(says).not.toContain("salaries");
+  });
+
+  it("still keeps it, and says so, where they may read none of them", async () => {
+    const { outcome, says } = await answered(["people"]);
+    expect(outcome).toBe("kept");
+    expect(says).toContain("Fields that point at it: 2 you can't see.");
+    expect(says).toContain("Remove those fields");
+  });
+
+  it("answers about a collection they may not read as about one that is not there", async () => {
+    expect(await answered(["people"], "salaries")).toEqual({
+      outcome: "already-deleted",
+      says: '"salaries" had been deleted already.',
+      loaded: [],
+    });
   });
 });

@@ -18,19 +18,29 @@ import { TooltipProvider } from "@nextlyhq/ui";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor, within } from "@admin/__tests__/utils";
+import { act, render, screen, waitFor, within } from "@admin/__tests__/utils";
 import type { ApiCollection } from "@admin/types/entities";
 
 import CollectionTable from "../CollectionTable";
 
-const { fetchCollections, fetchImpact, bulkDelete, deleteOne, toastError } =
-  vi.hoisted(() => ({
-    fetchCollections: vi.fn(),
-    fetchImpact: vi.fn(),
-    bulkDelete: vi.fn(),
-    deleteOne: vi.fn(),
-    toastError: vi.fn(),
-  }));
+const {
+  fetchCollections,
+  fetchImpact,
+  bulkDelete,
+  inFlight,
+  deleteOne,
+  toastError,
+  toastWarning,
+} = vi.hoisted(() => ({
+  /** Whether a bulk delete asked for stays running, as until the server answers. */
+  inFlight: { stays: false },
+  fetchCollections: vi.fn(),
+  fetchImpact: vi.fn(),
+  bulkDelete: vi.fn(),
+  deleteOne: vi.fn(),
+  toastError: vi.fn(),
+  toastWarning: vi.fn(),
+}));
 
 vi.mock("@admin/services/collectionApi", async importOriginal => {
   const actual =
@@ -42,20 +52,32 @@ vi.mock("@admin/services/collectionApi", async importOriginal => {
   };
 });
 
-vi.mock("@admin/hooks/queries", () => ({
-  collectionKeys: { lists: () => ["collections", "list"] },
-  useDeleteCollection: () => ({ mutate: deleteOne, isPending: false }),
-  useDeleteSelectedCollections: () => ({
-    mutate: bulkDelete,
-    isPending: false,
-  }),
-}));
+vi.mock("@admin/hooks/queries", async () => {
+  const { useState } = await import("react");
+  return {
+    collectionKeys: { lists: () => ["collections", "list"] },
+    useDeleteCollection: () => ({ mutate: deleteOne, isPending: false }),
+    useDeleteSelectedCollections: () => {
+      const [isPending, setPending] = useState(false);
+      return {
+        mutate: (...asked: unknown[]) => {
+          if (inFlight.stays) setPending(true);
+          bulkDelete(...asked);
+        },
+        isPending,
+      };
+    },
+  };
+});
 
 vi.mock("@admin/lib/navigation", () => ({ navigateTo: vi.fn() }));
 
 vi.mock("@admin/components/ui", async importOriginal => {
   const actual = await importOriginal<typeof import("@admin/components/ui")>();
-  return { ...actual, toast: { ...actual.toast, error: toastError } };
+  return {
+    ...actual,
+    toast: { ...actual.toast, error: toastError, warning: toastWarning },
+  };
 });
 
 vi.mock("@admin/context/providers/BrandingProvider", async importOriginal => {
@@ -167,6 +189,8 @@ const answers = (answer: Answer) =>
 beforeEach(() => {
   localStorage.clear();
   vi.clearAllMocks();
+  bulkDelete.mockReset();
+  inFlight.stays = false;
   fetchImpact.mockResolvedValue([]);
   serve();
   render(
@@ -278,7 +302,7 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
   }, 30_000);
 
   // The second is one this list does not know: such a collection may still be there.
-  it.each(["kept", "unfinished"])(
+  it.each(["kept", "one-from-a-later-server"])(
     "names in the dialog what is %s and why, and keeps only that selected",
     async outcome => {
       const reason = '"c1" is defined in code, so it can\'t be deleted here.';
@@ -303,6 +327,50 @@ describe("CollectionTable's bulk delete takes what its bar counts", () => {
     },
     30_000
   );
+
+  it("says what stayed in a toast where its dialog was closed meanwhile", async () => {
+    inFlight.stays = true;
+    await select("Collection 1");
+    await confirm(await openDelete(), "Delete 1 Collection");
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const reason = '"c1" is defined in code, so it can\'t be deleted here.';
+    const [, on] = bulkDelete.mock.calls[0] as [
+      unknown,
+      { onSuccess: (answer: Answer) => void },
+    ];
+    act(() =>
+      on.onSuccess({
+        message: "Deleted 0 of 1 collections.",
+        items: [],
+        errors: [{ id: "col_1", outcome: "kept", message: reason }],
+      })
+    );
+
+    expect(toastWarning).toHaveBeenCalledWith("Deleted 0 of 1 collections.", {
+      description: reason,
+    });
+    expect((await bar()).textContent).toContain("1 collection selected");
+  }, 30_000);
+
+  it("closes, selects nothing and says why, where the delete stopped once they were off the list", async () => {
+    const reason =
+      '"c1" is off the list, but the delete stopped before it was done.';
+    answers({
+      message: "Deleted 0 of 1 collections.",
+      items: [],
+      errors: [{ id: "col_1", outcome: "unfinished", message: reason }],
+    });
+    await select("Collection 1");
+    await confirm(await openDelete(), "Delete 1 Collection");
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(toastError).toHaveBeenCalledWith("Deleted 0 of 1 collections.", {
+      description: reason,
+    });
+    expect(screen.queryByRole("region", { name: "Bulk actions" })).toBeNull();
+  }, 30_000);
 
   it("closes, and selects nothing, where the others had been deleted already", async () => {
     answers({

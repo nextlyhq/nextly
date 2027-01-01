@@ -3,7 +3,14 @@
 import { Button, Skeleton } from "@nextlyhq/ui";
 import { Eye, Layers, List, Pencil, Plus, Trash2 } from "lucide-react";
 import { COLLECTION_DELETE_LIMIT } from "nextly/config";
-import { useState, useEffect, useMemo, useCallback, type JSX } from "react";
+import {
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  useRef,
+  type JSX,
+} from "react";
 
 import { BulkActionBar } from "@admin/components/features/entries/EntryList/BulkActionBar";
 import * as Icons from "@admin/components/icons";
@@ -201,6 +208,11 @@ export default function CollectionTable(): JSX.Element {
     useDeleteSelectedCollections();
   // Which of a bulk delete stayed, and why, said in its dialog until it closes.
   const [keptBecause, setKeptBecause] = useState<string>();
+  // Whether that dialog is open when the delete answers, which may be after it was closed.
+  const bulkDialogIsOpen = useRef(false);
+  useEffect(() => {
+    bulkDialogIsOpen.current = bulkDeleteDialogOpen;
+  }, [bulkDeleteDialogOpen]);
   // The rule the Schema Builder's screens open on (`SchemaChangeGuard`): one who may change the
   // schema may delete collections, so the bulk bar offers Delete by it. The bar's own entry
   // permission names a collection, which a list of collections has none of.
@@ -285,20 +297,33 @@ export default function CollectionTable(): JSX.Element {
     }));
     deleteSelected(selected, {
       onSuccess: ({ message, items, errors }) => {
-        // One deleted by somebody else is gone as asked: said, and selected no more.
+        // Off the list already: deleted by somebody else, or by this delete, which then stopped
+        // with their tables still to go. Said, and selected no more.
+        const unfinished = errors.filter(
+          ({ outcome }) => outcome === "unfinished"
+        );
         const gone = errors.filter(
-          ({ outcome }) => outcome === "already-deleted"
+          ({ outcome }) =>
+            outcome === "already-deleted" || outcome === "unfinished"
         );
         deselect([...items, ...gone].map(({ id }) => id));
         const reasons = errors.map(error => error.message).join(" ");
         if (errors.length > gone.length) {
-          // The rest stay selected, and the dialog open on them, with why.
-          setKeptBecause(`${message} ${reasons}`);
+          // The rest stay selected, and the dialog open on them, with why. Closed meanwhile, it
+          // says nothing, so a toast does.
+          if (bulkDialogIsOpen.current) {
+            setKeptBecause(`${message} ${reasons}`);
+          } else {
+            toast.warning(message, { description: reasons });
+          }
           return;
         }
         setBulkDeleteDialogOpen(false);
-        if (gone.length > 0) toast.info(message, { description: reasons });
-        else toast.success(message);
+        if (unfinished.length > 0) {
+          toast.error(message, { description: reasons });
+        } else if (gone.length > 0) {
+          toast.info(message, { description: reasons });
+        } else toast.success(message);
       },
       onError: err => {
         toast.error("Deletion failed", { description: err.message });

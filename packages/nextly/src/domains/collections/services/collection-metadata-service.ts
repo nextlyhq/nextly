@@ -62,10 +62,15 @@ import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { fieldsDroppedFromRow } from "../../schema/services/translated-drops";
 import { withSystemTextFields } from "../system-text-fields";
 
+import type { ReadableOwnerSlugs } from "./collection-dependents";
 import type { ConfirmedEntries } from "./collection-entry-counts";
 import { collectionSaveIssuesDdl } from "./collection-save-issues-ddl";
 import { collectionTableName } from "./collection-utils";
-import type { ChosenCollection } from "./collections-that-can-go";
+import type {
+  ChosenCollection,
+  NotDeletedOutcome,
+} from "./collections-that-can-go";
+import { creationSecond } from "./creation-time";
 import { slugLettersOf } from "./slug-as-stored";
 import type { TeardownAdapter } from "./teardown-adapter-in-transaction";
 
@@ -1837,10 +1842,18 @@ export class CollectionMetadataService extends BaseService {
    */
   async deleteCollectionsThatCanGo(params: {
     collections: readonly ChosenCollection[];
+    /**
+     * As {@link deleteCollection} takes them; absent, none is compared. One
+     * whose count moved stays. Counted again once the rows are held, where one
+     * that moved meanwhile refuses the delete whole.
+     */
+    confirmedEntries?: readonly ConfirmedEntries[];
+    /** What the person deleting may know of; absent, everything. */
+    readable?: ReadableOwnerSlugs;
   }): Promise<MetadataServiceResult> {
     return this.withDeleteExcluded(
       `delete ${params.collections.length} collections`,
-      () => this.deleteThoseThatCanGo(params.collections)
+      () => this.deleteThoseThatCanGo(params)
     );
   }
 
@@ -1871,15 +1884,20 @@ export class CollectionMetadataService extends BaseService {
   }
 
   private async deleteThoseThatCanGo(
-    chosen: readonly ChosenCollection[]
+    params: Parameters<
+      CollectionMetadataService["deleteCollectionsThatCanGo"]
+    >[0]
   ): Promise<MetadataServiceResult> {
+    const { collections: chosen, confirmedEntries, readable } = params;
     try {
       const [
         { collectionsThatCanGo },
+        { entriesMoved },
         { databaseDependentsSources, unreadableFieldsRefusal },
         { collectionOwnTables },
       ] = await Promise.all([
         import("./collections-that-can-go"),
+        import("./collection-entry-counts"),
         import("./collection-dependents"),
         import("../../schema/services/field-column-descriptor"),
       ]);
@@ -1903,28 +1921,67 @@ export class CollectionMetadataService extends BaseService {
         sources: databaseDependentsSources(this.adapter, () =>
           Promise.resolve(getActiveExtensionSchema(this.dialect))
         ),
+        moved: collections =>
+          entriesMoved(
+            this.adapter,
+            collections.map(({ slug, row }) => ({
+              slug,
+              tableName: row.tableName,
+            })),
+            confirmedEntries,
+            this.dialect
+          ),
+        ...(readable === undefined ? {} : { readable }),
       });
-      if (going.length > 0) {
-        await this.removeJudged(
-          going.map(({ chosen: { slug }, row }) => ({ slug, collection: row })),
-          undefined
-        );
+      const removed = going.map(({ chosen: each, row }) => ({
+        slug: each.slug,
+        collection: row,
+      }));
+      let stopped: NextlyError | undefined;
+      if (removed.length > 0) {
+        try {
+          await this.removeJudged(removed, confirmedEntries);
+        } catch (error) {
+          stopped = await this.stoppedOnceUnregistered(removed, error);
+        }
+      }
+      const notDeleted = new Map<
+        string,
+        { outcome: NotDeletedOutcome; reason: NextlyError }
+      >(staying.map(each => [each.chosen.slug, each]));
+      if (stopped !== undefined) {
+        for (const { slug } of removed) {
+          notDeleted.set(slug, { outcome: "unfinished", reason: stopped });
+        }
       }
       return {
         success: true,
         statusCode: 200,
-        message: bulkDeleteMessage(going.length, chosen.length),
+        message: bulkDeleteMessage(
+          chosen.length - notDeleted.size,
+          chosen.length
+        ),
         data: {
-          deleted: going.map(({ chosen: { id, slug } }) => ({ id, slug })),
-          notDeleted: staying.map(
-            ({ chosen: { id, slug }, outcome, reason }) => ({
-              id,
-              slug,
-              outcome,
-              code: String(reason.code),
-              message: reason.publicMessage,
-            })
-          ),
+          deleted: chosen
+            .filter(({ slug }) => !notDeleted.has(slug))
+            .map(({ id, slug }) => ({ id, slug })),
+          notDeleted: chosen.flatMap(({ id, slug }) => {
+            const why = notDeleted.get(slug);
+            if (why === undefined) return [];
+            const { outcome, reason } = why;
+            return [
+              {
+                id,
+                slug,
+                outcome,
+                code: String(reason.code),
+                message:
+                  outcome === "unfinished"
+                    ? `"${slug}" is off the list, but ${reason.publicMessage}`
+                    : reason.publicMessage,
+              },
+            ];
+          }),
         },
       };
     } catch (error: unknown) {
@@ -1934,6 +1991,36 @@ export class CollectionMetadataService extends BaseService {
         this.dialect
       );
     }
+  }
+
+  /**
+   * What to say of collections whose removal failed once every one of them was
+   * off the list, which the Builder's writer leaves so: their drop files run
+   * after the registry rows are gone, and stay for `nextly migrate` where one
+   * fails. Any other failure is thrown as it is: the collections still stand.
+   */
+  private async stoppedOnceUnregistered(
+    removed: ReadonlyArray<{ slug: string }>,
+    error: unknown
+  ): Promise<NextlyError> {
+    if (this.saveDeps() === undefined) throw error;
+    clearRegistryRowCache();
+    for (const { slug } of removed) {
+      if ((await this.registeredRow(slug)) !== null) throw error;
+    }
+    this.logger.error(
+      `A delete of ${removed.map(({ slug }) => JSON.stringify(slug)).join(", ")} stopped after they were unregistered: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return new NextlyError({
+      code: "NEXTLY_MIGRATION_APPLY_FAILED",
+      publicMessage:
+        "the delete stopped before it was done: its tables may still stand, with their entries. Run `nextly migrate` to finish it.",
+      logContext: {
+        reason: "collection-delete-stopped",
+        slugs: removed.map(({ slug }) => slug),
+      },
+      ...(error instanceof Error ? { cause: error } : {}),
+    });
   }
 
   /** A collection's registry row, or null where none is registered. */
@@ -2310,7 +2397,7 @@ export class CollectionMetadataService extends BaseService {
             // The rows held must be the rows loaded: a slug deleted and created
             // again since names a new collection, which this delete must not
             // touch. Refused here, before anything is removed.
-            assertHeldAsLoaded(ordered, hold.ids);
+            assertHeldAsLoaded(ordered, hold);
             // The entries the person confirmed deleting, counted again here, while the rows are
             // held and before any plugin's handler or DDL runs: an entry write holds its
             // collection's row for share, so none lands between this count and the removal, and
@@ -2597,16 +2684,24 @@ const DDL_STATEMENT = /^\s*(drop|alter|create|truncate|rename)\b/i;
  * remove one in between, and a create can register the slug again. The row
  * the hold then finds is a different collection, or none, and the delete,
  * working from what it loaded, would remove that collection's plugin rows and
- * registry row. A row loaded without an id is compared by its presence alone.
+ * registry row. Told by the id and by when it was created, since the Builder
+ * gives both the same id. A row loaded without an id is compared by its presence
+ * alone, and a creation time neither reading gives is not compared.
  */
 function assertHeldAsLoaded(
   ordered: ReadonlyArray<{ slug: string; collection: DeletedCollectionRow }>,
-  held: ReadonlyMap<string, string>
+  held: {
+    ids: ReadonlyMap<string, string>;
+    createdAts: ReadonlyMap<string, unknown>;
+  }
 ): void {
   const changed = ordered
     .filter(({ slug, collection }) => {
-      const id = held.get(slug);
+      const id = held.ids.get(slug);
       if (id === undefined) return true;
+      const was = creationSecond(collection.createdAt);
+      const is = creationSecond(held.createdAts.get(slug));
+      if (!Number.isNaN(was) && !Number.isNaN(is) && was !== is) return true;
       // A registry id is a string or a number; anything else was loaded
       // without one and is compared by its presence alone.
       const loaded = collection.id;

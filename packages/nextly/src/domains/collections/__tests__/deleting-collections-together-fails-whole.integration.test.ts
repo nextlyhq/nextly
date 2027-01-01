@@ -26,7 +26,6 @@ process.env.NEXTLY_SECRET =
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { defineCollection, fieldGroup, text } from "../../../config";
@@ -40,7 +39,6 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
-import { CollectionFileManager } from "../../../services/collection-file-manager";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { fieldGroupTableNameFor } from "../../field-groups/services/field-group-storage-names";
 import type { CollectionRegistryService } from "../services/collection-registry-service";
@@ -52,6 +50,7 @@ import {
   metaGroup,
   tags,
 } from "./helpers/collection-dependents-fixtures";
+import { dropOf, failStatements } from "./helpers/fail-statements";
 
 /** A second translated collection with field-group values, deleted with TAGS. */
 const NOTES = "dep_notes";
@@ -157,73 +156,6 @@ const INTACT = {
   fieldGroupValues: 1,
   registry: true,
 };
-
-/**
- * Fail every statement matching `pattern`, however it reaches the database:
- * on the adapter, on a transaction, or inside a whole migration the file
- * manager runs. The delete is then failed at that statement wherever it runs
- * it. Returns how many statements it failed.
- */
-function failStatements(t: TestNextly, pattern: RegExp): () => number {
-  let failed = 0;
-  const refuse = (statement: string) => {
-    if (!pattern.test(statement)) return;
-    failed += 1;
-    throw new Error(`injected failure: ${statement}`);
-  };
-  const runMigration = CollectionFileManager.prototype.runMigration;
-  vi.spyOn(CollectionFileManager.prototype, "runMigration").mockImplementation(
-    async function (this: CollectionFileManager, migrationSQL: string) {
-      // Statements are separated by breakpoints and each ends its own line.
-      for (const line of migrationSQL.split("\n")) refuse(line.trim());
-      return runMigration.call(this, migrationSQL);
-    }
-  );
-  const adapter = t.adapter;
-  const executeQuery = adapter.executeQuery.bind(adapter);
-  vi.spyOn(adapter, "executeQuery").mockImplementation(
-    async (statement, params) => {
-      refuse(statement);
-      return executeQuery(statement, params);
-    }
-  );
-  const transaction = adapter.transaction.bind(adapter);
-  vi.spyOn(adapter, "transaction").mockImplementation((work, options) =>
-    transaction(
-      tx =>
-        work(
-          new Proxy(tx, {
-            get(target, key) {
-              if (key === "execute") {
-                return async (
-                  statement: string,
-                  params?: Parameters<TransactionContext["execute"]>[1]
-                ) => {
-                  refuse(statement);
-                  return target.execute(statement, params);
-                };
-              }
-              const value: unknown = Reflect.get(target, key);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          })
-        ),
-      options
-    )
-  );
-  return () => failed;
-}
-
-/**
- * A DROP of exactly `table` (not its companion): quoted, then the statement's
- * end. `IF EXISTS` where the teardown drops it, without it where a written
- * migration does.
- */
-function dropOf(table: string): RegExp {
-  return new RegExp(
-    `DROP TABLE (IF EXISTS )?[\`"]${table}[\`"](\\s+CASCADE)?;?\\s*$`
-  );
-}
 
 /** The Builder's delete of several collections at once, through the dispatcher. */
 function builderBulkDelete(slugs: readonly string[]): Promise<unknown> {
@@ -332,7 +264,7 @@ describeEachDialect("deleting collections together fails whole", dialect => {
   it("keeps both collections whole when tearing down the second one's translations fails", async () => {
     const t = await bootPair(dialect);
     const since = Date.now();
-    const failed = failStatements(t, dropOf(`${NOTES_TABLE}_locales`));
+    const failed = failStatements(t.adapter, dropOf(`${NOTES_TABLE}_locales`));
 
     const failure = await failureOf(builderBulkDelete([TAGS, NOTES]));
     vi.restoreAllMocks();
@@ -369,7 +301,7 @@ describeEachDialect("deleting collections together fails whole", dialect => {
   it("leaves a table whose drop failed in development to its written delete migration", async () => {
     const t = await bootPair(dialect);
     const since = Date.now();
-    const failed = failStatements(t, dropOf(NOTES_TABLE));
+    const failed = failStatements(t.adapter, dropOf(NOTES_TABLE));
 
     vi.stubEnv("NODE_ENV", "development");
     const failure = await failureOf(builderBulkDelete([TAGS, NOTES]));

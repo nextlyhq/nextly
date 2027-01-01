@@ -20,7 +20,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextlyError } from "../../../errors/nextly-error";
 import { getConfiguredTestDialects } from "../../../plugins/test-nextly";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
 import { BuilderProject } from "../../schema/builder-save/__tests__/helpers/builder-project";
+
+import { dropOf, failStatements } from "./helpers/fail-statements";
 
 vi.mock("../../../cli/utils/config-loader", async importOriginal => ({
   ...(await importOriginal<
@@ -150,7 +153,7 @@ describe.each(getConfiguredTestDialects())(
           outcome: "kept",
           code: "CONFLICT",
           message:
-            '"posts" was deleted and another collection made under its address, which stays as it is.',
+            '"posts" is no longer the collection that was selected: another may have been made under its address. It stays as it is. Select it again to delete it.',
         },
       ]);
       expect(await standing("posts", "tags")).toEqual({
@@ -250,6 +253,137 @@ describe.each(getConfiguredTestDialects())(
         tags: STANDS,
         kept: STANDS,
       });
+    }, 300_000);
+
+    it("leaves a collection whose entries are no longer the number confirmed, and names it", async () => {
+      for (const name of ["posts", "tags"]) await make(name);
+      const set = await chosen("posts", "tags");
+      await project.nextly.create({
+        collection: "posts",
+        data: { title: "Written since" },
+      });
+
+      const { items, errors } = await project.deleteWhatCanGo(set, {
+        confirmedEntries: [
+          { collection: "posts", count: 0 },
+          { collection: "tags", count: 0 },
+        ],
+      });
+
+      expect(items).toEqual([named(set[1])]);
+      expect(errors).toEqual([
+        {
+          ...named(set[0]),
+          outcome: "kept",
+          code: "CONFLICT",
+          message:
+            "posts now holds 1 entry, not the 0 confirmed. It stays as it is. Review the new count and delete it again.",
+        },
+      ]);
+      expect(await standing("posts", "tags")).toEqual({
+        posts: STANDS,
+        tags: GONE,
+      });
+    }, 300_000);
+
+    it("deletes a collection that holds the number of entries confirmed", async () => {
+      await make("posts");
+      const set = await chosen("posts");
+      await project.nextly.create({
+        collection: "posts",
+        data: { title: "Known of" },
+      });
+
+      const { items } = await project.deleteWhatCanGo(set, {
+        confirmedEntries: [{ collection: "posts", count: 1 }],
+      });
+
+      expect(items).toEqual(set.map(named));
+    }, 300_000);
+
+    it("says which are off the list with their tables still to go, where a drop fails", async () => {
+      for (const name of ["posts", "tags", "notes"]) await make(name);
+      const set = await chosen("posts", "tags", "notes");
+      const failed = failStatements(project.adapter, dropOf("dc_tags"));
+
+      const { items, errors } = await project.deleteWhatCanGo(set);
+      vi.restoreAllMocks();
+
+      expect(failed()).toBeGreaterThan(0);
+      expect(items).toEqual([]);
+      expect(errors).toEqual(
+        set.map(each => ({
+          ...named(each),
+          outcome: "unfinished",
+          code: "NEXTLY_MIGRATION_APPLY_FAILED",
+          message: `"${each.slug}" is off the list, but the delete stopped before it was done: its tables may still stand, with their entries. Run \`nextly migrate\` to finish it.`,
+        }))
+      );
+      expect(await project.listedInBuilder()).toEqual([]);
+      expect(await project.tableExists("dc_tags")).toBe(true);
+
+      // And `nextly migrate` does finish it, as the answer says.
+      await project.stop();
+      const migrated = await project.migrate(project.developmentDatabase());
+      expect(migrated.code, migrated.said).toBe(0);
+      for (const { slug } of set) {
+        expect(
+          await project.tableExists(
+            `dc_${slug}`,
+            project.developmentDatabase()
+          ),
+          slug
+        ).toBe(false);
+      }
+    }, 300_000);
+
+    it("refuses the delete where a collection was replaced after it was judged", async () => {
+      await make("posts");
+      const set = await chosen("posts");
+      // As another process leaves it where no schema lock holds the two apart: another collection's
+      // row, of the same id, by the time the delete holds the rows.
+      const { holdCollectionsIn } = DynamicCollectionService.prototype;
+      vi.spyOn(
+        DynamicCollectionService.prototype,
+        "holdCollectionsIn"
+      ).mockImplementationOnce(async function (
+        this: DynamicCollectionService,
+        tx,
+        ...rest
+      ) {
+        await tx.update(
+          "dynamic_collections",
+          { created_at: new Date("2030-01-01T00:00:00.000Z") },
+          { and: [{ column: "slug", op: "=", value: "posts" }] }
+        );
+        return holdCollectionsIn.call(this, tx, ...rest);
+      });
+
+      const refused = await project.deleteWhatCanGo(set).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      vi.restoreAllMocks();
+
+      expect(NextlyError.is(refused) && refused.publicMessage).toBe(
+        '"posts" changed while it was being deleted. Nothing was removed: refresh and delete it again.'
+      );
+      expect(await standing("posts")).toEqual({ posts: STANDS });
+    }, 300_000);
+
+    it("refuses a request that says something it doesn't know, rather than pass over it", async () => {
+      await make("tags");
+      const set = await chosen("tags");
+
+      const refused = await project
+        .deleteWhatCanGo(set, { confirmed: { tags: 0 } })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+
+      expect(NextlyError.is(refused) && refused.code).toBe("VALIDATION_ERROR");
+      expect(await standing("tags")).toEqual({ tags: STANDS });
     }, 300_000);
 
     it("is refused whole where it isn't asked for, as before", async () => {

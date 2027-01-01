@@ -4,7 +4,7 @@
  *
  * A selection is made in a list and confirmed later. Meanwhile a collection may
  * have been deleted, replaced by another made under its address, moved into
- * code, or put to use by a collection that stays. Asked by the bulk delete,
+ * code, given entries, or put to use by a collection that stays. Asked by the bulk delete,
  * under the schema lock it holds and before anything is removed, so what is set
  * aside here is left exactly as it is and the rest goes in one operation.
  *
@@ -19,8 +19,15 @@ import { NextlyError } from "../../../errors/nextly-error";
 import {
   dependentsRefusalOf,
   findEntityDependents,
+  isReadableBy,
   type DependentsSources,
+  type ReadableOwnerSlugs,
 } from "./collection-dependents";
+import {
+  describeEntriesMoved,
+  type EntriesMoved,
+} from "./collection-entry-counts";
+import { creationSecond } from "./creation-time";
 
 /** A collection as the person selected it: by its address, and what it was then. */
 export interface ChosenCollection {
@@ -43,10 +50,11 @@ export interface ChosenRow {
 }
 
 /**
- * What became of a collection a bulk delete did not delete: somebody had
- * `already-deleted` it, or it was `kept` as it is.
+ * What became of a collection a bulk delete does not say it deleted: somebody
+ * had `already-deleted` it, it was `kept` as it is, or the delete stopped with
+ * it `unfinished`, off the list while its tables may still stand.
  */
-export type NotDeletedOutcome = "already-deleted" | "kept";
+export type NotDeletedOutcome = "already-deleted" | "kept" | "unfinished";
 
 /** A collection that can go, with its row, or one that can't, with why. */
 export interface JudgedCollections<Row extends ChosenRow> {
@@ -67,17 +75,38 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
   /** Every table a collection owns. */
   tablesOf: (row: Row, slug: string) => readonly string[];
   sources: DependentsSources;
+  /** Those whose entries are no longer the number the person confirmed. */
+  moved: (
+    going: ReadonlyArray<{ slug: string; row: Row }>
+  ) => Promise<readonly EntriesMoved[]>;
+  /**
+   * What the person deleting may know of. A collection they may not read is
+   * answered as one that is not there, and a use by one is counted, not named.
+   */
+  readable?: ReadableOwnerSlugs;
 }): Promise<JudgedCollections<Row>> {
+  const readable = args.readable ?? {};
   const reasons = new Map<string, NextlyError>();
   const missing = new Set<string>();
   let going: { chosen: ChosenCollection; row: Row }[] = [];
   for (const chosen of args.chosen) {
-    const row = await args.load(chosen.slug);
+    const mayKnow = isReadableBy(
+      { entityType: "collection", entitySlug: chosen.slug },
+      readable
+    );
+    const row = mayKnow ? await args.load(chosen.slug) : null;
     if (row === null) missing.add(chosen.slug);
     const reason = reasonOfItsOwn(chosen, row);
     if (reason !== undefined) reasons.set(chosen.slug, reason);
     else if (row !== null) going.push({ chosen, row });
   }
+  const moved = await args.moved(
+    going.map(({ chosen: { slug }, row }) => ({ slug, row }))
+  );
+  for (const entries of moved) {
+    reasons.set(entries.slug, entriesMovedReason(entries));
+  }
+  going = going.filter(({ chosen }) => !reasons.has(chosen.slug));
   // One that stays may use another of the selection, which then stays too: judged again on what is
   // left until nothing more is in use. Each round sets at least one aside, so it ends.
   while (going.length > 0) {
@@ -90,7 +119,7 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
     );
     if (used.size === 0) break;
     for (const [slug, dependents] of used) {
-      reasons.set(slug, dependentsRefusalOf(slug, dependents));
+      reasons.set(slug, dependentsRefusalOf(slug, dependents, readable));
     }
     going = going.filter(({ chosen }) => !used.has(chosen.slug));
   }
@@ -105,17 +134,6 @@ export async function collectionsThatCanGo<Row extends ChosenRow>(args: {
   };
 }
 
-/** The whole second an instant falls in, all MySQL and SQLite keep of one; NaN where it is none. */
-function secondOf(instant: unknown): number {
-  const time =
-    instant instanceof Date
-      ? instant.getTime()
-      : typeof instant === "string"
-        ? Date.parse(instant)
-        : Number.NaN;
-  return Math.floor(time / 1000);
-}
-
 /**
  * Whether `row` is the collection that was chosen, not another made since under
  * its address. A creation time that can't be read is no match, so it stays.
@@ -127,8 +145,17 @@ function secondOf(instant: unknown): number {
 function isTheOneChosen(chosen: ChosenCollection, row: ChosenRow): boolean {
   return (
     String(row.id) === chosen.id &&
-    secondOf(row.createdAt) === secondOf(chosen.createdAt)
+    creationSecond(row.createdAt) === creationSecond(chosen.createdAt)
   );
+}
+
+/** Why a collection whose entries moved since they were confirmed stays. */
+function entriesMovedReason(moved: EntriesMoved): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message: `${describeEntriesMoved(moved)}. It stays as it is. Review the new count and delete it again.`,
+    logContext: { reason: "deletion-count-changed", ...moved },
+  });
 }
 
 /** Why `chosen` can't go whatever else is chosen with it, or undefined. */
@@ -147,7 +174,7 @@ function reasonOfItsOwn(
   if (!isTheOneChosen(chosen, row)) {
     return NextlyError.conflict({
       reason: "state",
-      message: `"${slug}" was deleted and another collection made under its address, which stays as it is.`,
+      message: `"${slug}" is no longer the collection that was selected: another may have been made under its address. It stays as it is. Select it again to delete it.`,
       logContext: { reason: "collection-replaced", slug },
     });
   }

@@ -124,6 +124,12 @@ export class BuilderProject {
     return this.instance.adapter;
   }
 
+  /** The development instance's Direct API, trusted, for the entries a test needs. */
+  get nextly(): TestNextly["nextly"] {
+    if (this.instance === undefined) throw new Error("not running");
+    return this.instance.nextly;
+  }
+
   /** Whether `table` exists in `url`, or in the instance's own database. */
   async tableExists(table: string, url?: string): Promise<boolean> {
     const own = url === undefined ? this.instance?.adapter : undefined;
@@ -283,10 +289,12 @@ export class BuilderProject {
 
   /**
    * Deletes what can go of `collections`, as the Builder's list asks for those a person selected,
-   * each by its address, its id and when it was created. Answers what went, and what stayed and why.
+   * each by its address, its id and when it was created, with what else the request says in
+   * `beside`. Answers what went, and what stayed and why.
    */
   async deleteWhatCanGo(
-    collections: readonly { slug: string; id: string; createdAt: string }[]
+    collections: readonly { slug: string; id: string; createdAt: string }[],
+    beside: Json = {}
   ): Promise<{
     items: { id: string; slug: string }[];
     errors: {
@@ -301,7 +309,7 @@ export class BuilderProject {
       {} as ServiceContainer,
       "bulkDeleteCollections",
       {},
-      { collections }
+      { collections, ...beside }
     )) as Response;
     return (await answer.json()) as Awaited<
       ReturnType<BuilderProject["deleteWhatCanGo"]>

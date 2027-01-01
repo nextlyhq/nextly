@@ -164,7 +164,10 @@ import {
   getSchemaRegistryFromDI,
 } from "../helpers/di";
 import { entryWithStored } from "../helpers/entry-with-stored";
-import { movesRefusedFirst } from "../helpers/readable-field-owners";
+import {
+  movesRefusedFirst,
+  readableOwners,
+} from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
 import {
@@ -402,6 +405,18 @@ const TogetherParam = z
       .max(COLLECTION_DELETE_LIMIT)
   );
 
+/** Each collection's entries as the person confirmed them, which a delete compares with its own count. */
+const ConfirmedEntriesList = z
+  .array(
+    z.strictObject({
+      collection: z
+        .string()
+        .regex(SLUG_PATTERN, "Each collection must be named by its slug."),
+      count: z.number().int().nonnegative(),
+    })
+  )
+  .max(COLLECTION_DELETE_LIMIT);
+
 /**
  * The `confirmedEntries` query parameter of a collection delete: `slug:count` pairs separated by
  * commas, each collection's entries as its delete review showed them. A count that is not a whole
@@ -424,18 +439,7 @@ const ConfirmedEntriesParam = z
         };
       })
   )
-  .pipe(
-    z
-      .array(
-        z.object({
-          collection: z
-            .string()
-            .regex(SLUG_PATTERN, "Each collection must be named by its slug."),
-          count: z.number().int().nonnegative(),
-        })
-      )
-      .max(COLLECTION_DELETE_LIMIT)
-  );
+  .pipe(ConfirmedEntriesList);
 
 /** The dialog's confirmations as the change's `confirmedBeside`, where it sent any. */
 function dialogConfirmationsBeside(
@@ -500,12 +504,15 @@ function parseTogetherParam(value: string | undefined): string[] {
 /**
  * The body of a bulk delete of collections: each by its slug, with the id and
  * creation time the list showed when it was selected, once, and at most as many
- * as one delete takes.
+ * as one delete takes; and, where sent, the entries confirmed for each, as a
+ * single delete takes them. Anything else is refused: a condition the delete
+ * does not know must not pass for one it met.
  */
-const BulkDeleteBody = z.object({
+const BulkDeleteBody = z.strictObject({
+  confirmedEntries: ConfirmedEntriesList.optional(),
   collections: z
     .array(
-      z.object({
+      z.strictObject({
         slug: z
           .string()
           .regex(SLUG_PATTERN, "Each collection must be named by its slug."),
@@ -1059,14 +1066,20 @@ const COLLECTIONS_METHODS: Record<
   },
   // Deletes those of the named collections that can go, in one operation, and
   // names each other one with why it stayed: deleted already, replaced under its
-  // address, defined in code by now, or used by something that stays. Status 200
+  // address, defined in code by now, holding another number of entries than was
+  // confirmed, or used by something that stays. Status 200
   // for a partial success, as the entries' bulk delete answers one. Each error
   // says its `outcome`; a caller takes one it does not know for a collection that
   // may still be there.
   bulkDeleteCollections: {
     execute: async (svc, _p, body) => {
-      const { collections } = parseQueryParam(BulkDeleteBody, body);
-      const result = await svc.deleteCollectionsThatCanGo({ collections });
+      const asked = parseQueryParam(BulkDeleteBody, body);
+      const result = await svc.deleteCollectionsThatCanGo({
+        ...asked,
+        // What the answer may name: a collection this person may not read is
+        // neither named nor told apart from one that is not there.
+        readable: await readableOwners(),
+      });
       const { deleted, notDeleted } = unwrapServiceResult<{
         deleted: { id: string; slug: string }[];
         notDeleted: {

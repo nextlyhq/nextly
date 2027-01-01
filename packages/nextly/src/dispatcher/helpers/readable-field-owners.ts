@@ -6,7 +6,10 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import type { FieldOwner } from "../../domains/collections/services/collection-dependents";
+import type {
+  FieldOwner,
+  ReadableOwnerSlugs,
+} from "../../domains/collections/services/collection-dependents";
 import {
   checkMove,
   definitionRefusal,
@@ -45,14 +48,11 @@ export async function readableFieldOwners(adapter: DrizzleAdapter): Promise<{
   const { ownersReadableBy, readFieldOwners } = await import(
     "../../domains/collections/services/collection-dependents"
   );
-  const reader = readAuthenticatedUser();
-  const caller = reader ? readAccessCallerForDispatch(reader) : undefined;
-  const [collection, single, owners] = await Promise.all([
-    readableOwnerSlugs(caller, "collection"),
-    readableOwnerSlugs(caller, "single"),
+  const [slugs, owners] = await Promise.all([
+    readableOwners(),
     readFieldOwners(adapter),
   ]);
-  const readable = ownersReadableBy(owners, { collection, single });
+  const readable = ownersReadableBy(owners, slugs);
   // Every collection and Single is an owner, so dropping any means the
   // reader may not read all of them.
   return {
@@ -60,6 +60,20 @@ export async function readableFieldOwners(adapter: DrizzleAdapter): Promise<{
     every: owners,
     complete: readable.length === owners.length,
   };
+}
+
+/**
+ * The collections and Singles this request's reader may read, by the decision their own lists are
+ * scoped by, for an answer that may name one: none left out where there is no reader.
+ */
+export async function readableOwners(): Promise<ReadableOwnerSlugs> {
+  const reader = readAuthenticatedUser();
+  const caller = reader ? readAccessCallerForDispatch(reader) : undefined;
+  const [collection, single] = await Promise.all([
+    readableOwnerSlugs(caller, "collection"),
+    readableOwnerSlugs(caller, "single"),
+  ]);
+  return { collection, single };
 }
 
 /**

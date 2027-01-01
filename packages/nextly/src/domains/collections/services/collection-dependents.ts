@@ -125,6 +125,8 @@ export interface EntityDependents {
   /** The kind of the entity depended on, which decides how a refusal words its fields. */
   readonly kind: EntityKind;
   readonly fields: readonly FieldReference[];
+  /** How many more fields there are that `fields` leaves out, as the reader may not know of them. */
+  readonly hiddenFields?: number;
   readonly foreignKeys: readonly ForeignKeyInto[];
   /**
    * Keys the database holds into its tables that no configuration declares:
@@ -651,11 +653,17 @@ export function ownersReadableBy(
   owners: readonly FieldOwner[],
   readable: ReadableOwnerSlugs
 ): FieldOwner[] {
-  return owners.filter(owner => {
-    if (owner.entityType === "fieldGroup") return true;
-    const allowed = readable[owner.entityType];
-    return allowed === undefined || allowed.includes(owner.entitySlug);
-  });
+  return owners.filter(owner => isReadableBy(owner, readable));
+}
+
+/** Whether a reader may learn that `entity` exists, as {@link ownersReadableBy} keeps its fields. */
+export function isReadableBy(
+  entity: Pick<FieldOwner, "entityType" | "entitySlug">,
+  readable: ReadableOwnerSlugs
+): boolean {
+  if (entity.entityType === "fieldGroup") return true;
+  const allowed = readable[entity.entityType];
+  return allowed === undefined || allowed.includes(entity.entitySlug);
 }
 
 /**
@@ -833,10 +841,15 @@ const FIELDS_THAT: Record<EntityKind, string> = {
 /** One entity's dependents, as sentences. */
 function describeDependents(dependents: EntityDependents): string {
   const parts: string[] = [];
-  if (dependents.fields.length > 0) {
-    parts.push(
-      `${FIELDS_THAT[dependents.kind]}: ${dependents.fields.map(describeFieldReference).join(", ")}.`
+  const fields = dependents.fields.map(describeFieldReference);
+  const hidden = dependents.hiddenFields ?? 0;
+  if (hidden > 0) {
+    fields.push(
+      `${fields.length > 0 ? "and " : ""}${String(hidden)}${fields.length > 0 ? " more" : ""} you can't see`
     );
+  }
+  if (fields.length > 0) {
+    parts.push(`${FIELDS_THAT[dependents.kind]}: ${fields.join(", ")}.`);
   }
   if (dependents.foreignKeys.length > 0 || dependents.retainedKeys.length > 0) {
     parts.push(
@@ -872,7 +885,10 @@ function howToProceed(found: ReadonlyMap<string, EntityDependents>): string {
   const steps: string[] = [];
   const named = new Set(
     all
-      .filter(dependents => dependents.fields.length > 0)
+      .filter(
+        dependents =>
+          dependents.fields.length > 0 || (dependents.hiddenFields ?? 0) > 0
+      )
       .map(dependents => dependents.kind)
   );
   if (named.size > 0) {
@@ -933,17 +949,24 @@ function dependentsRefusal(
 
 /**
  * The refusal of one collection for what depends on it, for a delete that leaves
- * it and goes on with the others: the words a delete of it alone is refused with.
+ * it and goes on with the others: the words a delete of it alone is refused with,
+ * naming only the fields of what `readable` lets the reader know of and counting
+ * the rest.
  */
 export function dependentsRefusalOf(
   slug: string,
-  dependents: EntityDependents
+  dependents: EntityDependents,
+  readable: ReadableOwnerSlugs = {}
 ): NextlyError {
-  return dependentsRefusal(
-    new Map([[slug, dependents]]),
-    [slug],
-    [dependents.kind]
+  const fields = dependents.fields.filter(field =>
+    isReadableBy(field, readable)
   );
+  const shown = {
+    ...dependents,
+    fields,
+    hiddenFields: dependents.fields.length - fields.length,
+  };
+  return dependentsRefusal(new Map([[slug, shown]]), [slug], [dependents.kind]);
 }
 
 /**

@@ -82,32 +82,33 @@ export async function reviewedEntries(
   return reviewed;
 }
 
+/** A collection whose entries are no longer the count the person confirmed. */
+export interface EntriesMoved {
+  slug: string;
+  counted: number;
+  confirmedCount: number;
+}
+
 /**
- * Refuses the delete, before it removes anything, where a collection's entries are no longer the
- * count the person confirmed (`confirmed`; a collection it does not name confirmed none). Counted
- * through `db`, the delete's transaction once it holds the registry rows, so no entry write lands
- * between this count and the removal. Without confirmed counts (a caller that sends none) nothing
- * is compared, as before.
+ * Those of `collections` whose entries are no longer the count the person confirmed (`confirmed`; a
+ * collection it does not name confirmed none), counted through `db`. None without confirmed counts:
+ * nothing is then compared.
  *
  * On MySQL a delete stopped part way keeps the table drops that ran, with every registry row still
  * there: a collection whose table no longer stands holds no entries to count, so it is passed over,
  * and the delete sent again finishes.
  */
-export async function refuseEntriesChanged(
+export async function entriesMoved(
   db: RunsStatements,
   collections: readonly CountedCollection[],
   confirmed: readonly ConfirmedEntries[] | undefined,
   dialect: SupportedDialect
-): Promise<void> {
-  if (confirmed === undefined) return;
+): Promise<EntriesMoved[]> {
+  if (confirmed === undefined) return [];
   const confirmedOf = new Map(
     confirmed.map(entry => [entry.collection, entry.count])
   );
-  const changed: Array<{
-    slug: string;
-    counted: number;
-    confirmedCount: number;
-  }> = [];
+  const moved: EntriesMoved[] = [];
   for (const { slug, tableName } of collections) {
     if (dialect === "mysql") {
       const [stands] = await db.queryStatement<{ count: unknown }>(
@@ -118,17 +119,39 @@ export async function refuseEntriesChanged(
     const counted = await countEntries(db, tableName);
     const confirmedCount = confirmedOf.get(slug) ?? 0;
     if (counted !== confirmedCount) {
-      changed.push({ slug, counted, confirmedCount });
+      moved.push({ slug, counted, confirmedCount });
     }
   }
+  return moved;
+}
+
+/** A moved count, as the person who confirmed the other one is told it. */
+export function describeEntriesMoved({
+  slug,
+  counted,
+  confirmedCount,
+}: EntriesMoved): string {
+  return `${slug} now holds ${String(counted)} ${counted === 1 ? "entry" : "entries"}, not the ${String(confirmedCount)} confirmed`;
+}
+
+/**
+ * Refuses the delete, before it removes anything, where a collection's entries are no longer the
+ * count the person confirmed (`entriesMoved`). Counted through `db`, the delete's transaction once
+ * it holds the registry rows, so no entry write lands between this count and the removal.
+ */
+export async function refuseEntriesChanged(
+  db: RunsStatements,
+  collections: readonly CountedCollection[],
+  confirmed: readonly ConfirmedEntries[] | undefined,
+  dialect: SupportedDialect
+): Promise<void> {
+  const changed = await entriesMoved(db, collections, confirmed, dialect);
   if (changed.length === 0) return;
-  const entries = (n: number) =>
-    `${String(n)} ${n === 1 ? "entry" : "entries"}`;
   throw NextlyError.validation({
-    errors: changed.map(({ slug, counted, confirmedCount }) => ({
-      path: `collections.${slug}`,
+    errors: changed.map(moved => ({
+      path: `collections.${moved.slug}`,
       code: "DELETION_COUNT_CHANGED",
-      message: `${slug} now holds ${entries(counted)}, not the ${String(confirmedCount)} confirmed, so nothing was deleted. Review the new count and delete again.`,
+      message: `${describeEntriesMoved(moved)}, so nothing was deleted. Review the new count and delete again.`,
     })),
     logContext: {
       reason: "deletion-count-changed",
