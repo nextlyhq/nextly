@@ -296,9 +296,11 @@ it("settings, permissions and contributions are taken from every branch", async 
  * have their merge recorded, and one a branch dropped is not.
  */
 describe("a database behind its migrations", () => {
-  const behind = async (live: Record<string, string[]>) => {
+  const behind = async (live: Record<string, string[]>, waiting?: string) => {
     const missing = missingFromDatabase(
-      await appliedSnapshotsOf(dir, () => Promise.resolve(true)),
+      await appliedSnapshotsOf(dir, file =>
+        Promise.resolve(waiting === undefined || !file.startsWith(waiting))
+      ),
       new Map(
         Object.entries(live).map(([table, columns]) => [
           table,
@@ -309,6 +311,34 @@ describe("a database behind its migrations", () => {
     return { missing, refused: databaseBehindError(missing) !== undefined };
   };
   const base = { posts: ["title"], notes: ["body"], tags: ["label"] };
+
+  // Rolled back, the record has dropped the column it repeats, which the other branch, still
+  // applied, made; and applying it again makes that column.
+  it("misses nothing an earlier release's record undid while that record is not applied", async () => {
+    migration("0001_p", base, { parent: null });
+    migration(
+      "0002_a",
+      { ...base, posts: ["title", "color"] },
+      { parent: "0001_p" }
+    );
+    const ofB = { ...base, posts: ["title", "size"] };
+    migration("0003_b", ofB, { parent: "0001_p" });
+    const both = { ...base, posts: ["title", "color", "size"] };
+    const place = { parent: "0003_b", merges: ["0002_a"] };
+    migration("0004_r", both, place);
+
+    expect((await behind(ofB, "0004_r")).missing).toEqual([]);
+    // CONTROL: what both comparisons hold is still missed, and so is the column once it is applied.
+    expect(
+      (await behind({ ...ofB, posts: ["title"] }, "0004_r")).missing
+    ).toEqual([{ table: "posts", column: "size", createdBy: "0003_b" }]);
+    expect((await behind(ofB)).missing).toMatchObject([{ column: "color" }]);
+    // This release's record repeats nothing, so its rollback undoes nothing of a branch.
+    migration("0004_r", both, { ...place, marked: true });
+    expect((await behind(ofB, "0004_r")).missing).toMatchObject([
+      { column: "color" },
+    ]);
+  });
 
   // Each applied snapshot as its own file holds it, the app's part of another owner's table alone:
   // what the check read of every history before branches were read together.
@@ -469,7 +499,8 @@ describe("a rollback", () => {
     );
     migration(
       "0006_r",
-      { ...tags, posts: ["title", "color", "size", "width"] },
+      // In the configuration's order, which is neither branch's.
+      { ...tags, posts: ["title", "width", "color", "size"] },
       { parent: "0005_b", merges: ["0004_a"], ...record },
       entities("posts", "tags")
     );
@@ -499,7 +530,7 @@ describe("a rollback", () => {
 
     const record = await sidesOf("0006_r");
     const whole = {
-      posts: ["title", "color", "size", "width"],
+      posts: ["title", "width", "color", "size"],
       tags: ["label"],
     };
     expect(schemaOf(record.target)).toEqual(whole);
@@ -542,6 +573,30 @@ describe("a rollback", () => {
 
     expect(point?.entities).toBeUndefined();
     expect(schemaOf(point ?? null)?.tags).toEqual(["label"]);
+  });
+
+  // The record's DOWN undid the other branch's change, so nothing of that branch is left to go back to.
+  it("goes on from a record an earlier release wrote to what its own branch leaves", async () => {
+    branchesTakingTurns({});
+    // The record was written from the newest migration, so its DOWN undid the first branch's.
+    const { sidesOf, left } = await back(["0006_r", "0005_b"]);
+
+    expect(schemaOf((await sidesOf("0005_b")).before)).toEqual({
+      posts: ["title", "size"],
+    });
+    const point = await left();
+    expect(schemaOf(point ?? null)).toEqual({ posts: ["title", "size"] });
+    expect(Object.keys(point?.entities?.collections ?? {})).toEqual(["posts"]);
+  });
+
+  it("lists what the migrations left make in the order the last one rolled back had", async () => {
+    branchesTakingTurns();
+
+    const { sidesOf, left } = await back(["0006_r"]);
+
+    const order = ["title", "width", "color", "size"];
+    expect(schemaOf((await left()) ?? null)?.posts).toEqual(order);
+    expect(schemaOf((await sidesOf("0006_r")).before)?.posts).toEqual(order);
   });
 
   // Its DOWN undoes the change it repeats.

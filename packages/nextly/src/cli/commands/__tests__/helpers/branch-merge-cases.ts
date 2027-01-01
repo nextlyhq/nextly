@@ -674,6 +674,54 @@ export function branchMergeCases(args: {
         );
       }, 240_000);
 
+      // Broken by comparing the database with what every applied branch made: the record's DOWN
+      // drops the column it repeats, which the other branch's migration, still applied, made.
+      it("a record an earlier release wrote is rolled back, and applied again", async () => {
+        const adapter = await openDatabase(dialect);
+        cpSync(join(EARLIER_RECORD, layout, dialect), join(dir, "migrations"), {
+          recursive: true,
+        });
+        const both = { numbers: ["color", "size"] };
+        await migrated(both);
+        const before = await registered(adapter);
+
+        await rolledBack(both);
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).not.toContain(
+          "color"
+        );
+        expect((await registered(adapter))[POSTS]).not.toContain("color");
+        // CONTROL: a table that is really gone is still named and refused, the record waiting.
+        const behind = await runWithoutPosts(adapter, dialect, both);
+        expect(behind).toContain("DATABASE_BEHIND_MIGRATIONS");
+        expect(behind).toContain(`table ${POSTS_TABLE}`);
+        await migrated(both);
+
+        expect(await columnsOf(adapter, dialect, POSTS_TABLE)).toContain(
+          "color"
+        );
+        expect(await registered(adapter)).toEqual(before);
+      }, 240_000);
+
+      // Broken by going back to the newest migration left, the other branch's, whose change the
+      // record's DOWN had undone: the registry kept a field whose column was gone.
+      it("rolling back a record an earlier release wrote with the branch it follows leaves registered what the database holds", async () => {
+        const adapter = await openDatabase(dialect);
+        cpSync(join(EARLIER_RECORD, layout, dialect), join(dir, "migrations"), {
+          recursive: true,
+        });
+        const both = { numbers: ["color", "size"] };
+        await migrated(both);
+
+        await rolledBack(both, 2);
+
+        const columns = await columnsOf(adapter, dialect, POSTS_TABLE);
+        const fields = (await registered(adapter))[POSTS];
+        for (const name of both.numbers) {
+          expect(columns).not.toContain(name);
+          expect(fields).not.toContain(name);
+        }
+      }, 240_000);
+
       // The way out for a project an earlier release left stuck, as the docs give it. On
       // per-language storage that record drops the translations table a second time, which its
       // snapshot does not show, so it is refused rather than recorded as applied.
@@ -917,12 +965,10 @@ export function branchMergeCases(args: {
           );
           for (const name of gone) expect(columns).not.toContain(name);
           expect(await adapter.tableExists(TAGS_TABLE)).toBe(true);
-          // No configuration says an order here: the fields stand as the files left add them.
-          const after = await registered(adapter);
-          expect([...after[POSTS]].sort()).toEqual(
-            before[POSTS].filter(name => !gone.includes(name)).sort()
-          );
-          expect({ ...after, [POSTS]: [] }).toEqual({ ...before, [POSTS]: [] });
+          expect(await registered(adapter)).toEqual({
+            ...before,
+            [POSTS]: before[POSTS].filter(name => !gone.includes(name)),
+          });
           expect(await outside(adapter)).toEqual(kept);
         },
         240_000

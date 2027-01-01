@@ -341,8 +341,12 @@ export interface RollbackSides {
  * reading `sidesOfFiles` gives the runner. Entities and permissions are said only where every
  * branch's snapshot says them: an earlier release's records none, which is not to have dropped them.
  *
- * A record of a merge an earlier release wrote repeats the other branch's change, so its DOWN
- * undoes that change with it: a rollback of one is read as filed.
+ * A record of a merge an earlier release wrote repeats the other branches' changes, so its DOWN
+ * undoes those with it: once it is rolled back, what it merged beside its parent counts as undone,
+ * though the database records those migrations applied.
+ *
+ * What branches make together is listed in the order the file rolled back had it, so undoing a
+ * record that holds nothing leaves each entity as it was.
  */
 export async function sidesOfRollback(args: {
   applied: ReadonlySet<string>;
@@ -365,60 +369,130 @@ export async function sidesOfRollback(args: {
     (await recordedSnapshotNames(metaDir)).map(migrationOf)
   );
   const order = applied.filter(name => recorded.has(name));
-  const records = new Set(
-    rolledBack.filter(
-      name => recorded.has(name) && followsBranches(line, order, name)
-    )
-  );
-  for (const texts of (
-    await textsOfMigrations(dirname(metaDir), records)
-  ).values()) {
-    if (!texts.some(saysItRecordsMerge)) return filed;
-  }
+  const earlierRecords = await recordsOfEarlierReleases({
+    line,
+    order,
+    metaDir,
+    names: rolledBack.filter(name => recorded.has(name)),
+  });
+  /** The migrations applied once the DOWNs up to `last` have run, whose changes still stand. */
+  const standingAfter = (last: number): string[] => {
+    const undone = new Set(rolledBack.slice(0, last + 1));
+    for (const name of [...undone]) {
+      if (!earlierRecords.has(name)) continue;
+      const parent = line.placed.find(each => each.base === name)?.parent;
+      const kept =
+        typeof parent === "string"
+          ? new Set([...line.known(parent), parent])
+          : new Set<string>();
+      for (const other of line.known(name)) {
+        if (!kept.has(other)) undone.add(other);
+      }
+    }
+    return order.filter(name => !undone.has(name));
+  };
 
   const stateOf = statesOf(line, order, args.snapshotOf);
-  const said = async (names: ReadonlySet<string>) => {
-    const state = await stateOf(names);
-    if (state === null) return null;
-    const ends = await Promise.all(
-      endsAmong(
-        line,
-        order.filter(name => names.has(name))
-      ).map(snapshotOf)
-    );
-    const unsaid = (["entities", "permissions"] as const).filter(part =>
-      ends.some(end => end !== null && end[part] === undefined)
-    );
-    return unsaid.length === 0
-      ? state
-      : {
-          ...state,
-          ...Object.fromEntries(unsaid.map(part => [part, undefined])),
-        };
+  const said = async (names: readonly string[], like: SnapshotFile | null) => {
+    const state = await stateOf(new Set(names));
+    const ends = await Promise.all(endsAmong(line, names).map(snapshotOf));
+    if (state === null || ends.length < 2) return state;
+    const joined: Plain = { ...state };
+    for (const part of RECORDED_PARTS) {
+      // Entities and permissions are said only where every branch says them.
+      const unsaid =
+        (part === "entities" || part === "permissions") &&
+        ends.some(end => end !== null && end[part] === undefined);
+      if (unsaid || state[part] === undefined) delete joined[part];
+      else joined[part] = inOrderOf(state[part], like?.[part]);
+    }
+    return joined as unknown as SnapshotFile;
   };
   return {
     sidesOf: async name => {
       const target = await snapshotOf(name);
       // A snapshot whose migration file is not in the folder is part of no line.
       if (target !== null && !recorded.has(name)) return asFiled(name);
-      const undone = new Set(rolledBack.slice(0, rolledBack.indexOf(name) + 1));
-      const there = order.filter(
-        other => !undone.has(other) && !line.known(other).has(name)
-      );
+      const at = rolledBack.indexOf(name);
+      const still = (last: number) =>
+        standingAfter(last).filter(other => !line.known(other).has(name));
       return {
-        before: await said(new Set(there)),
+        before: await said(still(at), target),
         target:
           target === null
             ? null
-            : ofFile(target, await said(new Set([...there, name]))),
+            : ofFile(target, await said(still(at - 1), target)),
       };
     },
     left: async () => {
-      const names = order.filter(name => !rolledBack.includes(name));
-      if (endsAmong(line, names).length < 2) return undefined;
-      return (await said(new Set(names))) ?? undefined;
+      const names = standingAfter(rolledBack.length - 1);
+      const ends = endsAmong(line, names);
+      const newest = order.findLast(name => !rolledBack.includes(name));
+      if (ends.length < 2 && ends[0] === newest) return undefined;
+      let like: SnapshotFile | null = null;
+      for (const name of rolledBack) like ??= await snapshotOf(name);
+      return (await said(names, like)) ?? undefined;
     },
   };
+}
+
+/**
+ * Those of `names` that record a merge and do not say so: an earlier release wrote them, and each
+ * repeats what the branches beside its parent changed.
+ */
+async function recordsOfEarlierReleases(args: {
+  line: HistoryLine;
+  /** Every migration with a snapshot, in the order they run. */
+  order: readonly string[];
+  metaDir: string;
+  names: readonly string[];
+}): Promise<Set<string>> {
+  const records = new Set(
+    args.names.filter(name => followsBranches(args.line, args.order, name))
+  );
+  const texts = await textsOfMigrations(dirname(args.metaDir), records);
+  return new Set(
+    [...records].filter(
+      name => !(texts.get(name) ?? []).some(saysItRecordsMerge)
+    )
+  );
+}
+
+/** Whether any of `names`, migrations of the folder, is a merge record an earlier release wrote. */
+export async function anyRecordOfEarlierRelease(
+  metaDir: string,
+  names: readonly string[]
+): Promise<boolean> {
+  const line = await readHistoryLine(dirname(metaDir));
+  if (names.length === 0 || !hasBranches(line)) return false;
+  const order = (await recordedSnapshotNames(metaDir)).map(migrationOf);
+  const records = await recordsOfEarlierReleases({
+    line,
+    order,
+    metaDir,
+    names: names.filter(name => order.includes(name)),
+  });
+  return records.size > 0;
+}
+
+/** `value` with the entries of its named lists in the order `like` has them, any others after. */
+function inOrderOf(value: unknown, like: unknown): unknown {
+  if (isPlain(value) && isPlain(like)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, each]) => [
+        key,
+        inOrderOf(each, Object.hasOwn(like, key) ? like[key] : undefined),
+      ])
+    );
+  }
+  if (!Array.isArray(value) || !Array.isArray(like)) return value;
+  const [entries, liked] = [byEntryKey(value), byEntryKey(like)];
+  if (entries === undefined || liked === undefined) return value;
+  const ordered = [...liked.keys()].filter(key => entries.has(key));
+  const others = [...entries.keys()].filter(key => !liked.has(key));
+  return [...ordered, ...others].map(key =>
+    inOrderOf(entries.get(key), liked.get(key))
+  );
 }
 
 /** Each file's sides where one follows the other: the newest snapshot of `names` before it, and its own. */
