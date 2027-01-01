@@ -39,6 +39,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { CORE_OPERATIONS } from "../../../operations/core";
 import { _resetEnvCache } from "../../../shared/lib/env";
+import { parsedValue } from "../../../shared/lib/json-column-value";
 import { toCliError } from "../../errors/from-thrown";
 import { formatCliError } from "../../errors/render";
 import { createProgram, type CommandContext } from "../../program";
@@ -47,6 +48,7 @@ import { createLogger } from "../../utils/logger";
 import { runMigrate } from "../migrate";
 import { runMigrateCheck } from "../migrate-check";
 import { runMigrateCreate } from "../migrate-create";
+import { runMigrateDown } from "../migrate-down";
 
 /** The configuration every load answers with, as the project stands now. */
 const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
@@ -242,13 +244,23 @@ const fileOf = (name: string) =>
   sqlFiles().find(file => file.endsWith(`_${name}.sql`)) ?? `no ${name}`;
 
 /** A hand-written migration named `name`, as a developer writes one: `migrate:create --blank`, then `up` in its UP section. */
-async function handWritten(name: string, up: string): Promise<string> {
+async function handWritten(
+  name: string,
+  up: string,
+  down?: string
+): Promise<string> {
   const created = await migrateCreate(BASE, name, true);
   expect(created.refused, created.said).toBe(false);
   const file = fileOf(name);
   const path = join(dir, "migrations", file);
   const content = readFileSync(path, "utf-8");
-  writeFileSync(path, content.replace("-- UP\n", `-- UP\n${up}\n`));
+  const written = content.replace("-- UP\n", `-- UP\n${up}\n`);
+  writeFileSync(
+    path,
+    down === undefined
+      ? written
+      : written.replace("-- DOWN\n", `-- DOWN\n${down}\n`)
+  );
   return file;
 }
 
@@ -534,6 +546,46 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(JSON.stringify(recorded.document.errors[0])).toContain(both);
       expect(sqlFiles()).toEqual(merged);
+    }, 120_000);
+
+    it("rolled back alone, the record leaves registered what the hand-written migration made; that one rolled back takes it away", async () => {
+      const file = await handWritten(
+        "add_summary",
+        `ALTER TABLE ${POSTS_TABLE} ADD COLUMN summary ${textType};`,
+        `ALTER TABLE ${POSTS_TABLE} DROP COLUMN summary;`
+      );
+      const config = postsWith(["summary"]);
+      const recorded = await snapshot(config, ["--yes"]);
+      expect(recorded.code, JSON.stringify(recorded.document)).toBe(0);
+      const applied = await migrate(config);
+      expect(applied.refused, applied.said).toBe(false);
+      const registered = async () => {
+        const [row] = await instance!.adapter.executeQuery<{ fields: unknown }>(
+          `SELECT fields FROM dynamic_collections WHERE slug = '${POSTS}'`
+        );
+        return (parsedValue(row.fields) as { name: string }[]).map(
+          each => each.name
+        );
+      };
+      const back = async () => {
+        const ended = await command(config, context =>
+          runMigrateDown({ cwd: dir, acceptDataLoss: true }, context)
+        );
+        expect(ended.refused, ended.said).toBe(false);
+      };
+      expect(await registered()).toContain("summary");
+
+      await back();
+      // The hand-written migration is still applied, and its column is there.
+      expect(await registered()).toContain("summary");
+
+      await back();
+      expect(await registered()).not.toContain("summary");
+
+      const again = await migrate(config);
+      expect(again.refused, again.said).toBe(false);
+      expect(again.said).toContain(file);
+      expect(await registered()).toContain("summary");
     }, 120_000);
 
     it("records with no DATABASE_URL set", async () => {
