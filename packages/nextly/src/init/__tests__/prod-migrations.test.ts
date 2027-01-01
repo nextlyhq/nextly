@@ -458,6 +458,7 @@ describe("runProdMigrationsIfEnabled", () => {
         parent: "20261020_120000_add_posts",
         migrations,
         members: migrations,
+        branches: migrations.map(migration => [migration]),
         newest: [migrations[1]],
         overlap: [],
         blank: false,

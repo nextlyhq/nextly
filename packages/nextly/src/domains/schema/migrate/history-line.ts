@@ -26,6 +26,7 @@ import { resolve } from "node:path";
 
 import type { MigrationGroup } from "../../../cli/utils/migration-discovery";
 import { NextlyError } from "../../../errors/nextly-error";
+import { LOCALIZATION_INTENT_HEADER } from "../../i18n/migration/migration-intent";
 import { recordedSnapshotNames } from "../migrate-create/snapshot-io";
 
 import { overlapOf } from "./branch-overlap";
@@ -55,6 +56,11 @@ export interface UnrecordedMerge {
   /** Every migration of every branch, in file order. */
   members: string[];
   /**
+   * Every file of each branch, by base name, in file order: its migrations, and the translation
+   * files written in the same run as one of them, which have no snapshot.
+   */
+  branches: string[][];
+  /**
    * The branch that holds the folder's newest snapshot, the one `nextly
    * migrate:create` writes from: what the others were written without.
    */
@@ -67,6 +73,11 @@ export interface UnrecordedMerge {
    * the one a branch was written from is no longer in the folder.
    */
   overlap: string[] | undefined;
+  /**
+   * The migration the branches were written from, where its snapshot records no tables, as a
+   * project template's does not: nothing then says whether they change the same thing.
+   */
+  unread?: string;
   /** Whether a blank migration, written by hand, is among them. */
   blank: boolean;
 }
@@ -529,6 +540,54 @@ function branchOf(line: Line, head: string, heads: readonly string[]) {
     .sort();
 }
 
+/** The moment a migration is named for, in milliseconds, or undefined where its name holds none. */
+function momentOf(base: string): number | undefined {
+  const parts = /^(\d{4})(\d\d)(\d\d)_(\d\d)(\d\d)(\d\d)_(\d{3})_/.exec(base);
+  if (parts === null) return undefined;
+  const [year, month, day, hour, minute, second, ms] = parts
+    .slice(1)
+    .map(Number);
+  return Date.UTC(year, month - 1, day, hour, minute, second, ms);
+}
+
+/**
+ * The translation files written in the same run as each of `members`, by it. They have no snapshot
+ * to say so: a run names its files one millisecond apart, around the migration itself.
+ */
+async function translationFilesBeside(
+  migrationsDir: string,
+  members: readonly string[]
+): Promise<Map<string, string[]>> {
+  const at = new Map<number, string>();
+  for (const base of groupMigrationFiles(
+    await sqlFilesIn(migrationsDir)
+  ).keys()) {
+    const moment = momentOf(base);
+    if (moment !== undefined && !members.includes(base)) at.set(moment, base);
+  }
+  const beside = new Map<string, string[]>();
+  for (const member of members) {
+    const moment = momentOf(member);
+    if (moment === undefined) continue;
+    const files: string[] = [];
+    for (const step of [-1, 1]) {
+      for (let next = moment + step; at.has(next); next += step) {
+        const base = at.get(next) ?? "";
+        const texts = await textsOfMigrations(migrationsDir, new Set([base]));
+        const says = (texts.get(base) ?? []).some(text =>
+          headerLinesOf(text).some(line =>
+            line.startsWith(LOCALIZATION_INTENT_HEADER)
+          )
+        );
+        if (!says) break;
+        files.push(base);
+      }
+    }
+    beside.set(member, files);
+  }
+  return beside;
+}
+
 /**
  * The merge the folder's history does not record, or none: the branches
  * written without each other, where more than one migration is accounted
@@ -551,6 +610,7 @@ export async function unrecordedMerges(
   // from, whichever branch end sorts last.
   const inMerge = line.placed.filter(each => members.includes(each.base));
   const blank = inMerge.some(each => each.blank === true);
+  const besides = await translationFilesBeside(migrationsDir, members);
   const latest =
     inMerge.findLast(each => each.blank !== true) ?? inMerge.at(-1);
   return [
@@ -558,17 +618,22 @@ export async function unrecordedMerges(
       parent,
       migrations: [...starts].sort(),
       members,
+      branches: branches
+        .map(branch =>
+          branch.flatMap(base => [base, ...(besides.get(base) ?? [])]).sort()
+        )
+        .sort(([a], [b]) => compareMigrationBaseNames(a, b)),
       newest:
         branches.find(branch => branch.includes(latest?.base ?? "")) ?? [],
       // Read from snapshots, so only where every branch has one.
-      overlap: blank
-        ? undefined
+      ...(blank
+        ? { overlap: undefined }
         : await overlapOf({
             line,
             heads,
             members,
             textsOf: bases => textsOfMigrations(migrationsDir, bases),
-          }),
+          })),
       blank,
     },
   ];
@@ -646,7 +711,29 @@ function mergeLines(
         `${done.length === 1 ? "its" : "their"} changes, so ${one ? "it was" : "they were"} not applied.`
       : "Each was written without the others' changes, so none of them was applied: " +
         "nothing yet records them together.";
-  return { what: whatOf(merge), why, next: nextFor(merge, done, pending) };
+  return { what: whatOf(merge), why, next: nextFor(merge, applied) };
+}
+
+/** The files to delete so that one branch is left: each of them, where a branch has several. */
+function whichToDelete(
+  merge: UnrecordedMerge,
+  applied: ReadonlySet<string> | undefined
+): string {
+  const { branches, members } = merge;
+  const two = branches.length === 2;
+  if (members.some(base => applied?.has(base) === true)) {
+    const left = branches.flat().filter(base => applied?.has(base) !== true);
+    return `${listed(left.sort().map(file))}, with ${left.length === 1 ? "its snapshot" : "their snapshots"}`;
+  }
+  if (branches.every(branch => branch.length === 1)) {
+    return two
+      ? "one of them, with its snapshot"
+      : "all but one of them, with their snapshots";
+  }
+  const each = branches.map(branch => listed(branch.map(file))).join("; or ");
+  return two
+    ? `every file of one branch, with its snapshots (${each})`
+    : `every file of all branches but one, with their snapshots (${each})`;
 }
 
 /**
@@ -658,8 +745,7 @@ function mergeLines(
  */
 function nextFor(
   merge: UnrecordedMerge,
-  done: readonly string[],
-  pending: readonly string[]
+  applied: ReadonlySet<string> | undefined
 ): string {
   const record = merge.blank
     ? "Run `nextly migrate:create --blank --name record_merge` to record that they apply in this order"
@@ -667,12 +753,13 @@ function nextFor(
   const again =
     "then run `nextly migrate:create` again so its change is written after the other";
   const two = merge.migrations.length === 2;
-  const which =
-    done.length > 0
-      ? `${listed(pending.map(file))}, with ${pending.length === 1 ? "its snapshot" : "their snapshots"}`
-      : two
-        ? "one of them, with its snapshot"
-        : "all but one of them, with their snapshots";
+  const which = whichToDelete(merge, applied);
+  if (merge.unread !== undefined) {
+    return (
+      `The snapshot of ${file(merge.unread)} records no tables, as a project template's does not, ` +
+      `so nothing says whether they change the same thing: delete ${which}, ${again}.`
+    );
+  }
   if (merge.overlap === undefined) {
     return `${record}; if they change the same thing, delete ${which}, instead, ${again}.`;
   }
@@ -739,14 +826,18 @@ export async function refuseForkedHistory(
  * Refuses, for `nextly migrate:create`, a merge it cannot record: branches
  * that change the same thing, where a migration written after both would
  * stand on two that cannot be applied one after the other. Branches that
- * change different things are not refused: the run records them.
+ * change different things are not refused: the run records them. Those of
+ * which nothing says what they change, since what they were written from
+ * records no tables, are.
  */
 export async function refuseUnrecordableMerge(
   migrationsDir: string
 ): Promise<void> {
   const merges = await unrecordedMerges(migrationsDir);
   const refusal = forkedHistoryError(
-    merges.filter(merge => (merge.overlap ?? []).length > 0)
+    merges.filter(
+      merge => (merge.overlap ?? []).length > 0 || merge.unread !== undefined
+    )
   );
   if (refusal !== undefined) throw refusal;
 }

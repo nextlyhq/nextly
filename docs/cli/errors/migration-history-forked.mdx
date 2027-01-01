@@ -24,7 +24,7 @@ A production start that runs migrations stops here too: it logs the files and th
 
 - **The branches change different things** (the message says to record the merge): run `nextly migrate:create --name record_merge`. It writes a migration after both that records the merged state, and the history is one line again. It holds only what the merged configuration adds to both branches, so it is often empty, and its header says `-- Records the merge.` Commit it even when it is empty, then run `nextly migrate`.
 - **Blank migrations** (the message says to record that they apply in this order): run `nextly migrate:create --blank --name record_merge`, which writes a blank migration after them that names both; or delete one where they do the same thing. Their SQL is yours, so nothing compares what they change.
-- **The branches change the same thing** (the message names the table or column both change; see [what counts as the same thing](#what-counts-as-the-same-thing)): they cannot both stay, since each was written against it as it stood before the other, and `nextly migrate:create` refuses to record them. Delete one of them with its snapshot in `meta/`, the one not applied where one is, and run `nextly migrate:create` again: it writes that change after the other.
+- **The branches change the same thing** (the message names the table or column both change; see [what counts as the same thing](#what-counts-as-the-same-thing)): they cannot both stay, since each was written against it as it stood before the other, and `nextly migrate:create` refuses to record them. Delete one branch with its snapshots in `meta/`, the one not applied where one is, and run `nextly migrate:create` again: it writes that change after the other.
 - **The merged configuration no longer has one branch's change:** both migrations stay in the folder and both run, so the recorded migration removes that change after them. Dropping a table or a column deletes data, so `nextly migrate:create` asks for consent first (`--accept-data-loss`).
 - **Nothing to record beside a blank migration:** nothing says what a blank migration changes, so where the configuration is already what the newest snapshot records, `nextly migrate:create` writes nothing and names the migrations written without it. Delete one that repeats a change; otherwise record the order with `nextly migrate:create --blank --name record_merge`.
 - In CI, `nextly migrate:check` fails until the merge is recorded, so a merge that needs one is caught on the pull request.
@@ -39,7 +39,9 @@ Each branch is compared with what both had before it, whichever migration each w
 - on SQLite, a table one branch makes again and the other changes in any way. SQLite changes whether a column may be empty, or its type, by making the table again as that branch knew it, so the other branch's column would be lost with the old table;
 - a field group one branch adds under its earlier `comp_` name while the other moves every field group to its current name.
 
-`nextly migrate:create` refuses to record any of these, in either file order, and names the first migration of each branch.
+`nextly migrate:create` refuses to record any of these, in either file order. It names every file of a branch that has more than one, the `_localization_` files written in the same run included: delete them all, since a file left behind was written after one that is gone.
+
+A project made from a template starts from a snapshot that lists collections and no tables. Where two branches are both written straight from that first migration, nothing says whether they change the same thing, so the merge is refused and the message says why. Branches written from any later migration are compared as above.
 
 ### A record written by an earlier release
 

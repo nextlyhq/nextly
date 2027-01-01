@@ -238,6 +238,10 @@ export const MIGRATION_CASES = {
           parent: "20261020_120000_add_posts",
           migrations: ["20261021_090000_add_tags", "20261021_090500_add_price"],
           members: ["20261021_090000_add_tags", "20261021_090500_add_price"],
+          branches: [
+            ["20261021_090000_add_tags"],
+            ["20261021_090500_add_price"],
+          ],
           newest: ["20261021_090500_add_price"],
           overlap: [],
           blank: false,

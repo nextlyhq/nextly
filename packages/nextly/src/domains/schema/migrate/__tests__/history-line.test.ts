@@ -114,6 +114,7 @@ describe("the merges a migration history does not record", () => {
         parent: "0001_a",
         migrations: ["0002_b", "0003_c"],
         members: ["0002_b", "0003_c"],
+        branches: [["0002_b"], ["0003_c"]],
         newest: ["0003_c"],
         overlap: [],
         blank: false,
@@ -151,6 +152,7 @@ describe("the merges a migration history does not record", () => {
         parent: "0001_p",
         migrations: ["0002_a", "0003_b"],
         members: ["0002_a", "0003_b", "0004_c"],
+        branches: [["0002_a"], ["0003_b", "0004_c"]],
         newest: ["0003_b", "0004_c"],
         overlap: [],
         blank: false,
@@ -329,6 +331,96 @@ describe("the merges a migration history does not record", () => {
 
     migration("0005_d", "0003_b", undefined, ["0002_a"], posts("a", "b", "c"));
     expect((await unrecordedMerges(dir))[0].overlap).toEqual(["dc_posts.c"]);
+  });
+
+  it("finds a change both make to a table only one of two earlier branches had", async () => {
+    const base = { dc_tags: ["id"] };
+    migration("0001_p", null, undefined, [], base);
+    const posts = (...columns: string[]) => ({
+      dc_tags: ["id", "label"],
+      dc_posts: ["id", ...columns],
+    });
+    migration("0002_a", "0001_p", undefined, [], { ...base, dc_posts: ["id"] });
+    migration("0003_b", "0001_p", undefined, [], { dc_tags: ["id", "label"] });
+    migration("0004_c", "0003_b", undefined, ["0002_a"], posts("color"));
+    migration("0005_d", "0003_b", undefined, ["0002_a"], posts("color"));
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([
+      "dc_posts.color",
+    ]);
+
+    migration("0005_d", "0003_b", undefined, ["0002_a"], posts("size"));
+    expect((await unrecordedMerges(dir))[0].overlap).toEqual([]);
+  });
+
+  it("names every file of a branch to delete, the translation files written with it among them", async () => {
+    const posts = (...columns: string[]) => ({ dc_posts: ["id", ...columns] });
+    const at = (seconds: string, name: string) =>
+      `20270101_1000${seconds}_${name}`;
+    const base = at("00_000", "base");
+    migration(base, null, undefined, [], posts());
+    const [first, second] = [at("01_000", "color"), at("02_000", "shade")];
+    migration(first, base, undefined, [], posts("color"));
+    migration(second, first, undefined, [], posts("color", "shade"));
+    const other = at("03_000", "color_too");
+    migration(other, base, undefined, [], posts("color"));
+    const translations = [
+      at("02_999", "shared_localization_posts"),
+      at("03_001", "adds_localization_posts"),
+      at("03_002", "unique_localization_posts"),
+    ];
+    for (const name of translations) {
+      writeFileSync(
+        join(dir, `${name}.sql`),
+        `-- Migration: ${name}\n-- Localization: {"version":1}\n\n-- UP\n`
+      );
+    }
+    // By hand, or of another run: no part of the branch.
+    writeFileSync(join(dir, `${at("03_003", "by_hand")}.sql`), "-- UP\n");
+    writeFileSync(
+      join(dir, `${at("05_000", "adds_localization_tags")}.sql`),
+      '-- Localization: {"version":1}\n-- UP\n'
+    );
+
+    const merges = await unrecordedMerges(dir);
+
+    const ofOther = `${translations[0]}.sql, ${other}.sql, ${translations[1]}.sql and ${translations[2]}.sql`;
+    expect(forkedHistoryError(merges)?.publicMessage).toContain(
+      "They both change dc_posts.color, so they cannot both stay: " +
+        `delete every file of one branch, with its snapshots (${first}.sql and ${second}.sql; or ${ofOther}), then run`
+    );
+    // Applied on one side, the other is the one to delete, whole.
+    expect(
+      forkedHistoryError(merges, new Set([base, first, second]))?.publicMessage
+    ).toContain(`delete ${ofOther}, with their snapshots, then run`);
+  });
+
+  // A template's snapshot lists its collections and not its tables.
+  it("says that nothing tells what branches change where their parent records no tables, and refuses", async () => {
+    migration("0000_template", "none");
+    writeFileSync(
+      join(dir, "meta", "0000_template.snapshot.json"),
+      JSON.stringify({ collections: [{ slug: "posts" }], singles: [] })
+    );
+    const both = { dc_posts: ["id"], dc_tags: ["id"] };
+    migration("0001_a", "0000_template", undefined, [], {
+      ...both,
+      dc_posts: ["id", "size"],
+    });
+    migration("0002_b", "0000_template", undefined, [], {
+      ...both,
+      dc_tags: ["id", "rank"],
+    });
+
+    const said = await refuseUnrecordableMerge(dir).then(
+      () => "recorded",
+      (error: NextlyError) => error.publicMessage
+    );
+
+    expect(said).toContain(
+      "The snapshot of 0000_template.sql records no tables, as a project template's does not, " +
+        "so nothing says whether they change the same thing: delete one of them, with its snapshot, then run"
+    );
+    expect(said).not.toContain("both change");
   });
 
   it("names a table one branch's file makes again, as SQLite changes a column, where the other changes it", async () => {
@@ -729,6 +821,7 @@ describe("the refusal of a merge nothing records", () => {
     parent: "0001_a",
     migrations: ["0002_b", "0003_c"],
     members: ["0002_b", "0003_c"],
+    branches: [["0002_b"], ["0003_c"]],
     newest: ["0003_c"],
     overlap: [] as string[] | undefined,
     blank: false,
@@ -761,6 +854,7 @@ describe("the refusal of a merge nothing records", () => {
           ...merge,
           migrations: ["0002_b", "0003_c", "0004_d"],
           members: ["0002_b", "0003_c", "0004_d"],
+          branches: [["0002_b"], ["0003_c"], ["0004_d"]],
           overlap: ["dc_posts.x"],
         },
       ])?.publicMessage
@@ -800,7 +894,13 @@ describe("the refusal of a merge nothing records", () => {
 
   it("refuses while a later migration of a branch is not applied, though each first one is", () => {
     const refusal = forkedHistoryError(
-      [{ ...merge, members: ["0002_b", "0003_c", "0004_d"] }],
+      [
+        {
+          ...merge,
+          members: ["0002_b", "0003_c", "0004_d"],
+          branches: [["0002_b"], ["0003_c", "0004_d"]],
+        },
+      ],
       new Set(["0002_b", "0003_c"])
     );
 

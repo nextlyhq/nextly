@@ -99,11 +99,17 @@ interface Compared {
   tables: SnapshotTables;
   /** Whether it says its field groups are on their current names. */
   onCurrentNames: boolean;
+  /** Whether it records tables at all: a project template's lists its collections alone. */
+  recordsTables: boolean;
 }
 
 /** The snapshot at `path` as branches are compared, with no table where it cannot be read as one. */
 async function comparedAt(path: string | undefined): Promise<Compared> {
-  const nothing: Compared = { tables: new Map(), onCurrentNames: false };
+  const nothing: Compared = {
+    tables: new Map(),
+    onCurrentNames: false,
+    recordsTables: false,
+  };
   if (path === undefined) return nothing;
   try {
     const { snapshot, fieldGroupStorage } = JSON.parse(
@@ -112,6 +118,9 @@ async function comparedAt(path: string | undefined): Promise<Compared> {
     return {
       tables: tablesIn(snapshot),
       onCurrentNames: fieldGroupStorage === "current",
+      recordsTables: Array.isArray(
+        (snapshot as { tables?: unknown } | undefined)?.tables
+      ),
     };
   } catch {
     return nothing;
@@ -130,19 +139,33 @@ interface Side {
  * that were not written with each other: a change of theirs is then what differs from each.
  */
 function changesOf({ from, end, rebuilt }: Side): Set<string> {
-  const [first, ...others] = from.map(each =>
-    changedBetween(each.tables, end.tables)
-  );
-  const changed = new Set(
-    first === undefined
+  const changed =
+    from.length === 0
       ? changedBetween(new Map(), end.tables)
-      : [...first].filter(name => others.every(other => other.has(name)))
-  );
+      : from
+          .map(each => changedBetween(each.tables, end.tables))
+          .reduce(changedInBoth);
   // Made again as the branch knew it, so whatever another branch changed in it is lost.
   for (const name of end.tables.keys()) {
     if (rebuilt.has(name.toLowerCase())) changed.add(name);
   }
   return changed;
+}
+
+/** The table of `element`, a `table` or a `table.column`: a table's name holds no dot. */
+const tableOf = (element: string) => element.split(".", 1)[0];
+
+/**
+ * What both `one` and `other` name. A table one of them has whole, since it was not there before,
+ * holds each of its columns: where the other names a column of it, the column is what both name.
+ */
+function changedInBoth(
+  one: ReadonlySet<string>,
+  other: ReadonlySet<string>
+): Set<string> {
+  const within = (names: ReadonlySet<string>, by: ReadonlySet<string>) =>
+    [...names].filter(name => by.has(name) || by.has(tableOf(name)));
+  return new Set([...within(one, other), ...within(other, one)]);
 }
 
 /** The field-group tables the branch adds under their legacy names. */
@@ -166,9 +189,9 @@ function sharedChanges(one: Side, other: Side): string[] {
   const changes = [changesOf(one), changesOf(other)] as const;
   for (const [mine, theirs] of [changes, [changes[1], changes[0]]] as const) {
     for (const element of mine) {
-      // `table.column`: the table's name holds no dot.
-      const [table] = element.split(".", 1);
-      shared.push(...[element, table].filter(name => theirs.has(name)));
+      shared.push(
+        ...[element, tableOf(element)].filter(name => theirs.has(name))
+      );
     }
   }
   for (const [mover, adder] of [
@@ -202,7 +225,8 @@ interface PlacedMigration {
  * What more than one of the branches ending at `heads` changes, each two of them compared from
  * what both have. `members` is every migration of the branches, and `textsOf` reads migrations'
  * files. Undefined where a branch was written from a migration that is no longer in the folder:
- * nothing then says what it changed.
+ * nothing then says what it changed. Nor does anything where what they were written from records
+ * no tables (`unread`, that migration).
  */
 export async function overlapOf(args: {
   line: {
@@ -212,12 +236,12 @@ export async function overlapOf(args: {
   heads: readonly string[];
   members: readonly string[];
   textsOf: (bases: ReadonlySet<string>) => Promise<Map<string, string[]>>;
-}): Promise<string[] | undefined> {
+}): Promise<{ overlap: string[] | undefined; unread?: string }> {
   const { line, heads, members } = args;
   const placed = new Map(line.placed.map(each => [each.base, each]));
   const writtenFrom = members.map(member => placed.get(member)?.parent);
   if (writtenFrom.some(from => typeof from === "string" && !placed.has(from))) {
-    return undefined;
+    return { overlap: undefined };
   }
   const read = new Map<string, Promise<Compared>>();
   const comparedOf = (base: string): Promise<Compared> => {
@@ -238,11 +262,12 @@ export async function overlapOf(args: {
       const shared = [...ones].filter(
         base => others.has(base) && placed.get(base)?.snapshot !== undefined
       );
-      const from = await Promise.all(
-        shared
-          .filter(base => !shared.some(each => line.known(each).has(base)))
-          .map(comparedOf)
+      const starts = shared.filter(
+        base => !shared.some(each => line.known(each).has(base))
       );
+      const from = await Promise.all(starts.map(comparedOf));
+      const unread = starts.find((_, index) => !from[index].recordsTables);
+      if (unread !== undefined) return { overlap: undefined, unread };
       const sideOf = async (
         head: string,
         own: ReadonlySet<string>,
@@ -263,5 +288,5 @@ export async function overlapOf(args: {
       for (const name of found) overlap.add(name);
     }
   }
-  return [...overlap].sort();
+  return { overlap: [...overlap].sort() };
 }
