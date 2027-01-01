@@ -16,6 +16,11 @@
  *   pass a check on the answer alone, so the Single's table is counted after
  *   the read, and after a second one.
  *
+ * And two things that are easy to take for more than they are: the lifecycle
+ * states a read names are no permission check, so unpublished content is given
+ * to anyone who may read the Single and only a call naming nobody is bounded; and a
+ * Single that keeps drafts and was never written to has no published defaults.
+ *
  * And the Singles list carrying a schema marker that moves when a field is
  * added, made by the same function a collection's record's is.
  *
@@ -33,6 +38,7 @@ import { calculateSchemaHash } from "../../domains/schema/services/schema-hash";
 import type { HookHandler } from "../../hooks/types";
 import { definePlugin } from "../../plugins";
 import type { AuthUserId } from "../../types/auth";
+import type { PluginDefinition } from "../plugin-context";
 import type { PluginSinglesService } from "../plugin-singles";
 import type { ServiceOpts } from "../service-opts";
 import {
@@ -48,12 +54,16 @@ const STAFF = "staff_notice";
 const HOURS = "opening_hours";
 /** Readable by anyone, and never written to. */
 const EMPTY = "empty_banner";
+/** Keeping drafts, readable by anyone, written and never published. */
+const PLANNED = "planned_hours";
+/** Keeping drafts, readable by anyone, and never written to. */
+const BLANK = "blank_notice";
 /** Its fields change during the test, for the schema marker. */
 const MARKED = "marked_banner";
 
-/** Holds the read of STAFF and HOURS. */
+/** Holds the read of every Single here but MARKED, and no update. */
 const READER = "single-reader";
-/** Holds the read of HOURS and its update, so may see its draft. */
+/** Holds the read of HOURS and PLANNED and their update, so may see a draft. */
 const EDITOR = "single-editor";
 /** Holds the read of another Single only, never STAFF's. */
 const OUTSIDER = "single-outsider";
@@ -62,6 +72,27 @@ const asPerson = (id: string): ServiceOpts => ({
   as: "user",
   user: { id: id as AuthUserId, email: `${id}@example.test` },
 });
+
+/** A plugin whose own people are signed in to the site, never to the admin. */
+const CUSTOMER = "members:customer";
+const members = {
+  name: "members",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: {
+    principals: [
+      {
+        name: "customer",
+        attributes: {},
+        resolve: async () => null,
+        lookup: async (id: string) => ({ id, attributes: {} }),
+      },
+    ],
+  },
+} as unknown as PluginDefinition;
+
+/** How a read refuses a Single it will not say exists. */
+const NOT_FOUND = { statusCode: 404 };
 
 describe.each(getConfiguredTestDialects())(
   "a plugin reading a Single's content (%s)",
@@ -90,14 +121,17 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         dialect,
         seedPublic: true,
-        plugins: [probe],
+        plugins: [probe, members],
         localization: { locales: ["en", "fr"], defaultLocale: "en" },
         singles: [
           defineSingle({
             slug: STAFF,
             access: { read: ({ user }) => !!user },
             hooks: { afterRead: [afterRead] },
-            fields: [text({ name: "notice" })],
+            fields: [
+              text({ name: "notice" }),
+              text({ name: "internal", access: { read: () => false } }),
+            ],
           }),
           defineSingle({
             slug: HOURS,
@@ -113,20 +147,45 @@ describe.each(getConfiguredTestDialects())(
             fields: [text({ name: "headline", defaultValue: "Welcome" })],
           }),
           defineSingle({
+            slug: PLANNED,
+            status: true,
+            versions: { drafts: true },
+            access: { read: () => true },
+            fields: [text({ name: "hours" })],
+          }),
+          defineSingle({
+            slug: BLANK,
+            status: true,
+            versions: { drafts: true },
+            access: { read: () => true },
+            fields: [text({ name: "headline", defaultValue: "Soon" })],
+          }),
+          defineSingle({
             slug: MARKED,
             fields: [text({ name: "headline" })],
           }),
         ],
       });
-      await grantPublic(t, [`read-${HOURS}`, `read-${EMPTY}`]);
-      await userWhoMay(t, READER, "read", [STAFF, HOURS]);
-      await userWhoMay(t, EDITOR, "read", [HOURS]);
-      await grantTo(t, EDITOR, "update", [HOURS]);
+      await grantPublic(
+        t,
+        [HOURS, EMPTY, PLANNED, BLANK].map(slug => `read-${slug}`)
+      );
+      await userWhoMay(t, READER, "read", [STAFF, HOURS, PLANNED, BLANK]);
+      await userWhoMay(t, EDITOR, "read", [HOURS, PLANNED]);
+      await grantTo(t, EDITOR, "update", [HOURS, PLANNED]);
       await userWhoMay(t, OUTSIDER, "read", [MARKED]);
 
       await t.nextly.updateSingle({
         slug: STAFF,
-        data: { notice: "Staff meeting at nine", _overwrite: true },
+        data: {
+          notice: "Staff meeting at nine",
+          internal: "Room 4",
+          _overwrite: true,
+        },
+      });
+      await t.nextly.updateSingle({
+        slug: PLANNED,
+        data: { hours: "Open at night", status: "draft", _overwrite: true },
       });
       // Published in both languages, then a change waits as a draft.
       for (const [locale, hours] of [
@@ -214,6 +273,82 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("withholds a field its rule keeps from a person, and gives it to the system, which no field rule judges", async () => {
+      const asReader = await singles.get(STAFF, undefined, asPerson(READER));
+      const asSystem = await singles.get(STAFF, undefined, { as: "system" });
+
+      expect(asReader).not.toHaveProperty("internal");
+      expect(asSystem.internal).toBe("Room 4");
+    });
+
+    describe("the lifecycle states a read names, on a Single never published", () => {
+      /** One of the site's own customers, signed in through a plugin. */
+      async function asCustomer(): Promise<ServiceOpts> {
+        const principal = await t.nextly.principals.byId(CUSTOMER, "c1");
+        expect(principal, "the plugin's person was not made").not.toBeNull();
+        return { principal: principal! };
+      }
+
+      it("naming none, is not found by a visitor, a person or a customer", async () => {
+        const customer = await asCustomer();
+
+        await expect(singles.get(PLANNED)).rejects.toMatchObject(NOT_FOUND);
+        await expect(
+          singles.get(PLANNED, undefined, asPerson(READER))
+        ).rejects.toMatchObject(NOT_FOUND);
+        await expect(
+          singles.get(PLANNED, undefined, customer)
+        ).rejects.toMatchObject(NOT_FOUND);
+      });
+
+      it.each(["all", "draft"] as const)(
+        'naming "%s", is answered to a person who may only read it',
+        async status => {
+          const document = await singles.get(
+            PLANNED,
+            { status },
+            asPerson(READER)
+          );
+
+          expect(document.hours).toBe("Open at night");
+        }
+      );
+
+      it.each(["all", "draft"] as const)(
+        'naming "%s", is answered to a customer signed in through a plugin',
+        async status => {
+          const document = await singles.get(
+            PLANNED,
+            { status },
+            await asCustomer()
+          );
+
+          expect(document.hours).toBe("Open at night");
+        }
+      );
+
+      it.each(["all", "draft"] as const)(
+        'naming "%s", is not found by a visitor',
+        async status => {
+          await expect(singles.get(PLANNED, { status })).rejects.toMatchObject(
+            NOT_FOUND
+          );
+        }
+      );
+
+      it("asking for the draft alone, is not found by an editor, who reads it by naming every state too", async () => {
+        const editor = asPerson(EDITOR);
+
+        await expect(
+          singles.get(PLANNED, { draft: true }, editor)
+        ).rejects.toMatchObject(NOT_FOUND);
+        expect(
+          (await singles.get(PLANNED, { draft: true, status: "all" }, editor))
+            .hours
+        ).toBe("Open at night");
+      });
+    });
+
     describe("a translated Single with a draft", () => {
       it("answers the language the plugin names", async () => {
         const french = await singles.get(HOURS, undefined, { locale: "fr" });
@@ -232,6 +367,16 @@ describe.each(getConfiguredTestDialects())(
         const document = await singles.get(
           HOURS,
           { draft: true },
+          asPerson(READER)
+        );
+
+        expect(document.hours).toBe("Open 9 to 5");
+      });
+
+      it("answers a reader who names every state the published content, never the waiting draft", async () => {
+        const document = await singles.get(
+          HOURS,
+          { draft: true, status: "all" },
           asPerson(READER)
         );
 
@@ -262,8 +407,34 @@ describe.each(getConfiguredTestDialects())(
         expect(asSystem.headline).toBe("Welcome");
         expect(await stored(EMPTY)).toBe(0);
         // Read again: a first read that created the row would show here.
-        await singles.get(EMPTY);
+        const again = await singles.get(EMPTY);
         expect(await stored(EMPTY)).toBe(0);
+        // Nothing holds its id: each read makes another.
+        expect(again.id).not.toBe(asVisitor.id);
+      });
+
+      it("is not found where it keeps drafts, by a visitor whatever they name and by a person who names no state", async () => {
+        await expect(singles.get(BLANK)).rejects.toMatchObject(NOT_FOUND);
+        await expect(
+          singles.get(BLANK, { status: "all" })
+        ).rejects.toMatchObject(NOT_FOUND);
+        await expect(
+          singles.get(BLANK, undefined, asPerson(READER))
+        ).rejects.toMatchObject(NOT_FOUND);
+        expect(await stored(BLANK)).toBe(0);
+      });
+
+      it("answers its defaults where it keeps drafts, to the system and to a person who names every state", async () => {
+        const asSystem = await singles.get(BLANK, undefined, { as: "system" });
+        const asReader = await singles.get(
+          BLANK,
+          { status: "all" },
+          asPerson(READER)
+        );
+
+        expect(asSystem).toMatchObject({ headline: "Soon", status: "draft" });
+        expect(asReader.headline).toBe("Soon");
+        expect(await stored(BLANK)).toBe(0);
       });
     });
 
