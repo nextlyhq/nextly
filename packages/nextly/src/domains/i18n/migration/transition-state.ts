@@ -212,6 +212,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * avoid.
  */
 function markerKey(kind: I18nTransitionKind, slug: string): string {
+  return `${KEY_PREFIX}.${kind}.${keySlug(slug)}`;
+}
+
+/** `slug` as a part of a key, refused where it is not an identifier or holds a dot. */
+function keySlug(slug: string): string {
   requireIdentifier(slug, "slug");
   if (slug.includes(".")) {
     throw NextlyError.internal({
@@ -221,7 +226,7 @@ function markerKey(kind: I18nTransitionKind, slug: string): string {
       },
     });
   }
-  return `${KEY_PREFIX}.${kind}.${slug}`;
+  return slug;
 }
 
 /**
@@ -681,4 +686,207 @@ export async function forgetI18nTransition(
   const { present } = await store.getEntry(key);
   if (present) await store.delete(key);
   return present;
+}
+
+/**
+ * The translated columns a reconcile has ADDED to a companion and not yet confirmed seeded, with
+ * the language their main-table values are in.
+ *
+ * The gap it covers: a reconcile adds its column and seeds it in two statements, and a process
+ * that dies between them leaves the column present and unseeded — which every later run reads as
+ * in step, so the default language's value is never copied and reads serve nothing while main
+ * still holds it. The columns are recorded BEFORE the add (MySQL commits DDL implicitly, so the
+ * pair cannot be made atomic), and cleared once their seed lands. At boot the pending columns
+ * re-run the guarded seed (`keepWritten`): a value written or deliberately cleared since is kept,
+ * and only what the interrupted copy still owed is filled.
+ *
+ * Beside the transition marker, not inside it: a pending column list is facts about columns, and
+ * an entity can owe one while its transition record says `seeded` — the copy finished, the
+ * reconcile that added a FURTHER column died before seeding it.
+ */
+export interface I18nSeedPending {
+  sourceLocale: string;
+  columns: readonly string[];
+  /**
+   * Set once the seed has run. A record without it is a copy still owed; with it, the copy is
+   * in place and the record is only waiting to be cleared — so a later deliberate `null` save
+   * must not be read as unfinished and re-copied from main.
+   */
+  seeded?: true;
+}
+
+/** The key for one entity's pending columns, beside the transition marker's key. */
+function seedPendingKey(kind: I18nTransitionKind, slug: string): string {
+  return `${KEY_PREFIX}.seedPending.${kind}.${keySlug(slug)}`;
+}
+
+/** Record `columns` as pending, joining what was already pending for the entity. */
+export async function recordI18nSeedPending(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string,
+  columns: readonly string[],
+  sourceLocale: string
+): Promise<void> {
+  if (columns.length === 0) return;
+  const key = seedPendingKey(kind, slug);
+  const entry = await store.getEntry<I18nSeedPending>(key);
+  const known =
+    entry.present && entry.value && isRecord(entry.value)
+      ? (entry.value as I18nSeedPending)
+      : null;
+  const merged = new Set([...(known?.columns ?? []), ...columns]);
+  await store.set(key, {
+    sourceLocale: known?.sourceLocale ?? sourceLocale,
+    columns: [...merged],
+  });
+}
+
+/**
+ * The entity's pending columns, or `undefined` when none are. A row that cannot be read is NOT
+ * treated as none: that would skip a seed that was owed, so it refuses instead — the same rule
+ * `readI18nTransitionState` keeps.
+ */
+export async function readI18nSeedPending(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string
+): Promise<I18nSeedPending | undefined> {
+  const entry = await store.getEntry<unknown>(seedPendingKey(kind, slug));
+  if (!entry.present || entry.value === null || entry.value === undefined) {
+    return undefined;
+  }
+  if (!isRecord(entry.value) || !Array.isArray(entry.value.columns)) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "unreadable seed-pending record",
+        kind,
+        slug,
+      },
+    });
+  }
+  return {
+    sourceLocale:
+      typeof entry.value.sourceLocale === "string"
+        ? entry.value.sourceLocale
+        : "",
+    columns: entry.value.columns.filter(
+      (c): c is string => typeof c === "string"
+    ),
+    ...(entry.value.seeded === true ? { seeded: true as const } : {}),
+  };
+}
+
+/**
+ * Mark the entity's pending columns as seeded: the copy has run, and only the clearing of the
+ * record is left. A crash between the two leaves a record that says the companion's default
+ * language's values are in place — which the next boot takes as done rather than re-copying.
+ */
+export async function markI18nSeedPendingSeeded(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string
+): Promise<void> {
+  const key = seedPendingKey(kind, slug);
+  const entry = await store.getEntry<I18nSeedPending>(key);
+  if (!entry.present || !entry.value || !isRecord(entry.value)) return;
+  const stored = entry.value as I18nSeedPending;
+  await store.set(key, {
+    sourceLocale: stored.sourceLocale,
+    columns: Array.isArray(stored.columns) ? stored.columns : [],
+    seeded: true,
+  });
+}
+
+/**
+ * The key for the columns an unattended reconcile copied from the entity's main table into its
+ * companion, kept while the main column still stands (`readI18nSeededFromMain`).
+ */
+function seededFromMainKey(kind: I18nTransitionKind, slug: string): string {
+  // The same rules as the pending record's key, which this sits beside.
+  return `${KEY_PREFIX}.seededFromMain.${kind}.${keySlug(slug)}`;
+}
+
+/**
+ * The columns of an entity whose default language's values an unattended reconcile copied from
+ * the main table into the companion, while that main column still stands beside it. The
+ * companion is authoritative for them from the copy on, a deliberate `null` saved since
+ * included: the move that later drops the main column must not copy it again, as its guarded
+ * copy cannot tell a cleared cell from an unfilled one and would bring the stale main value
+ * back. None where nothing is recorded; a row that cannot be read is refused rather than taken
+ * as none, as `readI18nSeedPending` refuses, since none would re-copy over cleared values.
+ */
+export async function readI18nSeededFromMain(
+  store: Pick<TransitionStateStore, "getEntry">,
+  kind: I18nTransitionKind,
+  slug: string
+): Promise<string[]> {
+  const entry = await store.getEntry<unknown>(seededFromMainKey(kind, slug));
+  if (!entry.present || entry.value === null || entry.value === undefined) {
+    return [];
+  }
+  if (!isRecord(entry.value) || !Array.isArray(entry.value.columns)) {
+    throw NextlyError.internal({
+      logContext: { reason: "unreadable seeded-from-main record", kind, slug },
+    });
+  }
+  return entry.value.columns.filter((c): c is string => typeof c === "string");
+}
+
+/** Record `columns` as copied from the main table (`readI18nSeededFromMain`), joining the rest. */
+export async function recordI18nSeededFromMain(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string,
+  columns: readonly string[]
+): Promise<void> {
+  if (columns.length === 0) return;
+  const known = await readI18nSeededFromMain(store, kind, slug);
+  const merged = new Set([...known, ...columns]);
+  if (merged.size === known.length) return;
+  await store.set(seededFromMainKey(kind, slug), { columns: [...merged] });
+}
+
+/**
+ * Take `columns` off the copied-from-main record (`readI18nSeededFromMain`): each one whose main
+ * column is gone, so nothing is left to copy again. The record is deleted when it names none.
+ */
+export async function forgetI18nSeededFromMain(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string,
+  columns: readonly string[]
+): Promise<void> {
+  if (columns.length === 0) return;
+  const known = await readI18nSeededFromMain(store, kind, slug);
+  const left = known.filter(c => !columns.includes(c));
+  if (left.length === known.length) return;
+  const key = seededFromMainKey(kind, slug);
+  if (left.length === 0) {
+    await store.delete(key);
+    return;
+  }
+  await store.set(key, { columns: left });
+}
+
+/** Take `columns` off the pending record, deleting it when nothing is pending any more. */
+export async function clearI18nSeedPending(
+  store: TransitionStateStore,
+  kind: I18nTransitionKind,
+  slug: string,
+  columns: readonly string[]
+): Promise<void> {
+  if (columns.length === 0) return;
+  const key = seedPendingKey(kind, slug);
+  const entry = await store.getEntry<I18nSeedPending>(key);
+  if (!entry.present || !entry.value || !isRecord(entry.value)) return;
+  const stored = entry.value as I18nSeedPending;
+  const left = (Array.isArray(stored.columns) ? stored.columns : []).filter(
+    (c): c is string => typeof c === "string" && !columns.includes(c)
+  );
+  if (left.length === 0) {
+    await store.delete(key);
+    return;
+  }
+  await store.set(key, { sourceLocale: stored.sourceLocale, columns: left });
 }

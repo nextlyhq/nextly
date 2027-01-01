@@ -1074,6 +1074,46 @@ describe.each(["sqlite", "postgresql", "mysql"] as const)(
   }
 );
 
+// A field that is narrowed and made shared in the same change cannot leave in one migration: the
+// copy into the narrower column can fail after the files before it have run, on a database that
+// checks the width. The refusal is asked of the fields a row holds — a group with no name's child
+// among them — so the narrowed child is named and sent down the two-step way like a top-level one.
+describe.each(["sqlite", "postgresql", "mysql"] as const)(
+  "migrate:create when a child of a group with no name is narrowed as it leaves translation (%s)",
+  dialect => {
+    const at = (maxLength: number, localized: boolean) =>
+      ({
+        slug: "docs",
+        tableName: "dc_docs",
+        localized: true,
+        fields: [
+          { name: "body", type: "text", localized: true },
+          {
+            type: "group",
+            fields: [
+              {
+                name: "subtitle",
+                type: "text",
+                localized,
+                options: { variant: "short" },
+                validation: { maxLength },
+              },
+            ],
+          },
+        ],
+      }) as MinimalConfigEntity;
+
+    it("refuses the change and names the two-step way", async () => {
+      const run = secondRun(dialect, at(20, false), { first: at(200, true) });
+
+      await expect(run).rejects.toThrow(/subtitle/);
+      await expect(run).rejects.toThrow(/changes how it is stored/);
+      // The two steps that work, instead of one migration whose copy can fail part-way.
+      await expect(run).rejects.toThrow(/run it again/);
+    });
+  }
+);
+
 function escape(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

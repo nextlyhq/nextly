@@ -4,7 +4,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  getColumnDescriptor,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
+import { uniquenessCanBeAnIndex } from "../../schema/services/index-name";
+import type { FieldDefinition } from "../../../schemas/dynamic-collections";
+import {
   _resetPerLanguageStorage,
+  mainTableFields,
   perLanguageStorageEnabled,
   publishesPerLanguage,
   setPerLanguageStorage,
@@ -141,5 +148,51 @@ describe("the per-language storage a production process runs", () => {
         "utf8"
       )
     ).not.toMatch(/process\.env/);
+  });
+});
+
+// The main table's fields leave out every translated one, inside a group with no name as beside
+// it: the translations table holds its column, so a check of the main table's columns, such as
+// the Builder save's refusal of a unique key MySQL cannot carry, never judges it there.
+describe("mainTableFields", () => {
+  const blurb = { name: "blurb", type: "textarea", unique: true };
+  const code = { name: "code", type: "text", localized: false, unique: true };
+  const laidOut = (...fields: object[]) => ({ type: "group", fields });
+  const entity = { localized: true };
+
+  it("leaves out a translated field inside a group with no name, keeping the layout", () => {
+    expect(
+      mainTableFields(entity, [code, laidOut(blurb)] as FieldDefinition[])
+    ).toEqual([code, laidOut()]);
+    expect(
+      mainTableFields(entity, [
+        laidOut(code, laidOut(blurb)),
+      ] as FieldDefinition[])
+    ).toEqual([laidOut(code, laidOut())]);
+  });
+
+  it("leaves no translated unique TEXT for MySQL's whole-column key, as beside the group", () => {
+    // The Builder save's refusal (`refuseUnenforceableUniques`): each unique field the row holds,
+    // judged by the MySQL column it has on the main table.
+    const refused = (fields: object[]) =>
+      fieldsStoredOnRow(mainTableFields(entity, fields as FieldDefinition[]))
+        .filter(field => field.unique === true && field.name !== undefined)
+        .filter(field => {
+          const column = getColumnDescriptor(field, "mysql", "collection");
+          return (
+            column !== null &&
+            !uniquenessCanBeAnIndex(column.dialectType, "mysql")
+          );
+        })
+        .map(field => field.name);
+
+    expect(refused([blurb])).toEqual([]);
+    expect(refused([laidOut(blurb)])).toEqual([]);
+    expect(refused([laidOut(laidOut(blurb))])).toEqual([]);
+    // The control: the same field shared is on the main table, and refused there.
+    expect(refused([{ ...blurb, localized: false }])).toEqual(["blurb"]);
+    expect(refused([laidOut({ ...blurb, localized: false })])).toEqual([
+      "blurb",
+    ]);
   });
 });

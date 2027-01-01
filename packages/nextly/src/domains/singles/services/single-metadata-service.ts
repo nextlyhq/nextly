@@ -2678,12 +2678,13 @@ export class SingleMetadataService {
     // The fields whose columns sit on the row (`fieldsStoredOnRow`): those inside a group with no
     // name are columns of this table, and every check and statement planned from these lists
     // reads them, so the group itself, which has no name to give a column, is read through here
-    // once. Which are translated is classified from the declared list, as the companion and the
-    // entry write classify it, so a field inside such a group stays on the row.
+    // once. Which are translated is classified over the same fields, as the companion is built
+    // (`localizedFieldRefs`): a translated field inside such a group has its column on the
+    // translations table, never on this one, so neither side of the diff names it.
     const omitLocalized = (fields: FieldDefinition[]): FieldDefinition[] => {
       const stored = fieldsStoredOnRow(fields);
       if (!omitLocalizedColumns) return stored;
-      const localizedNames = new Set(resolveLocalizedFieldNames(fields, true));
+      const localizedNames = new Set(resolveLocalizedFieldNames(stored, true));
       return stored.filter(f => !localizedNames.has(f.name));
     };
 
@@ -2777,6 +2778,9 @@ export class SingleMetadataService {
     const { moveValuesOfFieldsJoiningTranslation } = await import(
       "../../i18n/runtime/move-joining-values"
     );
+    const { resolveTransitionStore } = await import(
+      "../../i18n/migration/transition-recorder"
+    );
     return moveValuesOfFieldsJoiningTranslation(adapter, {
       slug: input.slug,
       tableName: input.existing.tableName,
@@ -2790,6 +2794,10 @@ export class SingleMetadataService {
       // The companion's own `_status`, before and after.
       wasStatus: input.layout?.wasPublishedPerLanguage ?? input.wasStatus,
       status: input.layout?.isPublishedPerLanguage ?? input.hasStatus,
+      // A column the boot already copied keeps the companion's values — a deliberate `null`
+      // included.
+      kind: "single",
+      transitionStore: await resolveTransitionStore(adapter),
     });
   }
 

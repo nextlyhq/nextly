@@ -243,7 +243,6 @@ import {
   leaveOutAbsentNested,
   withoutUntouchedNewInstances,
 } from "../../field-groups/untouched-new-instances";
-import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
@@ -7055,38 +7054,24 @@ export class SingleMutationService extends BaseService {
               );
               let anyLocalizedWrite = false;
               for (const { slug, data } of instances) {
-                // A component stores per-locale data only when its OWN
-                // definition is localized AND the write touches one of its
-                // localized fields — its shared fields stay on the main
+                // A component stores per-locale data only when it keeps its
+                // values per language AND the write touches a field its
+                // translations table holds — its shared fields stay on the main
                 // comp_* row for every locale. So a write that changes only a
-                // localized component's shared fields is NOT per-locale.
+                // localized component's shared fields is NOT per-locale. Read
+                // from the companion the component's storage is built with
+                // (`getTranslatedFieldNames`): a field translated whole and a
+                // container keeping text inside, at any depth of a group with
+                // no name. None for a component kept whole.
+                const translatedNames =
+                  await this.fieldGroupDataService.getTranslatedFieldNames(
+                    slug,
+                    tx.getDrizzle()
+                  );
                 if (
-                  !(await this.fieldGroupDataService.isComponentLocalized(
-                    slug,
-                    tx.getDrizzle()
-                  ))
+                  translatedNames !== undefined &&
+                  [...translatedNames].some(name => data[name] !== undefined)
                 ) {
-                  continue;
-                }
-                const componentFields =
-                  (await this.fieldGroupDataService.getComponentFields(
-                    slug,
-                    tx.getDrizzle()
-                  )) ?? [];
-                const localizedNames = resolveLocalizedFieldNames(
-                  componentFields.map(cf => ({
-                    type: cf.type,
-                    name: "name" in cf && cf.name ? cf.name : "",
-                    // A contributed declaration is open, so `localized` is
-                    // only usable when it really is the flag it names.
-                    localized:
-                      "localized" in cf && typeof cf.localized === "boolean"
-                        ? cf.localized
-                        : undefined,
-                  })),
-                  true
-                );
-                if (localizedNames.some(name => data[name] !== undefined)) {
                   anyLocalizedWrite = true;
                   break;
                 }

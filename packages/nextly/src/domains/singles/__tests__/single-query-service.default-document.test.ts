@@ -64,6 +64,38 @@ describe("SingleQueryService.buildDefaultDocument", () => {
     expect(localizedDefaults).not.toHaveProperty("region");
   });
 
+  // A group with no name is layout only: its translated child is a row field like a top-level
+  // one, so its default goes to the companion. Classified at the top level alone, the default
+  // lands on the main insert, which names a column the main table does not have.
+  it("routes a nameless group's translated child's default off the main insert", async () => {
+    const service = createQueryService();
+    const meta = siteSettingsMeta({
+      localized: true,
+      fields: [
+        { name: "headline", type: "text", localized: true },
+        {
+          type: "group",
+          fields: [
+            {
+              name: "notice",
+              type: "text",
+              localized: true,
+              required: true,
+              defaultValue: "Closed on Monday",
+            },
+          ],
+        },
+      ],
+    } as never);
+
+    const { document, insertValues, localizedDefaults } =
+      await service.buildDefaultDocument(meta as unknown as SingleMeta);
+
+    expect(localizedDefaults).toMatchObject({ notice: "Closed on Monday" });
+    expect(insertValues).not.toHaveProperty("notice");
+    expect(document).toMatchObject({ notice: "Closed on Monday" });
+  });
+
   it("routes a localized title default to the companion", async () => {
     const service = createQueryService();
     const meta = siteSettingsMeta({

@@ -173,8 +173,12 @@ async function refuseUniqueFileThatCannotHold(
 }
 
 /**
- * The UP an `adds` companion file should run here: the file's own, less the ADD of any column its
- * translations table already has (`withoutColumnsAlreadyThere`). Any other file passes untouched.
+ * The UP an `adds` or a `joins` companion file should run here: the file's own, less the ADD of
+ * any column its translations table already has (`withoutColumnsAlreadyThere`), and, for a
+ * `joins` file, less the copy of a column a start already copied from main and recorded
+ * (`readI18nSeededFromMain`) — that column is the companion's, a value the author cleared since
+ * included, and the copy would bring the main value back over it. Any other file passes
+ * untouched.
  *
  * A companion file is snapshotless and runs verbatim, so one adding a translated field's column
  * failed on a database where a dev push, the Schema Builder or a change that stopped part-way had
@@ -186,7 +190,11 @@ async function adoptColumnsAlreadyAdded(
   localization: LocalizationMigrationIntent | undefined,
   upSql: string
 ): Promise<string> {
-  if (localization?.kind !== "adds") return upSql;
+  if (localization?.kind === "enable") {
+    return withoutCopyAStartFinished(adapter, localization, upSql);
+  }
+  if (localization?.kind !== "adds" && localization?.kind !== "joins")
+    return upSql;
   const { companionTable } = localization.spec;
   const snapshot = await introspectLiveSnapshot(
     adapter.getDrizzle(),
@@ -203,11 +211,177 @@ async function adoptColumnsAlreadyAdded(
   );
   const statements = splitSqlStatements(upSql, adapter.dialect);
   const keep = withoutColumnsAlreadyThere(statements, companionTable, live);
-  return keep.length === statements.length
+  if (localization.kind !== "joins") {
+    return packUpStatements(keep, statements.length, upSql);
+  }
+  // The joins file's copy is the guarded insert of the missing default rows and the default
+  // language's refresh, one statement each covering every column the change joins. The columns
+  // a record names and the table holds stay out of both, so the file carries only what it still
+  // owes; where nothing is owed the copy does not run at all.
+  const copied = copiedColumnsOf(keep, companionTable, adapter.dialect);
+  const seeded =
+    copied.length === 0 ? null : await seededFromMainOf(adapter, localization);
+  // A record outlives the column it names when the field went back to shared in between, so a
+  // copy is left out only where the table still holds that column before this file runs.
+  const owed = copied.filter(
+    column => !((seeded?.has(column) ?? false) && live.has(column))
+  );
+  if (owed.length === copied.length) {
+    return packUpStatements(keep, statements.length, upSql);
+  }
+  const out: string[] = [];
+  let copyRebuilt = false;
+  for (const statement of keep) {
+    if (!isCopyOf(companionTable, adapter.dialect, statement)) {
+      out.push(statement);
+      continue;
+    }
+    if (!copyRebuilt && owed.length > 0) {
+      const {
+        buildDefaultLocaleRefreshStatements,
+        buildMissingDefaultRowsInsert,
+      } = await import("../../../domains/i18n/migration/generate-up");
+      const copy = [
+        buildMissingDefaultRowsInsert(
+          {
+            dialect: adapter.dialect,
+            mainTable: localization.spec.mainTable,
+            companionTable,
+            defaultLocale: localization.spec.defaultLocale,
+          },
+          owed,
+          { status: localization.spec.status === true }
+        ),
+        ...buildDefaultLocaleRefreshStatements(
+          {
+            dialect: adapter.dialect,
+            mainTable: localization.spec.mainTable,
+            companionTable,
+            defaultLocale: localization.spec.defaultLocale,
+          },
+          owed
+        ),
+      ];
+      out.push(...copy);
+      copyRebuilt = true;
+    }
+  }
+  return packUpStatements(out, statements.length, upSql);
+}
+
+/** Joins the statements kept for this database back into one UP. */
+function packUpStatements(
+  keep: readonly string[],
+  total: number,
+  upSql: string
+): string {
+  return keep.length === total
     ? upSql
     : keep
         .map(statement => `${statement};`)
         .join("\n--> statement-breakpoint\n");
+}
+
+/**
+ * The UP an `enable` file should run here: the file's own, less its copy into the translations
+ * table where a start made that table and recorded its copy of the main values as finished (the
+ * transition record says `seeded`). The file was written from a recorded state that had no
+ * translations table, as for an entity whose only translated field sits inside a group with no
+ * name, which an earlier release did not see; its copy is a plain insert of every entry's
+ * default-language row, which the rows that start copied refuse, so `nextly migrate` failed on
+ * them. Where the record says anything else the file runs as written: a table nothing records as
+ * filled is not this file's to take over.
+ */
+async function withoutCopyAStartFinished(
+  adapter: DrizzleAdapter,
+  localization: LocalizationMigrationIntent,
+  upSql: string
+): Promise<string> {
+  const { companionTable } = localization.spec;
+  if (!(await adapter.tableExists(companionTable))) return upSql;
+  const [{ resolveTransitionStore }, { readI18nTransitionState }] =
+    await Promise.all([
+      import("../../../domains/i18n/migration/transition-recorder"),
+      import("../../../domains/i18n/migration/transition-state"),
+    ]);
+  const recorded = await readI18nTransitionState(
+    await resolveTransitionStore(adapter),
+    localization.entity,
+    localization.spec.collection
+  );
+  if (recorded.status !== "seeded") return upSql;
+  const statements = splitSqlStatements(upSql, adapter.dialect);
+  const keep = statements.filter(
+    statement => !isCopyOf(companionTable, adapter.dialect, statement)
+  );
+  return packUpStatements(keep, statements.length, upSql);
+}
+
+/**
+ * The file's copy statements are the ones this generator writes for the companion: the guarded
+ * insert of the missing default rows, and the refresh of the standing ones.
+ */
+function isCopyOf(
+  companionTable: string,
+  dialect: SupportedDialect,
+  statement: string
+): boolean {
+  const quoted = quoteIdentifier(companionTable, dialect);
+  return (
+    statement.startsWith(`INSERT INTO ${quoted} `) ||
+    statement.startsWith(`UPDATE ${quoted} SET `)
+  );
+}
+
+/**
+ * The columns a `joins` file copies, read off its refresh statement's assignments. None where the
+ * file carries no refresh, in which case the file runs as it is written.
+ */
+function copiedColumnsOf(
+  statements: readonly string[],
+  companionTable: string,
+  dialect: SupportedDialect
+): string[] {
+  const quoted = quoteIdentifier(companionTable, dialect);
+  const refresh = statements.find(statement =>
+    statement.startsWith(`UPDATE ${quoted} SET `)
+  );
+  if (refresh === undefined) return [];
+  const marker = quoteIdentifier("_", dialect) === `"_"` ? '"' : "`";
+  const copied: string[] = [];
+  const assignments = new RegExp(
+    `${marker}([^${marker}]+)${marker}\\s*=\\s*\\(SELECT`,
+    "g"
+  );
+  for (const match of refresh.matchAll(assignments)) {
+    const column = match[1];
+    if (column !== undefined) copied.push(column);
+  }
+  return copied;
+}
+
+/** The dialect's quoting around one identifier, as this generator writes it. */
+function quoteIdentifier(name: string, dialect: SupportedDialect): string {
+  return dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+}
+
+/** The columns a start's copy recorded for the file's entity (`readI18nSeededFromMain`). */
+async function seededFromMainOf(
+  adapter: DrizzleAdapter,
+  localization: LocalizationMigrationIntent
+): Promise<ReadonlySet<string>> {
+  const [{ resolveTransitionStore }, { readI18nSeededFromMain }] =
+    await Promise.all([
+      import("../../../domains/i18n/migration/transition-recorder"),
+      import("../../../domains/i18n/migration/transition-state"),
+    ]);
+  return new Set(
+    await readI18nSeededFromMain(
+      await resolveTransitionStore(adapter),
+      localization.entity,
+      localization.spec.collection
+    )
+  );
 }
 
 /**

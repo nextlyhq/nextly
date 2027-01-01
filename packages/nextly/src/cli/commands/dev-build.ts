@@ -35,12 +35,15 @@ import {
 } from "../../domains/i18n/migration/transition-recorder";
 import {
   beginI18nTransition,
+  type I18nTransitionKind,
+  recordI18nSeededFromMain,
   settleI18nTransition,
 } from "../../domains/i18n/migration/transition-state";
 import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../domains/i18n/per-language-storage";
+import type * as CompanionIo from "../../domains/i18n/runtime/companion-io";
 import {
   busyTableBounds,
   type BusyTableBounds,
@@ -1317,6 +1320,151 @@ async function storedFieldGroupsOf(
   );
 }
 
+/**
+ * The Schema Builder's own entities, which the configuration does not declare: after the push,
+ * each one stored per language has its existing translations table brought into step, as the
+ * configuration's are, so a container's overlay column an earlier release never made is made,
+ * and seeded with the default language's text, here, by `nextly migrate` and a start alike. The
+ * Builder makes and drops those tables itself; the one it never made is that of an entity whose
+ * only translated fields sit inside a group with no name, which an earlier release did not see,
+ * and that one is created here, seeded with the default language's text from the main table. A
+ * run that made it and stopped before its copy left the record at `enabling`; the next pass
+ * finds the table and finishes the copy, as it does for the configuration's.
+ *
+ * Moved out of {@link ensureLocalizedCompanions} whole, as it runs there after the push; each
+ * failure is reported through `logger` and named in `failures`, as the pass beside it reports
+ * its own.
+ */
+async function reconcileBuilderEntityCompanions(args: {
+  adapter: CLIDatabaseAdapter;
+  dialect: ReturnType<CLIDatabaseAdapter["getCapabilities"]>["dialect"];
+  /** The main tables the configuration declares, which the pass beside this one brings into step. */
+  declared: ReadonlySet<string>;
+  logger: CommandContext["logger"];
+  transitions: ReturnType<typeof bindTransitionRecorder>;
+  transitionStore: Awaited<ReturnType<typeof resolveTransitionStore>>;
+  seededCreation: (
+    kind: I18nTransitionKind,
+    slug: string
+  ) => Pick<
+    Parameters<typeof CompanionIo.ensureCompanionTable>[1],
+    "sourceLocale" | "recordTransition" | "seedIncomplete" | "settleTransition"
+  >;
+  io: Pick<
+    typeof CompanionIo,
+    | "ensureCompanionTable"
+    | "localizedColumnsOnBothTables"
+    | "reconcileCompanionColumns"
+    | "versionScopeForEntityKind"
+  >;
+  failures: string[];
+}): Promise<void> {
+  const {
+    adapter,
+    dialect,
+    declared,
+    logger,
+    transitions,
+    transitionStore,
+    seededCreation,
+    failures,
+  } = args;
+  const {
+    ensureCompanionTable,
+    localizedColumnsOnBothTables,
+    reconcileCompanionColumns,
+    versionScopeForEntityKind,
+  } = args.io;
+  const [{ readLayoutScanEntities }, { builtByFor }] = await Promise.all([
+    import("../../di/layout-scan-entities"),
+    import("../../domains/schema/pipeline/registered-collections"),
+  ]);
+  for (const entity of await readLayoutScanEntities(
+    adapter as unknown as DrizzleAdapter,
+    declared
+  )) {
+    if (!storesPerLanguage(entity)) continue;
+    const companionTableName = `${entity.tableName}_locales`;
+    // A field group's transitions are recorded as `fieldGroup`, as its builder is named.
+    const kind = entity.kind === "component" ? "fieldGroup" : entity.kind;
+    const builderEntityArgs = {
+      builtBy: builtByFor(kind, entity.builderOwned),
+      slug: entity.slug,
+      tableName: entity.tableName,
+      fields: entity.fields as { name: string; type: string }[],
+      dialect,
+      status: publishesPerLanguage(entity),
+    };
+    let prepared = true;
+    const reportPrepare = (error: unknown) => {
+      logger.error(
+        `Could not prepare the translations table for "${entity.slug}" (${companionTableName}). ` +
+          `Writes in a non-default locale will be refused until it is: ` +
+          `${error instanceof Error ? error.message : String(error)}`
+      );
+      failures.push(entity.slug);
+      prepared = false;
+    };
+    const seeded = seededCreation(kind, entity.slug);
+    const settle = seeded.settleTransition;
+    await ensureCompanionTable(
+      adapter as unknown as DrizzleAdapter,
+      {
+        ...builderEntityArgs,
+        ...seeded,
+        // Made, or finished, here from the main table's values, whose columns still stand: they
+        // are recorded copied, as a reconcile records its copies, so the Builder save that later
+        // drops those main columns leaves the default language's values to the translations
+        // table, an edit made since included, instead of copying the stale main values over
+        // them. Recorded before the transition is settled, so a stop between the two leaves the
+        // copy owed, and the next pass records it then.
+        settleTransition:
+          settle === undefined
+            ? undefined
+            : async (token: Parameters<typeof settle>[0]) => {
+                const { columns } = await localizedColumnsOnBothTables(
+                  adapter as unknown as DrizzleAdapter,
+                  entity.tableName,
+                  companionTableName,
+                  builderEntityArgs.fields
+                );
+                await recordI18nSeededFromMain(
+                  transitionStore,
+                  kind,
+                  entity.slug,
+                  columns
+                );
+                return settle(token);
+              },
+      },
+      reportPrepare
+    );
+    if (!prepared) continue;
+    await reconcileCompanionColumns(
+      adapter as unknown as DrizzleAdapter,
+      {
+        ...builderEntityArgs,
+        versionScope: versionScopeForEntityKind(kind),
+        defaultLocale: transitions?.defaultLocale,
+        kind,
+        transitionStore,
+      },
+      error => {
+        logger.error(
+          `Could not update the translations table for "${entity.slug}" (${companionTableName}). ` +
+            `Its containers' text cannot be read until it matches: ` +
+            `${error instanceof Error ? error.message : String(error)}`
+        );
+        failures.push(entity.slug);
+      },
+      message =>
+        logger.warn(
+          `The translations table for "${entity.slug}" (${companionTableName}): ${message}`
+        )
+    );
+  }
+}
+
 /** The names an empty database of the project starts its field groups on. */
 export async function newDatabaseNamingOf(
   config: LoadConfigResult["config"],
@@ -1382,6 +1530,7 @@ export async function ensureLocalizedCompanions(
   const dialect = adapter.getCapabilities().dialect;
   const {
     ensureCompanionTable,
+    localizedColumnsOnBothTables,
     reconcileCompanionColumns,
     versionScopeForEntityKind,
     mainTableExists,
@@ -1416,6 +1565,50 @@ export async function ensureLocalizedCompanions(
       configTheCodeOwnsIn(adapter as unknown as DrizzleAdapter, config),
     ]);
   const groups = localizableConfigEntities(owned, fieldGroupTable);
+
+  // How a companion created here takes what the main table already holds, for the configuration's
+  // entities and the Schema Builder's alike.
+  const seededCreation = (kind: I18nTransitionKind, slug: string) => ({
+    // Turns creation into a transition: content already on the main table is
+    // copied in as this locale's rows, instead of being left behind an empty
+    // companion that reads null.
+    sourceLocale: transitions?.defaultLocale,
+    // Written before the DDL rather than after a successful return: MySQL commits DDL
+    // implicitly, so a crash in between would leave a companion the next run treats as
+    // pre-existing and never records. It is also what makes a failed copy recoverable.
+    recordTransition: transitions
+      ? () =>
+          beginI18nTransition(transitions, {
+            kind,
+            slug,
+            sourceLocale: transitions.defaultLocale,
+          })
+      : undefined,
+    // Lets an existing companion be finished rather than skipped. `enabling` means an
+    // earlier run created the table and did not complete the copy; `restored` means the
+    // companion outlived a disable, so its default-locale rows describe a main table that
+    // has been authoritative ever since and must be overwritten rather than trusted.
+    seedIncomplete: transitions
+      ? () =>
+          resolveCompanionSeedDebt(transitions, kind, slug, {
+            defaultLocale: transitions.defaultLocale,
+            // Only under supervision. A from-birth localized entity is untracked too and
+            // owes nothing, so an unattended pass must not read absence as a debt.
+            repairUntracked: options.repairUntracked === true,
+          })
+      : undefined,
+    settleTransition: transitions
+      ? (token: Parameters<typeof settleI18nTransition>[1]["token"]) =>
+          settleI18nTransition(transitions, {
+            kind,
+            slug,
+            // The claim this settles, handed back by whichever of the two callbacks above
+            // made it. A settlement that did not name one would close whatever claim it
+            // found, including one taken over while this copy ran.
+            token,
+          })
+      : undefined,
+  });
 
   const failures: string[] = [];
   for (const [kind, group, resolveTableName] of groups) {
@@ -1535,48 +1728,7 @@ export async function ensureLocalizedCompanions(
       // declared CLI interface omits.
       await ensureCompanionTable(
         adapter as unknown as DrizzleAdapter,
-        {
-          ...companionEntityArgs,
-          // Turns creation into a transition: content already on the main table is
-          // copied in as this locale's rows, instead of being left behind an empty
-          // companion that reads null.
-          sourceLocale: transitions?.defaultLocale,
-          // Written before the DDL rather than after a successful return: MySQL commits DDL
-          // implicitly, so a crash in between would leave a companion the next run treats as
-          // pre-existing and never records. It is also what makes a failed copy recoverable.
-          recordTransition: transitions
-            ? () =>
-                beginI18nTransition(transitions, {
-                  kind,
-                  slug: entity.slug!,
-                  sourceLocale: transitions.defaultLocale,
-                })
-            : undefined,
-          // Lets an existing companion be finished rather than skipped. `enabling` means an
-          // earlier run created the table and did not complete the copy; `restored` means the
-          // companion outlived a disable, so its default-locale rows describe a main table that
-          // has been authoritative ever since and must be overwritten rather than trusted.
-          seedIncomplete: transitions
-            ? () =>
-                resolveCompanionSeedDebt(transitions, kind, entity.slug!, {
-                  defaultLocale: transitions.defaultLocale,
-                  // Only under supervision. A from-birth localized entity is untracked too and
-                  // owes nothing, so an unattended pass must not read absence as a debt.
-                  repairUntracked: options.repairUntracked === true,
-                })
-            : undefined,
-          settleTransition: transitions
-            ? token =>
-                settleI18nTransition(transitions, {
-                  kind,
-                  slug: entity.slug!,
-                  // The claim this settles, handed back by whichever of the two callbacks above
-                  // made it. A settlement that did not name one would close whatever claim it
-                  // found, including one taken over while this copy ran.
-                  token,
-                })
-            : undefined,
-        },
+        { ...companionEntityArgs, ...seededCreation(kind, entity.slug) },
         reportCompanionFailure(
           "prepare",
           "Writes in a non-default locale will be refused until it exists"
@@ -1605,6 +1757,10 @@ export async function ensureLocalizedCompanions(
           ),
           // A container's overlay column added now is seeded as the default language's text.
           defaultLocale: transitions?.defaultLocale,
+          // The columns added here are recorded seed-pending before they run, and a record a
+          // crashed run left behind is seeded here.
+          kind,
+          transitionStore,
         },
         reportCompanionFailure(
           "update",
@@ -1635,62 +1791,28 @@ export async function ensureLocalizedCompanions(
       );
     }
   }
-  // The Schema Builder's own entities, which the configuration does not declare: after the push,
-  // each one stored per language has its existing translations table brought into step, as the
-  // configuration's are, so a container's overlay column an earlier release never made is made,
-  // and seeded with the default language's text, here, by `nextly migrate` and a start alike. The
-  // Builder makes and drops those tables itself, so nothing is created for them.
+  // The Schema Builder's own entities, after the push (`reconcileBuilderEntityCompanions`).
   if (phase === "afterApply") {
-    const [{ readLayoutScanEntities }, { builtByFor }] = await Promise.all([
-      import("../../di/layout-scan-entities"),
-      import("../../domains/schema/pipeline/registered-collections"),
-    ]);
-    const declared = new Set(
-      groups.flatMap(([, group, resolveTableName]) =>
-        group.map(entity => resolveTableName(entity))
-      )
-    );
-    for (const entity of await readLayoutScanEntities(
-      adapter as unknown as DrizzleAdapter,
-      declared
-    )) {
-      if (!storesPerLanguage(entity)) continue;
-      const companionTableName = `${entity.tableName}_locales`;
-      if (
-        !(await (adapter as unknown as DrizzleAdapter).tableExists(
-          companionTableName
-        ))
-      ) {
-        continue;
-      }
-      // A field group's transitions are recorded as `fieldGroup`, as its builder is named.
-      const kind = entity.kind === "component" ? "fieldGroup" : entity.kind;
-      await reconcileCompanionColumns(
-        adapter as unknown as DrizzleAdapter,
-        {
-          builtBy: builtByFor(kind, entity.builderOwned),
-          slug: entity.slug,
-          tableName: entity.tableName,
-          fields: entity.fields as { name: string; type: string }[],
-          dialect,
-          status: publishesPerLanguage(entity),
-          versionScope: versionScopeForEntityKind(kind),
-          defaultLocale: transitions?.defaultLocale,
-        },
-        error => {
-          logger.error(
-            `Could not update the translations table for "${entity.slug}" (${companionTableName}). ` +
-              `Its containers' text cannot be read until it matches: ` +
-              `${error instanceof Error ? error.message : String(error)}`
-          );
-          failures.push(entity.slug);
-        },
-        message =>
-          logger.warn(
-            `The translations table for "${entity.slug}" (${companionTableName}): ${message}`
-          )
-      );
-    }
+    await reconcileBuilderEntityCompanions({
+      adapter,
+      dialect,
+      declared: new Set(
+        groups.flatMap(([, group, resolveTableName]) =>
+          group.map(entity => resolveTableName(entity))
+        )
+      ),
+      logger,
+      transitions,
+      transitionStore,
+      seededCreation,
+      io: {
+        ensureCompanionTable,
+        localizedColumnsOnBothTables,
+        reconcileCompanionColumns,
+        versionScopeForEntityKind,
+      },
+      failures,
+    });
   }
   // Fail the command. Exiting 0 here would tell deployment automation the schema is
   // in step while the registry advertises localization the database cannot store, so

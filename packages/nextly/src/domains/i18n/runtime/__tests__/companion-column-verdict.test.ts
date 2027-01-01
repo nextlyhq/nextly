@@ -29,6 +29,10 @@ vi.mock("../../../schema/pipeline/diff/introspect-live", () => ({
   get introspectLiveSnapshot() {
     return introspectLiveSnapshot;
   },
+  // The column list alone, as the probe reads it now: the same tables, answered by one mock.
+  get introspectLiveColumns() {
+    return introspectLiveSnapshot;
+  },
 }));
 
 /** A fresh adapter per test, so one test's verdicts can never answer another's question. */

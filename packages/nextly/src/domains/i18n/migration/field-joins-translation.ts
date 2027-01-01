@@ -14,7 +14,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { ColumnSpec, TableSpec } from "../../schema/pipeline/diff/types";
 import type { ColumnMovedToCompanion } from "../../schema/pipeline/moved-to-companion";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import { isFieldLocalized } from "../classify-fields";
 import {
   publishesPerLanguage,
@@ -38,6 +41,10 @@ import {
   planFieldLeavesTranslationMigration,
 } from "./plan-field-leaves-migration";
 import type { CompanionFieldLike } from "./reconcile-companion";
+import type {
+  I18nTransitionKind,
+  TransitionStateStore,
+} from "./transition-state";
 import type { CompanionMigrationSpec, LocalizedColumnSpec } from "./types";
 
 /**
@@ -50,10 +57,13 @@ export function fieldsJoiningTranslation(
   oldFields: readonly CompanionFieldLike[],
   newFields: readonly CompanionFieldLike[]
 ): string[] {
+  // A group with no name is layout only: the fields it holds are stored on the row.
   const nowTranslated = new Set(
-    newFields.filter(f => isFieldLocalized(f, true)).map(f => f.name)
+    fieldsStoredOnRow(newFields)
+      .filter(f => isFieldLocalized(f, true))
+      .map(f => f.name)
   );
-  return oldFields
+  return fieldsStoredOnRow(oldFields)
     .filter(f => !isFieldLocalized(f, true) && nowTranslated.has(f.name))
     .map(f => f.name);
 }
@@ -115,6 +125,14 @@ export function buildFieldsJoiningTranslationStatements(args: {
    * move into it.
    */
   companionExists: boolean;
+  /**
+   * Columns whose copy an earlier pass already made — an unattended boot seeded them from the
+   * main table and marked them so in the pending record. Their companion values are
+   * authoritative now: the copy skips them, so a value the author cleared after that seed stays
+   * cleared instead of being replaced by the stale main value the record's absence cannot tell
+   * apart from an unseeded one.
+   */
+  alreadySeeded?: ReadonlySet<string>;
   /** The companion's columns as they are now, when the caller has asked; omitted, every column is added. */
   companionColumns?: ReadonlySet<string>;
   /**
@@ -124,9 +142,10 @@ export function buildFieldsJoiningTranslationStatements(args: {
    */
   liveMain?: readonly ColumnSpec[];
 }): FieldsJoiningTranslationPlan {
-  const joining = new Set(
-    fieldsJoiningTranslation(args.oldFields, args.newFields)
-  );
+  // Every walk below reads the fields a row holds, a group with no name's among them.
+  const oldFields = fieldsStoredOnRow(args.oldFields);
+  const newFields = fieldsStoredOnRow(args.newFields);
+  const joining = new Set(fieldsJoiningTranslation(oldFields, newFields));
   const none = {
     fields: [],
     columns: [],
@@ -144,7 +163,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     );
     return carried ? { ...column, carried } : column;
   };
-  const columns = args.newFields
+  const columns = newFields
     .filter(f => joining.has(f.name))
     .flatMap(f => {
       const column = fieldToLocalizedColumnSpec(f, args.dialect, args.builtBy);
@@ -159,19 +178,32 @@ export function buildFieldsJoiningTranslationStatements(args: {
     defaultLocale: args.defaultLocale,
   };
   const names = columns.map(c => c.name);
-  const copy = [
-    buildMissingDefaultRowsInsert(ref, names, {
-      status: args.status && (args.companionStatus ?? args.status),
-    }),
-    // Existing rows keep their own publishing state: only the values move.
-    ...buildDefaultLocaleRefreshStatements(ref, names),
-  ];
+  // A column an earlier pass already seeded has had its copy: the companion is authoritative for
+  // it, a deliberate `null` included — the refresh cannot tell that from an unseeded cell, so
+  // such columns stay out of the copy entirely. Only while that column stands: one this plan
+  // creates, after a save dropped the one the copy filled, holds no copy, and takes one.
+  const copying = names.filter(
+    name => !(args.alreadySeeded?.has(name) && args.companionColumns?.has(name))
+  );
+  const copy =
+    copying.length > 0
+      ? [
+          buildMissingDefaultRowsInsert(ref, copying, {
+            status: args.status && (args.companionStatus ?? args.status),
+          }),
+          // Existing rows keep their own publishing state: only the values move. The columns
+          // copied here are the ones no record names, so the main value is the one whose move
+          // this is: it takes the column whole, over whatever a field's earlier life left
+          // there, and the main column stands for nothing once this plan's caller drops it.
+          ...buildDefaultLocaleRefreshStatements(ref, copying),
+        ]
+      : [];
 
   if (!args.companionExists) {
     const spec = deriveCompanionSpec({
       slug: args.slug,
       dbName: args.tableName,
-      fields: [...args.newFields],
+      fields: [...newFields],
       dialect: args.dialect,
       defaultLocale: args.defaultLocale,
       collectionLocalized: true,
@@ -180,9 +212,7 @@ export function buildFieldsJoiningTranslationStatements(args: {
     });
     if (!spec) return none;
     return {
-      fields: args.newFields
-        .filter(f => isFieldLocalized(f, true))
-        .map(f => f.name),
+      fields: newFields.filter(f => isFieldLocalized(f, true)).map(f => f.name),
       columns: names,
       createsCompanion: true,
       statements: [
@@ -337,14 +367,17 @@ export async function planJoiningMovesForApply(args: {
   const entities = [
     ...Object.values(args.desired.collections).map(e => ({
       e,
+      kind: "collection" as const,
       builtBy: builtByFor("collection", e.builderOwned),
     })),
     ...Object.values(args.desired.singles).map(e => ({
       e,
+      kind: "single" as const,
       builtBy: builtByFor("single", e.builderOwned),
     })),
     ...Object.values(args.desired.components).map(e => ({
       e,
+      kind: "fieldGroup" as const,
       builtBy: builtByFor("fieldGroup", e.builderOwned),
       // A field group's row columns are described by their own rule, as its table is built.
       rowColumns: true,
@@ -352,7 +385,9 @@ export async function planJoiningMovesForApply(args: {
   ];
   const result: JoiningMovesForApply = { moved: [], statements: [] };
   for (const entry of entities) {
-    const { e, builtBy } = entry;
+    const { builtBy } = entry;
+    // The fields a row holds: a group with no name's are stored there as the entity's own.
+    const e = { ...entry.e, fields: fieldsStoredOnRow(entry.e.fields) };
     // Every entity whose translatable values live in its companion, as the desired main table that
     // drops their columns is laid out (`storesPerLanguage`): a translated one, or every one on a
     // site that keeps every translatable field per language.
@@ -367,8 +402,13 @@ export async function planJoiningMovesForApply(args: {
     if (joining.length === 0) continue;
     await refuseReshapedJoins(e, builtBy, "rowColumns" in entry, joining, args);
     await refuseMovesLosingDefinition(e, builtBy, joining, args);
-    const plan = await planEntityMove(e, builtBy, joining, args);
-    if (plan.statements.length === 0) continue;
+    const plan = await planEntityMove(e, builtBy, joining, {
+      ...args,
+      kind: entry.kind,
+    });
+    // A column whose copy an unattended reconcile already made moves with no statement: its value
+    // is the companion's, and its drop is still a move, not a loss to ask about.
+    if (plan.fields.length === 0) continue;
     result.statements.push(...plan.statements);
     result.moved.push(
       ...joining
@@ -381,6 +421,42 @@ export async function planJoiningMovesForApply(args: {
     );
   }
   return result;
+}
+
+/**
+ * Retires the record of each copy from a main column whose move an apply completed
+ * (`forgetI18nSeededFromMain`): the main column is gone, so its values are the translations table's
+ * alone, and a column of the same name the field gets later on main is another column, whose move
+ * copies again. Each `moved` column is named by its main table, which `desired` maps to its entity.
+ */
+export async function forgetCopiesMoved(
+  store: TransitionStateStore,
+  desired: {
+    collections: Record<string, { slug: string; tableName: string }>;
+    singles: Record<string, { slug: string; tableName: string }>;
+    components: Record<string, { slug: string; tableName: string }>;
+  },
+  moved: readonly { tableName: string; columnName: string }[]
+): Promise<void> {
+  if (moved.length === 0) return;
+  const { forgetI18nSeededFromMain } = await import("./transition-state");
+  const kinds = [
+    ["collection", desired.collections],
+    ["single", desired.singles],
+    ["fieldGroup", desired.components],
+  ] as const;
+  for (const [kind, entities] of kinds) {
+    for (const entity of Object.values(entities)) {
+      await forgetI18nSeededFromMain(
+        store,
+        kind,
+        entity.slug,
+        moved
+          .filter(m => m.tableName === entity.tableName)
+          .map(m => m.columnName)
+      );
+    }
+  }
 }
 
 /**
@@ -540,11 +616,22 @@ async function planEntityMove(
   e: ApplyEntity,
   builtBy: ColumnOrigin,
   joining: readonly { field: string; column: string }[],
-  args: { db: unknown; dialect: SupportedDialect; defaultLocale: string }
+  args: {
+    db: unknown;
+    dialect: SupportedDialect;
+    defaultLocale: string;
+    kind: I18nTransitionKind;
+  }
 ): Promise<FieldsJoiningTranslationPlan> {
-  const { introspectLiveSnapshot } = await import(
-    "../../schema/pipeline/diff/introspect-live"
-  );
+  const [
+    { introspectLiveSnapshot },
+    { transitionReaderOn },
+    { readI18nSeededFromMain },
+  ] = await Promise.all([
+    import("../../schema/pipeline/diff/introspect-live"),
+    import("./transition-recorder"),
+    import("./transition-state"),
+  ]);
   const companionTable = `${e.tableName}_locales`;
   const snapshot = await introspectLiveSnapshot(args.db, args.dialect, [
     e.tableName,
@@ -606,5 +693,15 @@ async function planEntityMove(
     companionColumns: onCompanion,
     // The live main table, read above, so each moved column takes what its main column carries.
     liveMain: snapshot.tables.find(t => t.name === e.tableName)?.columns,
+    // A column an unattended reconcile already copied from this main column is the companion's,
+    // a value cleared since included: the move leaves it to the companion, on the connection
+    // the apply plans on (`readI18nSeededFromMain`).
+    alreadySeeded: new Set(
+      await readI18nSeededFromMain(
+        await transitionReaderOn(args.db, args.dialect),
+        args.kind,
+        e.slug
+      )
+    ),
   });
 }

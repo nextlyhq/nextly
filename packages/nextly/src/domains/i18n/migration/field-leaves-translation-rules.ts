@@ -313,11 +313,33 @@ export function withoutLeavingConstraints<F extends LeavingFieldLike>(
   fields: readonly F[],
   leaving: ReadonlySet<string>
 ): F[] {
-  return fields.map(f =>
-    leaving.has(f.name) && leavingFieldConstraints(f, undefined).length > 0
+  // A group with no name is layout only: a child of its that leaves translation has its setting
+  // cleared in place, inside the group, so the first push lays the child out without Required or
+  // Unique before the copy runs — and the group itself stays on the row.
+  return fields.map(f => {
+    const inner = unnamedChildrenOf(f);
+    if (inner !== undefined) {
+      const cleared = withoutLeavingConstraints(inner, leaving);
+      return cleared.some((c, i) => c !== inner[i])
+        ? { ...f, fields: cleared }
+        : f;
+    }
+    return leaving.has(f.name) &&
+      leavingFieldConstraints(f, undefined).length > 0
       ? { ...f, required: false, unique: false }
-      : f
-  );
+      : f;
+  });
+}
+
+/** The fields a group with no name holds; `undefined` for a field that is not one. */
+function unnamedChildrenOf<F extends LeavingFieldLike>(
+  field: F
+): readonly F[] | undefined {
+  const children = (field as { fields?: unknown }).fields;
+  return (field as { name?: unknown }).name === undefined &&
+    Array.isArray(children)
+    ? (children as readonly F[])
+    : undefined;
 }
 
 function reshapedJoiningRefusal(

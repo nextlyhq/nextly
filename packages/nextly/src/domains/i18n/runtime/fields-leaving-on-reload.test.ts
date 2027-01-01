@@ -122,4 +122,91 @@ describe("configWithLeavingFieldsTranslated", () => {
     });
     expect(put.singles).toEqual(config.singles);
   });
+
+  // A leaving child of a group with no name is restored in place, inside the group: mapped at
+  // the top level alone, the written-back config keeps the child shared and the retry no longer
+  // sees it leaving, so a copy that failed leaves the values stranded in the translations table.
+  it("puts a leaving child of a group with no name back inside the group", () => {
+    const recordedSubtitle = {
+      name: "subtitle",
+      type: "text",
+      localized: true,
+    };
+    const sharedSubtitle = { ...recordedSubtitle, localized: false };
+    const config = {
+      collections: [
+        {
+          slug: "posts",
+          fields: [
+            { name: "heading", type: "text" },
+            { type: "group", fields: [sharedSubtitle] },
+          ],
+        },
+      ],
+    };
+    const entry: FieldsLeavingOnReload = {
+      kind: "collection",
+      slug: "posts",
+      tableName: "dc_posts",
+      status: false,
+      perLanguageStatus: false,
+      newFields: config.collections[0]
+        .fields as FieldsLeavingOnReload["newFields"],
+      oldFields: [
+        { name: "heading", type: "text" },
+        { type: "group", fields: [recordedSubtitle] },
+      ] as FieldsLeavingOnReload["oldFields"],
+      leaving: new Set(["subtitle"]),
+      uniqueIndexes: [],
+      uniqueIndexed: new Set(),
+    };
+
+    const put = configWithLeavingFieldsTranslated(config, [entry]);
+
+    expect(put.collections?.[0].fields).toEqual([
+      { name: "heading", type: "text" },
+      { type: "group", fields: [recordedSubtitle] },
+    ]);
+  });
+
+  // At any depth, as the leaving fields are found (`fieldsStoredOnRow`): a group with no name
+  // inside another holds its child on the row too, and the retry has to find it leaving again.
+  it("puts a leaving child two groups with no name deep back where it sits", () => {
+    const recordedSubtitle = {
+      name: "subtitle",
+      type: "text",
+      localized: true,
+    };
+    const sharedSubtitle = { ...recordedSubtitle, localized: false };
+    const nested = (subtitle: object) => [
+      { name: "heading", type: "text" },
+      {
+        type: "group",
+        fields: [
+          { name: "kicker", type: "text" },
+          { type: "group", fields: [subtitle] },
+        ],
+      },
+    ];
+    const config = {
+      collections: [{ slug: "posts", fields: nested(sharedSubtitle) }],
+    };
+    const entry: FieldsLeavingOnReload = {
+      kind: "collection",
+      slug: "posts",
+      tableName: "dc_posts",
+      status: false,
+      perLanguageStatus: false,
+      newFields: config.collections[0]
+        .fields as FieldsLeavingOnReload["newFields"],
+      oldFields: nested(recordedSubtitle) as FieldsLeavingOnReload["oldFields"],
+      leaving: new Set(["subtitle"]),
+      uniqueIndexes: [],
+      uniqueIndexed: new Set(),
+    };
+
+    const put = configWithLeavingFieldsTranslated(config, [entry]);
+
+    expect(put.collections?.[0].fields).toEqual(nested(recordedSubtitle));
+  });
 });

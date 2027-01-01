@@ -1003,7 +1003,9 @@ export class FieldGroupMetadataService {
     const NO_COMPANION_COLUMN = "\u0000none";
     const companionOf = (fields: FieldDefinition[]): Map<string, string> => {
       const out = new Map<string, string>();
-      for (const field of fields) {
+      // Over the fields a row holds, as the companion is built: a translated field inside a group
+      // with no name has its column there, as one beside the group has.
+      for (const field of fieldsStoredOnRow(fields)) {
         if (!isFieldLocalized(field, args.localized)) continue;
         const column = fieldToLocalizedColumnSpec(field, dialect, "fieldGroup");
         // 🔴 Recorded even when it materialises NO column, rather than skipped.

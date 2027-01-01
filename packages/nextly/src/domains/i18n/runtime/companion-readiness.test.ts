@@ -17,6 +17,28 @@ import {
   resolveCompanionsReady,
 } from "./companion-readiness";
 
+// The companion's column list, per table, as the catalogue would report it. Only the column read
+// is stood in for; the table probe still goes through each test's adapter.
+const companionColumns = vi.hoisted(() => new Map<string, string[]>());
+const columnReads = vi.hoisted(() => ({ count: 0 }));
+// A table whose column read on the pool is sent and never answered, as on a pool of one whose
+// connection a transaction holds.
+const poolNeverAnswers = vi.hoisted(() => new Set<string>());
+vi.mock("./companion-probes", async original => ({
+  ...(await original<typeof import("./companion-probes")>()),
+  companionTableColumnNames: (adapter: unknown, table: string) => {
+    columnReads.count += 1;
+    const onTransaction =
+      (
+        adapter as { transactionOpenInFlow?: () => boolean }
+      ).transactionOpenInFlow?.() === true;
+    if (poolNeverAnswers.has(table) && !onTransaction) {
+      return new Promise<string[]>(() => {});
+    }
+    return Promise.resolve(companionColumns.get(table) ?? []);
+  },
+}));
+
 /** Counts what actually reached the database, which is the property under test. */
 function countingAdapter(present: string[]) {
   const queries: string[] = [];
@@ -112,7 +134,94 @@ describe("companion readiness", () => {
     expect(cachedCompanionReadiness({}, "dc_posts_locales")).toBeUndefined();
   });
 
+  it("refuses a companion missing a column its translated fields are kept in, saying to migrate", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    companionColumns.set("dc_drift_locales", ["_parent", "_locale", "title"]);
+    const adapter = countingAdapter(["dc_drift_locales"]);
+    try {
+      await expect(
+        resolveCompanionReadiness(adapter, {
+          companionTableName: "dc_drift_locales",
+          mainTableName: "dc_drift",
+          localizedColumns: ["title", "subtitle"],
+        })
+      ).rejects.toMatchObject({
+        statusCode: 409,
+        publicMessage: expect.stringContaining("Run `nextly migrate`"),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("reads a companion's columns once, then answers from memory", async () => {
+    companionColumns.set("dc_kept_locales", ["_parent", "_locale", "title"]);
+    const adapter = countingAdapter(["dc_kept_locales"]);
+    const args = {
+      companionTableName: "dc_kept_locales",
+      mainTableName: "dc_kept",
+      localizedColumns: ["title"],
+    };
+    const before = columnReads.count;
+    expect(await resolveCompanionReadiness(adapter, args)).toBe("ready");
+    expect(await resolveCompanionReadiness(adapter, args)).toBe("ready");
+    expect(columnReads.count - before).toBe(1);
+  });
+
+  it("never makes a read on a transaction wait for a column read on the pool", async () => {
+    // A read in a transaction joining the pool's column read would wait for the connection the
+    // transaction holds; it reads the columns on its own connection instead.
+    companionColumns.set("dc_txcols_locales", ["_parent", "_locale", "title"]);
+    poolNeverAnswers.add("dc_txcols_locales");
+    let inTransaction = false;
+    const adapter = {
+      ...countingAdapter(["dc_txcols_locales"]),
+      tableExists: () => Promise.resolve(true),
+      transactionOpenInFlow: () => inTransaction,
+    };
+    const args = {
+      companionTableName: "dc_txcols_locales",
+      mainTableName: "dc_txcols",
+      localizedColumns: ["title"],
+    };
+    const before = columnReads.count;
+    void resolveCompanionReadiness(adapter, args);
+    await vi.waitFor(() => expect(columnReads.count - before).toBe(1));
+    inTransaction = true;
+    const answer = await Promise.race([
+      resolveCompanionReadiness(adapter, args),
+      new Promise(resolve => setTimeout(() => resolve("waited"), 500)),
+    ]);
+    expect(answer).toBe("ready");
+  });
+
+  it("sends one column read for resolves that ask together", async () => {
+    // Requests arriving together after the verdict expired share the read on its way, as they
+    // share the table probe, rather than each sending its own.
+    companionColumns.set("dc_together_locales", [
+      "_parent",
+      "_locale",
+      "title",
+    ]);
+    const adapter = countingAdapter(["dc_together_locales"]);
+    const args = {
+      companionTableName: "dc_together_locales",
+      mainTableName: "dc_together",
+      localizedColumns: ["title"],
+    };
+    const before = columnReads.count;
+    expect(
+      await Promise.all([
+        resolveCompanionReadiness(adapter, args),
+        resolveCompanionReadiness(adapter, args),
+        resolveCompanionReadiness(adapter, args),
+      ])
+    ).toEqual(["ready", "ready", "ready"]);
+    expect(columnReads.count - before).toBe(1);
+  });
+
   it("forgets a verdict when the companion goes away", async () => {
+    companionColumns.set("dc_posts_locales", ["_parent", "_locale", "title"]);
     const adapter = countingAdapter(["dc_posts_locales"]);
     await resolveCompanionReadiness(adapter, {
       companionTableName: "dc_posts_locales",

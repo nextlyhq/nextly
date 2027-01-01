@@ -18,7 +18,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { columnHolds } from "../../schema/pipeline/diff/declared-size";
 import { normalizeType } from "../../schema/pipeline/diff/normalize-type";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import { resolveLocalizedFieldNames } from "../classify-fields";
 
 import { ddlType } from "./ddl-types";
@@ -242,8 +245,13 @@ export function judgeCompanionColumns(args: {
   refused: CompanionColumnThatCannotHold[];
   plan: ColumnsTranslatedBeforePlan;
 } {
-  const recorded =
-    args.recordedBefore?.localized === true ? args.recordedBefore.fields : [];
+  // The fields a row holds, before and now: a translated field inside a group with no name has
+  // its companion column as a top-level one does, so it is judged as translated before, and its
+  // column is widened by the plan rather than claimed anew.
+  const recorded = fieldsStoredOnRow(
+    args.recordedBefore?.localized === true ? args.recordedBefore.fields : []
+  );
+  const fields = fieldsStoredOnRow(args.fields);
   const translatedBefore = new Set(
     resolveLocalizedFieldNames([...recorded], true)
   );
@@ -254,14 +262,14 @@ export function judgeCompanionColumns(args: {
   };
   const plan = planColumnsTranslatedBefore({
     ...judged,
-    fields: args.fields.filter(f => translatedBefore.has(f.name)),
+    fields: fields.filter(f => translatedBefore.has(f.name)),
     before: new Map(recorded.map(f => [f.name, f])),
   });
   return {
     refused: [
       ...companionColumnsThatCannotHold({
         ...judged,
-        fields: args.fields.filter(f => !translatedBefore.has(f.name)),
+        fields: fields.filter(f => !translatedBefore.has(f.name)),
         surface: "code",
       }),
       ...plan.refuse,

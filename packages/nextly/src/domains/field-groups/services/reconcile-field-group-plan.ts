@@ -788,11 +788,10 @@ export function planFieldGroupReconcile<F extends ReconcilableField>(
     // and then re-adopt its column from the other table as a minimal guess, discarding the logical
     // type, options and admin config the operator authored. Finding it where it actually IS keeps
     // all of that and corrects the placement flag instead.
-    // A field inside a group with no name is never translated: which fields are is read from the
-    // declared list, as the companion table and the instance write read it, so its column is on the
-    // main table whatever the field's own flag says.
-    const expectedInCompanion =
-      localized && !laidOut.has(field) && isFieldLocalized(field, true);
+    // Which fields are translated is read from the fields a row holds, as the companion table and
+    // the instance write read them: a field inside a group with no name is expected where one
+    // beside the group would be.
+    const expectedInCompanion = localized && isFieldLocalized(field, true);
     const onMain = mainColumns.get(descriptor.name);
     const onCompanion = companionColumns.get(descriptor.name);
 
@@ -804,7 +803,6 @@ export function planFieldGroupReconcile<F extends ReconcilableField>(
       onMain &&
       onCompanion &&
       localized &&
-      !laidOut.has(field) &&
       keepsTranslationsInside(field, true)
     ) {
       claimedMain.add(descriptor.name);

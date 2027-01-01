@@ -1247,8 +1247,12 @@ export class FieldGroupMutationService extends BaseService {
     fields: FieldConfig[]
   ): Record<string, unknown> {
     const fieldByColumn = new Map<string, FieldConfig>();
+    // Read through the fields a row holds, as the schema's own list was built: a child of a group
+    // with no name sits on the row as the document's own, and matched against the top-level list
+    // alone it finds no field, and its value is bound raw.
+    const rowFields = fieldsStoredOnRow(fields);
     for (const lf of schema.localizedFields) {
-      const field = fields.find(f => "name" in f && f.name === lf.name);
+      const field = rowFields.find(f => "name" in f && f.name === lf.name);
       if (field) fieldByColumn.set(lf.column, field);
     }
     const out: Record<string, unknown> = {};

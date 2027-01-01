@@ -12,6 +12,8 @@
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { fieldsStoredOnRow } from "../services/field-column-descriptor";
+
 import type { Operation } from "./diff/types";
 import type { DesiredSchema } from "./types";
 
@@ -67,7 +69,9 @@ export async function planCompanionMoves(
         key,
         {
           ...e,
-          fields: e.fields.filter(
+          // The fields a row holds, a group with no name's children among them: their values
+          // join translation exactly as a top-level field's do.
+          fields: fieldsStoredOnRow(e.fields).filter(
             (f): f is typeof f & { name: string } => typeof f.name === "string"
           ),
         },

@@ -89,6 +89,7 @@ import { joinRetries } from "../../i18n/migration/archive-preflight";
 import {
   companionUniqueIndexName,
   translatedColumnNames,
+  type UniqueFieldLike,
 } from "../../i18n/migration/companion-unique-indexes";
 import { ensureI18nArchive } from "../../i18n/migration/ensure-archive";
 import {
@@ -1672,8 +1673,13 @@ async function retypedBySaveFile(
     previousTable: latest?.data.snapshot.tables.find(
       t => t.name === args.table
     ),
-    recorded: latest?.data.entities?.collections[args.slug]?.settings.fields,
-    next: args.next,
+    // Both sides read the fields a row holds: a translated field inside a group with no name is
+    // retyped like a top-level one.
+    recorded: fieldsStoredOnRow(
+      (latest?.data.entities?.collections[args.slug]?.settings.fields ??
+        []) as unknown as UniqueFieldLike[]
+    ),
+    next: fieldsStoredOnRow(args.next),
     translatedAfter: field => args.translatedAfter.has(field.name),
     dialect: args.dialect,
     builtBy: args.builtBy,

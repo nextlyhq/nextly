@@ -19,8 +19,11 @@ import type { MetaEntry } from "../../meta/services/meta-service";
 import {
   I18N_TRANSITION_MARKER_VERSION,
   beginI18nTransition,
+  forgetI18nSeededFromMain,
   forgetI18nTransition,
+  readI18nSeededFromMain,
   readI18nTransitionState,
+  recordI18nSeededFromMain,
   recordI18nRestore,
   settleI18nTransition,
   type TransitionStateStore,
@@ -699,5 +702,40 @@ describe("forgetI18nTransition", () => {
     await expect(
       forgetI18nTransition(store, "fieldGroup", "never_localized")
     ).resolves.toBe(false);
+  });
+});
+
+// The columns a reconcile copied from a main column that still stands: kept until that column is
+// gone, so a move that drops it later leaves the companion's values, a cleared one included.
+describe("the copied-from-main record", () => {
+  it("joins what it records, forgets each column named, and is gone once it names none", async () => {
+    const store = fakeStore();
+    expect(await readI18nSeededFromMain(store, "collection", "posts")).toEqual(
+      []
+    );
+    await recordI18nSeededFromMain(store, "collection", "posts", ["a"]);
+    await recordI18nSeededFromMain(store, "collection", "posts", ["b", "a"]);
+    expect(await readI18nSeededFromMain(store, "collection", "posts")).toEqual([
+      "a",
+      "b",
+    ]);
+    // Another entity's record is its own.
+    expect(await readI18nSeededFromMain(store, "single", "posts")).toEqual([]);
+
+    await forgetI18nSeededFromMain(store, "collection", "posts", ["a"]);
+    expect(await readI18nSeededFromMain(store, "collection", "posts")).toEqual([
+      "b",
+    ]);
+    await forgetI18nSeededFromMain(store, "collection", "posts", ["b"]);
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("refuses a record it cannot read, rather than taking it as none", async () => {
+    const store = fakeStore({
+      "i18n.transition.seededFromMain.collection.posts": { columns: "a" },
+    });
+    await expect(
+      readI18nSeededFromMain(store, "collection", "posts")
+    ).rejects.toBeInstanceOf(NextlyError);
   });
 });

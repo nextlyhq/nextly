@@ -22,6 +22,7 @@ import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
 import {
   type ColumnOrigin,
+  fieldsStoredOnRow,
   getColumnDescriptor,
   getComponentRowColumnDescriptor,
   relationStorageShape,
@@ -81,12 +82,16 @@ function columnTypeOf(
   )?.dialectType;
 }
 
-/** The fields translated per language, by name. */
+/**
+ * The fields translated per language, by name: over the fields a row holds (`fieldsStoredOnRow`),
+ * so a translated child of a group with no name, whose values the translations table keeps as a
+ * top-level field's, is paired before and after as one.
+ */
 function translatedByName(
   fields: readonly unknown[],
   localized: boolean
 ): Map<string, FieldShape> {
-  const shaped = fields as readonly FieldShape[];
+  const shaped = fieldsStoredOnRow(fields as readonly FieldShape[]);
   const names = new Set(
     resolveLocalizedFieldNames(
       shaped.filter(f => typeof f.name === "string") as Parameters<
@@ -509,7 +514,8 @@ function refuseSwitchesMovingTable(args: RelationSwitchArgs): void {
 
 /**
  * The names of the fields among `fields` whose relation switches storage shape from what
- * `recordedFields` stored (`conversionBetweenShapes`).
+ * `recordedFields` stored (`conversionBetweenShapes`). Over the fields a row holds
+ * (`fieldsStoredOnRow`), a group with no name's among them, as the switches are planned.
  */
 function switchedRelationFields(
   fields: readonly unknown[],
@@ -517,11 +523,11 @@ function switchedRelationFields(
   component: boolean
 ): string[] {
   const before = new Map(
-    (recordedFields as readonly FieldShape[]).flatMap(f =>
+    fieldsStoredOnRow(recordedFields as readonly FieldShape[]).flatMap(f =>
       typeof f.name === "string" ? [[f.name, f] as const] : []
     )
   );
-  return (fields as readonly FieldShape[]).flatMap(field => {
+  return fieldsStoredOnRow(fields as readonly FieldShape[]).flatMap(field => {
     if (typeof field.name !== "string") return [];
     const was = before.get(field.name);
     return was !== undefined &&

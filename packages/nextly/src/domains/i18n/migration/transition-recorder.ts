@@ -14,6 +14,7 @@
  */
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { Logger } from "../../../services/shared/types";
 import {
@@ -82,6 +83,20 @@ export async function resolveTransitionStore(
       meta.compareAndSet(key, expected, next),
     delete: key => meta.delete(key),
   };
+}
+
+/**
+ * The records' reader on a Drizzle handle `db` of `dialect`, for a caller that holds the handle
+ * and no adapter: a schema apply, which reads a record on the connection, or transaction, it
+ * plans on. Read only, and decoded as `MetaService.getEntry` decodes a row.
+ */
+export async function transitionReaderOn(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<Pick<TransitionStateStore, "getEntry">> {
+  // The one read of a row, as `MetaService.getEntry` reads it.
+  const { readMetaEntryOn } = await import("../../meta/services/meta-service");
+  return { getEntry: key => readMetaEntryOn(db, dialect, key) };
 }
 
 /**

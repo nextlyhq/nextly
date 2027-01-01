@@ -235,7 +235,7 @@ describe("keepsStatusPerLanguageIn", () => {
   ] as const;
 
   // The status of each language lives in the translations table the runtime builds: from the
-  // fields at the top of the definition (`localizedFieldRefs`). The decision about who may move a
+  // fields a row holds, a group with no name's among them (`localizedFieldRefs`). The decision about who may move a
   // language's own status reads the same.
   it.each(
     layouts.flatMap(([reach, use]) =>
@@ -254,7 +254,7 @@ describe("keepsStatusPerLanguageIn", () => {
   );
 
   it.each(layouts)(
-    "[%s] a translatable field laid out in a group with no name keeps no status of its own in a language",
+    "[%s] a translatable field laid out in a group with no name keeps a status of its own in a language, as one beside it does",
     (_, use) => {
       use();
       expect(
@@ -263,7 +263,7 @@ describe("keepsStatusPerLanguageIn", () => {
           status: true,
           fields: [price, laidOut(headline)],
         })
-      ).toBe(false);
+      ).toBe(true);
       expect(
         keepsStatusPerLanguageIn({
           localized: true,

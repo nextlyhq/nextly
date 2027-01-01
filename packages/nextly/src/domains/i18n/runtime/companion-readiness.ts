@@ -273,6 +273,11 @@ export async function resolveCompanionReadiness(
   ask: ReadinessAsk = {}
 ): Promise<CompanionReadiness> {
   if (await isCompanionReady(adapter, args.companionTableName, ask)) {
+    await refuseMissingCompanionColumns(
+      adapter,
+      args.companionTableName,
+      args.localizedColumns
+    );
     return "ready";
   }
   // In production the verdict is remembered with the companion's absence, until a schema change
@@ -296,6 +301,113 @@ export async function resolveCompanionReadiness(
     missingTables(adapter).set(args.companionTableName, verdict);
   }
   return verdict;
+}
+
+/**
+ * The refusal for a companion that is there but lacks a column the entity's translated fields
+ * are stored in: a release that stores a field in the companion, deployed before the migration
+ * that adds its column has run. A read or a write naming the column would fail at the driver as
+ * an opaque error, and a read that skipped the companion would serve every translated field
+ * empty, so both are refused, saying how to add the columns. The values are where the earlier
+ * release left them until then, and the migration moves them.
+ */
+function companionColumnsMissingMessage(): string {
+  const remedy =
+    process.env.NODE_ENV === "production"
+      ? "Run `nextly migrate` to add them."
+      : "Restart the app (or re-run `nextly db:sync`) to add them, then try again.";
+  return `Translations are not ready yet: the translation table is missing columns this version keeps translations in. ${remedy}`;
+}
+
+/**
+ * Refuses (`companionColumnsMissingMessage`) a companion missing any of `columns`. Each column is
+ * remembered once seen, as {@link resolveCompanionColumn} remembers it, so a companion in step
+ * costs nothing on a later resolve; one read of the column list answers every column not
+ * remembered yet.
+ */
+async function refuseMissingCompanionColumns(
+  adapter: CompanionIntrospectAdapter,
+  companionTableName: string,
+  columns: readonly string[]
+): Promise<void> {
+  const unseen = columns.filter(
+    column => !cachedCompanionColumn(adapter, companionTableName, column)
+  );
+  if (unseen.length === 0) return;
+  const present = new Set(
+    await companionColumnsRead(adapter, companionTableName)
+  );
+  // No column at all is no table: every translations table has `_parent` and `_locale`. One
+  // dropped since it was remembered is not a table missing columns; the statement that reaches
+  // it finds it missing (`companionFoundMissing`), after the write's own checks, as before.
+  if (present.size === 0) return;
+  let seen = columnVerdicts(adapter).get(companionTableName);
+  if (!seen) {
+    seen = new Map<string, number>();
+    columnVerdicts(adapter).set(companionTableName, seen);
+  }
+  for (const column of present) seen.set(column, Date.now());
+  const missing = unseen.filter(column => !present.has(column));
+  if (missing.length === 0) return;
+  const { NextlyError } = await import("../../../errors/nextly-error");
+  const refusal = NextlyError.conflict({
+    reason: "state",
+    message: companionColumnsMissingMessage(),
+    logContext: { companionTable: companionTableName, missing },
+  });
+  columnsMissingRefusals.add(refusal);
+  throw refusal;
+}
+
+/**
+ * The companion's column list, read once for every resolve asking at the same moment on one
+ * connection: requests arriving together after a verdict expired share the read on its way, as
+ * they share the table probe (`isCompanionReady`), rather than each sending its own.
+ */
+function companionColumnsRead(
+  adapter: CompanionIntrospectAdapter,
+  companionTableName: string
+): Promise<string[]> {
+  // A read on a transaction's connection reads on that connection and never waits for a read on
+  // the pool, as `isCompanionReady` probes: on a pool of one, that read waits for the very
+  // connection the transaction holds.
+  if (asksOnTransaction(adapter)) {
+    return import("./companion-probes").then(({ companionTableColumnNames }) =>
+      companionTableColumnNames(adapter, companionTableName)
+    );
+  }
+  const scope = connectionOf(adapter);
+  let reads = columnReadsInFlight.get(scope);
+  if (!reads) {
+    reads = new Map<string, Promise<string[]>>();
+    columnReadsInFlight.set(scope, reads);
+  }
+  const inFlight = reads.get(companionTableName);
+  if (inFlight !== undefined) return inFlight;
+  const read = import("./companion-probes")
+    .then(({ companionTableColumnNames }) =>
+      companionTableColumnNames(adapter, companionTableName)
+    )
+    .finally(() => reads.delete(companionTableName));
+  reads.set(companionTableName, read);
+  return read;
+}
+
+const columnReadsInFlight = new WeakMap<
+  object,
+  Map<string, Promise<string[]>>
+>();
+
+/** The refusals `refuseMissingCompanionColumns` threw, so a read that contains failures passes them on. */
+const columnsMissingRefusals = new WeakSet<object>();
+
+/**
+ * Throws `error` again where it is a companion's missing-columns refusal. A read that turns a
+ * failure into a default (a field group read as empty) calls it first: the refusal says how to
+ * bring the translations back, and a default in its place would serve the values as gone.
+ */
+export function rethrowIfCompanionColumnsMissing(error: unknown): void {
+  if (error instanceof Error && columnsMissingRefusals.has(error)) throw error;
 }
 
 /**

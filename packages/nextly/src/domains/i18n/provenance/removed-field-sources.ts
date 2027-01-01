@@ -22,6 +22,7 @@ import {
   translationSourcesTables,
 } from "../../../schemas/translation-sources";
 import type { Logger } from "../../../shared/types";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { storesPerLanguage } from "../per-language-storage";
 import {
   hasTranslationColumn,
@@ -63,8 +64,10 @@ export function translatedFieldNames(
   fields: readonly (StructuredField & { name?: string })[],
   localized: boolean
 ): Set<string> {
+  // The fields a row holds: a group with no name's translated child keeps its translations,
+  // and migrate's post-cleanup retains the source text recorded for it.
   return new Set(
-    fields.flatMap(field =>
+    fieldsStoredOnRow(fields).flatMap(field =>
       field.name !== undefined &&
       hasTranslationColumn({ ...field, name: field.name }, localized)
         ? [field.name]

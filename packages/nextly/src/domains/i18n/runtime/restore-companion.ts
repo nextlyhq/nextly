@@ -32,7 +32,10 @@ import { eq } from "drizzle-orm";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { heldBackForRestore } from "../../schema/pipeline/kept-scope-fields";
-import { columnsDeclaredBy } from "../../schema/services/field-column-descriptor";
+import {
+  columnsDeclaredBy,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -119,6 +122,9 @@ export async function restoreDisabledCompanion(
   // keeps any later pass from copying them.
   const args: RestoreCompanionArgs = {
     ...requested,
+    // The fields a row holds: a translated field inside a group with no name has its values in the
+    // companion too, and comes back to the main column it gets, as a top-level one does.
+    fields: fieldsStoredOnRow(requested.fields),
     heldBack:
       requested.heldBack ??
       heldBackForRestore(requested.kind, {

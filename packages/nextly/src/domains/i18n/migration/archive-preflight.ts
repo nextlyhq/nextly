@@ -21,7 +21,10 @@ import {
   readIndexUniqueness,
   uniqueIndexNames,
 } from "../../schema/pipeline/live-table-facts";
-import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
+import {
+  type ColumnOrigin,
+  fieldsStoredOnRow,
+} from "../../schema/services/field-column-descriptor";
 import { isFieldLocalized } from "../classify-fields";
 import {
   companionColumnNames,
@@ -109,6 +112,23 @@ async function writeArchiveFirst(
 }
 
 /**
+ * `args` with the fields a row holds: a group with no name is layout only, and the fields it holds
+ * are stored on the row as the entity's own, so a check walks them as it walks a top-level field.
+ */
+function onRow<
+  A extends {
+    oldFields: readonly LeavingFieldLike[];
+    newFields: readonly LeavingFieldLike[];
+  },
+>(given: A): A {
+  return {
+    ...given,
+    oldFields: fieldsStoredOnRow(given.oldFields),
+    newFields: fieldsStoredOnRow(given.newFields),
+  };
+}
+
+/**
  * The first step of every schema change that can make a translated field shared, taken before the
  * change alters anything. It is one call so the collection save, the collection, Single and
  * field-group schema dialogs and the Single save cannot answer it differently.
@@ -146,7 +166,7 @@ async function writeArchiveFirst(
  *   leaving or joining, and each constrained field with how many entries are in the way; or
  *   `NEXTLY_MIGRATION_APPLY_FAILED` when the archive refuses the values
  */
-export async function archiveFieldsLeavingTranslation(args: {
+export async function archiveFieldsLeavingTranslation(given: {
   adapter: DrizzleAdapter;
   /** The collection, Single or field group being changed. */
   entity: string;
@@ -194,6 +214,7 @@ export async function archiveFieldsLeavingTranslation(args: {
    */
   judgeOnly?: boolean;
 }): Promise<void> {
+  const args = onRow(given);
   // The companion's columns, read at most once whichever check below asks first.
   let companionRead: Promise<readonly ColumnSpec[]> | undefined;
   const companionColumns = () =>
@@ -458,7 +479,7 @@ async function refuseCompanionColumnsThatCannotHold(
  * @throws NextlyError `VALIDATION_ERROR` naming each field the rule cannot hold for
  */
 export async function refuseTranslatedUniqueThatCannotHold(
-  args: Pick<
+  given: Pick<
     Parameters<typeof archiveFieldsLeavingTranslation>[0],
     | "adapter"
     | "entity"
@@ -476,6 +497,7 @@ export async function refuseTranslatedUniqueThatCannotHold(
       >
     >
 ): Promise<void> {
+  const args = onRow(given);
   const companionTable = `${args.tableName}_locales`;
   // Judged against the indexes the companion has, so a field marked unique before the rule was
   // enforced, and never indexed, is checked as the save that indexes it. Only read when a field
@@ -691,7 +713,7 @@ export interface JoinRetries {
  * runs this preflight hands them to the generator, so the file it writes is judged for a retry as
  * the push is. With no joining field the database is not read.
  */
-export async function joinRetries(args: {
+export async function joinRetries(given: {
   adapter: DrizzleAdapter;
   /** The entity's main table; the companion is `<tableName>_locales`. */
   tableName: string;
@@ -699,6 +721,7 @@ export async function joinRetries(args: {
   oldFields: readonly LeavingFieldLike[];
   newFields: readonly LeavingFieldLike[];
 }): Promise<JoinRetries> {
+  const args = onRow(given);
   const joining = fieldsJoiningTranslation(args.oldFields, args.newFields);
   if (joining.length === 0) return { moved: new Set(), narrowed: new Set() };
   const dialect = args.adapter.getCapabilities().dialect;
@@ -874,7 +897,7 @@ function underRename<F extends LeavingFieldLike>(
  * @throws NextlyError `VALIDATION_ERROR` naming each field, the setting its values cannot take,
  *   and how many entries are in the way
  */
-export async function refuseLeavingSettingsTheValuesCannotTake(args: {
+export async function refuseLeavingSettingsTheValuesCannotTake(given: {
   adapter: DrizzleAdapter;
   entity: string;
   tableName: string;
@@ -886,6 +909,7 @@ export async function refuseLeavingSettingsTheValuesCannotTake(args: {
   newFields: readonly LeavingFieldLike[];
   renamed?: FieldRename | null;
 }): Promise<void> {
+  const args = onRow(given);
   const dialect = args.adapter.getCapabilities().dialect;
   const oldFields = underRename(args.oldFields, args.renamed);
   const before = new Map(oldFields.map(f => [f.name, f]));
@@ -986,13 +1010,14 @@ export function fieldsAsFirstPushed<F extends LeavingFieldLike>(args: {
  */
 export function joiningFieldsLosingValues(
   joining: readonly string[],
-  args: {
+  given: {
     oldFields: readonly LeavingFieldLike[];
     newFields: readonly LeavingFieldLike[];
     builtBy: ColumnOrigin;
   },
   dialect: SupportedDialect
 ): string[] {
+  const args = onRow(given);
   // The values sit in the field's shared column, which a unique field's whole-column key can
   // bound, as the push and `migrate:create` read it from the main table; they move into its
   // translated one.
@@ -1040,7 +1065,7 @@ export function joiningFieldsLosingValues(
  * while the entity stays translated is not judged here; the leaving-field rules judge its type
  * alone. A change that keeps translation off moves nothing and asks nothing.
  */
-export async function refuseTranslationMovesLosingDefinition(args: {
+export async function refuseTranslationMovesLosingDefinition(given: {
   adapter: DrizzleAdapter;
   /** The entity's main table; the companion is `<tableName>_locales`. */
   tableName: string;
@@ -1051,6 +1076,7 @@ export async function refuseTranslationMovesLosingDefinition(args: {
   isLocalized: boolean;
   surface: TranslationSurface;
 }): Promise<void> {
+  const args = onRow(given);
   if (!args.wasLocalized && !args.isLocalized) return;
   const dialect = args.adapter.getCapabilities().dialect;
   const turningOn = args.isLocalized;

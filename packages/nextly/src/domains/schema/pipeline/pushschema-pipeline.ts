@@ -2519,6 +2519,12 @@ export class PushSchemaPipeline {
         summary,
       });
 
+      // Each column a move completed is the translations table's alone now: its record of a copy
+      // from main is retired, so a column the field gets again on main is copied when it moves
+      // (`forgetCopiesMoved`). Kept to the push's success: a record left over is only ever
+      // honoured for the translations column it was written for, and the next start forgets it.
+      await this.forgetCopiesMoved(args.desired, moved);
+
       // F10 PR 3: fan out a success notification (terminal box +
       // NDJSON line, plus any future channels). `notify()` swallows
       // per-channel failures internally so this can never throw.
@@ -2832,6 +2838,33 @@ export class PushSchemaPipeline {
             `missing, add it back with: ${statement} (${err instanceof Error ? err.message : String(err)})`
         );
       }
+    }
+  }
+
+  /**
+   * Retires the records of the copies the apply's moves completed (`forgetCopiesMoved`), on the
+   * adapter's store. Nothing where the push has no adapter (a bare handle), and a record that
+   * cannot be retired is left for the next start to forget: the apply has succeeded either way.
+   */
+  private async forgetCopiesMoved(
+    desired: DesiredSchema,
+    moved: readonly { tableName: string; columnName: string }[]
+  ): Promise<void> {
+    const adapter = this.deps.adapter;
+    if (adapter === undefined || moved.length === 0) return;
+    try {
+      const [{ forgetCopiesMoved }, { resolveTransitionStore }] =
+        await Promise.all([
+          import("../../i18n/migration/field-joins-translation"),
+          import("../../i18n/migration/transition-recorder"),
+        ]);
+      await forgetCopiesMoved(
+        await resolveTransitionStore(adapter),
+        desired,
+        moved
+      );
+    } catch {
+      // Left for the next start's reconcile, which forgets a record whose main column is gone.
     }
   }
 

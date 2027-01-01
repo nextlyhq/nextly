@@ -6,8 +6,13 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { describe, expect, it } from "vitest";
 
 import { splitSqlStatements } from "../../schema/migrate/split-sql";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 
-import { planCompanionTypeChange } from "./plan-companion-type-change";
+import type { UniqueFieldLike } from "./companion-unique-indexes";
+import {
+  fieldsTranslatedThrough,
+  planCompanionTypeChange,
+} from "./plan-companion-type-change";
 
 const DIALECTS: SupportedDialect[] = ["postgresql", "mysql", "sqlite"];
 
@@ -140,5 +145,37 @@ describe("planCompanionTypeChange", () => {
         builtBy: "collection",
       })
     ).toBeUndefined();
+  });
+});
+
+describe("fieldsTranslatedThrough", () => {
+  it("pairs a translated field inside a group with no name once the walks read the row's fields", () => {
+    // The fields as the settings record them, before the change and after it, with the child's
+    // type changed — flattened first, as `migrate:create` and the Builder's save hand them over
+    // (`fieldsStoredOnRow`): a group with no name is layout only, and its child is a row field.
+    const settings = (type: string) =>
+      [
+        { name: "headline", type: "text", localized: true },
+        {
+          type: "group",
+          fields: [{ name: "subtitle", type, localized: true }],
+        },
+      ] as unknown as UniqueFieldLike[];
+
+    const found = fieldsTranslatedThrough({
+      previousTable: { localized: true, localizedColumns: ["subtitle"] },
+      recorded: fieldsStoredOnRow(settings("text")),
+      next: fieldsStoredOnRow(settings("number")),
+      translatedAfter: field => field.localized !== false,
+      dialect: "sqlite",
+      builtBy: "codeFirst",
+    });
+
+    expect(found).toEqual([
+      {
+        from: { name: "subtitle", type: "text", localized: true },
+        to: { name: "subtitle", type: "number", localized: true },
+      },
+    ]);
   });
 });

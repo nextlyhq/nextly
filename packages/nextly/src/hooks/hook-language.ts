@@ -23,6 +23,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { currentRuleLanguage } from "../auth/access/rule-language";
 import { resolveLocalizedFieldNames } from "../domains/i18n/classify-fields";
 import { EVERY_LOCALE } from "../domains/i18n/locale-selector";
+import { fieldsStoredOnRow } from "../domains/schema/services/field-column-descriptor";
 
 /** Whether a write moves the shared part, as the write decided it. */
 export interface WriteParts {
@@ -101,7 +102,13 @@ export function writeMovesSharedPart(
   locale: string | undefined
 ): boolean {
   const translated = new Set(
-    resolveLocalizedFieldNames([...entity.fields], entity.localized)
+    // The fields a row holds: a group with no name's translated child moves no shared part,
+    // exactly as a top-level translated field moves none. Classified at the top level alone,
+    // such a child read as a shared field, and a write of it ran the shared-part hooks.
+    resolveLocalizedFieldNames(
+      fieldsStoredOnRow([...entity.fields]),
+      entity.localized
+    )
   );
   const isLifecycleStatus = (key: string) =>
     entity.hasLifecycle && key === "status";

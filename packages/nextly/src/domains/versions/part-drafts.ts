@@ -113,11 +113,8 @@ export interface PartKeys {
   readonly structured: ReadonlyMap<string, SharedStructureShape>;
   /**
    * Of `structured`, those storage splits the same way: each field group, whose rows are its own,
-   * and each container the translations table splits (`translationColumnsOf`), a top-level one. A
-   * container laid out in a group with no name is in `structured` as a held change records it, but
-   * is stored whole on the shared row, its text every language's; a judgement of what a change
-   * shows another language reads it whole (`sharedChangeIn`). Every one of `structured` where
-   * absent.
+   * and each container the translations table splits (`translationColumnsOf`), one laid out in a
+   * group with no name among them. Every one of `structured` where absent.
    */
   readonly splitAsStored?: ReadonlySet<string>;
 }
@@ -150,9 +147,9 @@ function isNamedPartField(
  * kept in a junction, whatever it declares.
  *
  * The keys are the fields addressable at the document's top level: an unnamed
- * group stores its children there, on the shared row, as the translations
- * table holds none of them, so each is a key of the shared part, and none is
- * left out of both drafts.
+ * group stores its children there, each classified as a top-level field is,
+ * as the translations table holds a translated one's, so none is left out of
+ * both drafts.
  *
  * A repeater or group of a translated document that translates values inside
  * keeps one structure across languages, and is held by both parts
@@ -216,7 +213,7 @@ export async function partKeysOf(
     new Set(
       options.translated === false
         ? []
-        : // Read off the top-level fields, as the translations table is built from them.
+        : // Read off the fields a row holds, as the translations table is built from them.
           translatedAsStored(translationColumnsOf(fields), fields).whole
     ),
     slug => Promise.resolve(keptPerLanguage ? keptPerLanguage(slug) : true),
@@ -244,7 +241,7 @@ export async function partKeysOf(
     language.delete(name);
   }
   // The containers the translations table splits into a shared structure and each language's
-  // text: its top-level ones. Field groups keep their own rows wherever they sit.
+  // text: the ones a row holds. Field groups keep their own rows wherever they sit.
   const tableSplits = new Set(
     translationColumnsOf(fields)
       .filter(ref => ref.sharedStructure === true)

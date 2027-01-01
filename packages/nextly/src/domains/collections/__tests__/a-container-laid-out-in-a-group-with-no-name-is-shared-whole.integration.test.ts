@@ -1,8 +1,8 @@
 /**
- * A named group laid out inside a group with no name is stored whole on the shared row: the
- * translations table is built from the top-level fields and its columns never reach inside the
- * group with no name, so the group's text, a field group's inside it included, is every
- * language's. A save changing it changes it in every language at once, so each other language's
+ * A named group marked shared, laid out inside a group with no name, is stored whole on the
+ * shared row as one beside the group with no name is: the translations table holds a column for
+ * the fields a row holds, a group with no name's among them, and none for a container marked
+ * shared, so the group's text, a field group's inside it included, is every language's. A save changing it changes it in every language at once, so each other language's
  * rules are asked of the change with its text, never of the structure under that language's own
  * older text, which would read as no change.
  *
@@ -124,6 +124,8 @@ describe.each(getConfiguredTestDialects())(
                     {
                       name: "slides",
                       type: "group",
+                      // Shared: kept whole on the row, its text every language's.
+                      localized: false,
                       fields: [
                         {
                           name: "card",

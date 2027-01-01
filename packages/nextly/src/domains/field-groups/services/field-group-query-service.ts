@@ -45,6 +45,7 @@ import { buildCompanionSchema } from "../../i18n/runtime/companion-io";
 import {
   cachedCompanionReadiness,
   resolveCompanionSchemaReadiness,
+  rethrowIfCompanionColumnsMissing,
   type CompanionReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
@@ -909,8 +910,11 @@ export class FieldGroupQueryService extends BaseService {
     dataArray: Record<string, unknown>[],
     allLocales: boolean
   ): void {
+    // Through the fields a row holds, as the translations table is built: a group with no name's
+    // JSON-backed child is decoded as one beside the group is.
+    const stored = fieldsStoredOnRow(meta.fields);
     const jsonLocalized = localizedFields.flatMap(({ name }) => {
-      const def = meta.fields.find(f => "name" in f && f.name === name);
+      const def = stored.find(f => "name" in f && f.name === name);
       return def && shouldTreatAsJson(def) ? [{ name, def }] : [];
     });
     if (jsonLocalized.length === 0) return;
@@ -1070,6 +1074,7 @@ export class FieldGroupQueryService extends BaseService {
         // A rule that could not run never answered: the request ends with
         // that, not with the component replaced by a default.
         rethrowIfRuleCouldNotRun(error);
+        rethrowIfCompanionColumnsMissing(error);
         // In strict mode a read failure must roll the write back rather than
         // ship a payload with silently-missing component data.
         if (strict) throw error;
@@ -1251,6 +1256,7 @@ export class FieldGroupQueryService extends BaseService {
       } catch (error) {
         // A rule that could not run never answered: see the catch above.
         rethrowIfRuleCouldNotRun(error);
+        rethrowIfCompanionColumnsMissing(error);
         // A caller judging a document by what it holds cannot take a default
         // for a field it failed to read.
         if (strict) throw error;
@@ -1597,6 +1603,7 @@ export class FieldGroupQueryService extends BaseService {
       } catch (error) {
         // A rule that could not run never answered: see the catches above.
         rethrowIfRuleCouldNotRun(error);
+        rethrowIfCompanionColumnsMissing(error);
         // In strict mode surface the failure so a durable payload is not built
         // from a partial dynamic-zone read.
         if (strict) throw error;
@@ -2346,6 +2353,7 @@ export class FieldGroupQueryService extends BaseService {
       // A rule that could not run never answered: the request ends with
       // that, not with the component's relationships left unexpanded.
       rethrowIfRuleCouldNotRun(error);
+      rethrowIfCompanionColumnsMissing(error);
       this.logger.debug("Could not expand relationships in component data", {
         componentSlug,
         error: error instanceof Error ? error.message : String(error),

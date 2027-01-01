@@ -16525,7 +16525,9 @@ export class CollectionMutationService extends BaseService {
     const collection = (await this.collectionService.getCollection(
       collectionName
     )) as { localized?: boolean; fields?: FieldDefinition[] };
-    return (collection.fields ?? []).some(
+    // The fields a row holds: a group with no name's required-and-unique translated child gates
+    // a publish exactly as a top-level one does, in the non-default languages too.
+    return fieldsStoredOnRow(collection.fields ?? []).some(
       field =>
         field.required === true &&
         (field as { unique?: unknown }).unique === true &&
@@ -16575,7 +16577,10 @@ export class CollectionMutationService extends BaseService {
         )
       : new Map<string, Map<string, Record<string, unknown>>>();
     const { collection } = args;
-    const fields = (collection.fields ?? []).flatMap(field =>
+    // Over the fields a row holds (`fieldsStoredOnRow`): a group with no name's translated child
+    // is one of the language's own fields, so a publish of the language is judged with it —
+    // classified at the top level alone, a publish without the child's value went live empty.
+    const fields = fieldsStoredOnRow(collection.fields ?? []).flatMap(field =>
       typeof field.name === "string"
         ? [
             {

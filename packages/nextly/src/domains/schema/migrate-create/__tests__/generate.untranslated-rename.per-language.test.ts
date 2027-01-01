@@ -185,8 +185,9 @@ describe.each(DIALECTS)(
 
     it("offers no rename of a removed container's column to a text field added, where the previous snapshot declares it inside a group with no name", async () => {
       // A group with no name lays its fields out on the row, so the container inside it is the
-      // row's, as one at the top is. The snapshot lists no column of a field inside such a group
-      // among the translated ones, so the container's column is never a candidate.
+      // row's, as one at the top is — translated there as it would be at the top, so the snapshot
+      // lists its column among the translated ones. Removing it still offers no rename of its
+      // column to a text field added.
       const layout = {
         type: "group",
         fields: [{ ...SLIDES, localized: true }],
@@ -202,7 +203,7 @@ describe.each(DIALECTS)(
       expect(
         snapshot.tables.find(table => table.name === "dc_posts")
           ?.localizedColumns
-      ).toEqual(["heading"]);
+      ).toEqual(["heading", "slides"]);
 
       const { asked, up } = await run(
         2,

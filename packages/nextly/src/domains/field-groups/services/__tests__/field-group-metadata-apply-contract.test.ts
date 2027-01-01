@@ -831,6 +831,43 @@ describe("a field-group update refuses what it cannot deliver", () => {
     expect(registry.updateComponent).not.toHaveBeenCalled();
   });
 
+  // The same storage change on a field laid out in a group with no name: its column lives in the
+  // companion as one beside the group does, so the change is refused there just the same.
+  it("refuses a storage change to a field inside a group with no name whose column lives in the companion", async () => {
+    const laidOut = (dbType: string) => [
+      {
+        type: "group",
+        fields: [{ name: "score", type: "number", dbType, localized: true }],
+      },
+    ];
+    const registry = registryWithGroup({
+      localized: true,
+      fields: laidOut("integer") as never,
+    });
+    const adapter = adapterDouble(async () => true);
+    const service = serviceOver(
+      registry as unknown as ReturnType<typeof registryDouble>,
+      adapter
+    );
+
+    const refusal = await service
+      .updateFieldGroup({ slug: "hero", fields: laidOut("decimal") as never })
+      .catch((error: unknown) => error);
+
+    expect(refusal).toMatchObject({
+      code: "VALIDATION_ERROR",
+      publicData: {
+        errors: [
+          expect.objectContaining({
+            path: "fields.score",
+            code: "requires_schema_change",
+          }),
+        ],
+      },
+    });
+    expect(registry.updateComponent).not.toHaveBeenCalled();
+  });
+
   // 🔴 THE case that DESTROYS content rather than leaving a stale shape. `heading` -> `title` on an
   // already-localized group is invisible to a name-keyed comparison, and the companion reconciler
   // reads it as ADD `title`, DROP `heading` — every stored translation goes with the drop, with no

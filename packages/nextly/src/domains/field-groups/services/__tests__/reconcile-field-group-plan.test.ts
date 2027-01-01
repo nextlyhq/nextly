@@ -1419,19 +1419,68 @@ describe("planFieldGroupReconcile — fields inside a group with no name", () =>
     expect(result.fields).toEqual(fields);
   });
 
-  it("expects a text inside the group on the main table of a translated field group", () => {
-    // Which fields are translated is read from the declared list, so the text inside the group
-    // stays on the row however the field group is translated, and its place needs no repair.
+  it("expects a translated text inside the group on the companion of a translated field group", () => {
+    // Which fields are translated is read from the fields a row holds, as the companion is built,
+    // so the text inside the group has its column on the companion, as one beside the group has,
+    // and its place needs no repair.
     const fields = stored();
     const result = plan({
       storedFields: fields,
       liveMain: liveTableFor(fields, { localized: true }),
-      liveCompanion: companionWith([{ name: "title" }]),
+      liveCompanion: companionWith([{ name: "title" }, { name: "note" }]),
       storedLocalized: true,
     });
 
     expect(result.repaired).toEqual([]);
     expect(result.blockers).toEqual([]);
+    expect(result.awaitingColumns).toEqual([]);
     expect(result.unchanged).toBe(true);
+  });
+
+  // A container keeping translations inside, laid out in a group with no name, is stored as one
+  // beside the group is: its structure on the main table and its text's overlay on the companion,
+  // under the same name. That is the healthy layout, and the repair takes it so.
+  it("takes a container inside the group with its overlay on the companion as healthy", () => {
+    const slides = {
+      name: "slides",
+      type: "group",
+      fields: [{ name: "caption", type: "text" }],
+    } as unknown as ReconcilableField;
+    const fields = [
+      { name: "title", type: "text" },
+      laidOut([slides]),
+    ] as ReconcilableField[];
+    const result = plan({
+      storedFields: fields,
+      liveMain: liveTableFor(fields, { localized: true }),
+      liveCompanion: companionWith([{ name: "title" }, { name: "slides" }]),
+      storedLocalized: true,
+    });
+
+    expect(result.blockers).toEqual([]);
+    expect(result.removed).toEqual([]);
+    expect(result.unchanged).toBe(true);
+  });
+
+  it("still refuses a translated text inside the group whose column is on both tables", () => {
+    // Not a container: a text has one column, so a copy on each table is the half-applied
+    // enable the repair cannot settle, inside the group as beside it.
+    const fields = stored();
+    const live = liveTableFor(fields, { localized: false });
+    const result = plan({
+      storedFields: fields,
+      liveMain: live,
+      liveCompanion: companionWith([{ name: "title" }, { name: "note" }]),
+      storedLocalized: true,
+    });
+
+    expect(result.blockers).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "column-on-both-tables",
+          fieldName: "note",
+        }),
+      ])
+    );
   });
 });

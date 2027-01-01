@@ -11,7 +11,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../../plugins/test-nextly";
-import type { MetaService } from "../meta-service";
+import { readMetaEntryOn, type MetaService } from "../meta-service";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -81,6 +81,31 @@ describe.each(getConfiguredTestDialects())(
       });
       await later;
       expect(await m.get("probe.race")).toEqual({ by: "second" });
+    });
+
+    // A caller holding a Drizzle handle and no adapter reads a key through the same read the
+    // service makes: a value, an absent key and a stored null answer alike on both.
+    it("reads a key on a bare handle exactly as the service reads it", async () => {
+      const m = await meta(dialect);
+      await m.set("probe.read.object", { by: "first", n: 1 });
+      await m.set("probe.read.null", null);
+      const db = current!.adapter.getDrizzle();
+      for (const key of [
+        "probe.read.object",
+        "probe.read.null",
+        "probe.read.absent",
+      ]) {
+        expect(await readMetaEntryOn(db, dialect, key)).toEqual(
+          await m.getEntry(key)
+        );
+      }
+      expect(await readMetaEntryOn(db, dialect, "probe.read.object")).toEqual({
+        present: true,
+        value: { by: "first", n: 1 },
+      });
+      expect(await readMetaEntryOn(db, dialect, "probe.read.absent")).toEqual({
+        present: false,
+      });
     });
   }
 );
