@@ -176,15 +176,7 @@ describe("what the pair itself removes", () => {
     expect(removedWithTheChange(change, key("uq_v"), live)).toBe(true);
   });
 
-  it("names a list's plain index, and blocks on a text's own unique key", () => {
-    const toList = changeOf(f("v", "text"), f("v", "chips"));
-    expect(
-      removedWithTheChange(
-        toList,
-        { property: "index", name: "idx_v", reason: "", ownerCan: "" },
-        live
-      )
-    ).toBe(true);
+  it("blocks on a text's own unique key", () => {
     expect(
       removedWithTheChange(
         changeOf(
@@ -195,6 +187,62 @@ describe("what the pair itself removes", () => {
         live
       )
     ).toBe(false);
+  });
+
+  describe("an index on a field that becomes a list", () => {
+    const index = (name: string) => ({
+      property: "index" as const,
+      name,
+      reason: "",
+      ownerCan: "",
+    });
+    const held = {
+      ...live,
+      ownIndex: "idx_v",
+      heldByAnother: (name: string) => name.startsWith("seo_"),
+    };
+    const toOne = { relationTo: "posts" };
+    const LISTS = [
+      ["a text becoming chips", f("v", "text"), f("v", "chips")],
+      [
+        "a relationship coming to keep several entries",
+        f("v", "relationship", toOne),
+        f("v", "relationship", { ...toOne, hasMany: true }),
+      ],
+    ] as const;
+
+    it.each(LISTS)(
+      "removes only the field's own plain one: %s",
+      (_, from, to) => {
+        const change = changeOf(from, to, "mysql");
+        expect(removedWithTheChange(change, index("idx_v"), held)).toBe(true);
+        expect(removedWithTheChange(change, index("IDX_V"), held)).toBe(true);
+        // A plugin's, one made by hand, and the field's own unique one.
+        for (const name of ["seo_v", "by_hand", "uq_v"]) {
+          expect(removedWithTheChange(change, index(name), held)).toBe(false);
+        }
+        // No own index known: nothing is taken for it.
+        expect(removedWithTheChange(change, index("idx_v"), live)).toBe(false);
+      }
+    );
+
+    it.each(["relationship", "upload"])(
+      "removes a unique %s's own unique one, which a list never has, and not another owner's",
+      type => {
+        const change = changeOf(
+          f("v", type, { ...toOne, unique: true }),
+          f("v", type, { ...toOne, hasMany: true }),
+          "mysql"
+        );
+        expect(removedWithTheChange(change, index("uq_v"), held)).toBe(true);
+        expect(
+          removedWithTheChange(change, index("seo_uq"), {
+            ...held,
+            uniqueKeys: new Set(["uq_v", "seo_uq"]),
+          })
+        ).toBe(false);
+      }
+    );
   });
 });
 

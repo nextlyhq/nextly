@@ -14,6 +14,12 @@
  * - **A unique text on MySQL:** becoming an email keeps its collation's equality, so `Café@x.io` is
  *   still refused beside `cafe@x.io`; becoming a long text, whose column takes a unique index only
  *   on a prefix, is refused naming the unique index.
+ * - **A field becoming a list:** only the plain index Nextly gave the field goes with the change.
+ *   MySQL's JSON column takes no index, so a plugin's index on a relationship coming to keep several
+ *   entries, or on a text becoming chips, and a unique text's own index are refused naming them,
+ *   while the relationship's foreign key still stands. SQLite and PostgreSQL keep the index.
+ * - **Unique turned off and the type changed in one save:** refused where the new type cannot keep
+ *   the index the column still has, saying to turn off Unique first; the two saves go ahead.
  * - **A default:** converted by the pair's rule, so a text default that is no number refuses a text
  *   becoming a number, naming the default.
  *
@@ -208,6 +214,45 @@ describe.each(RUNS)(
 
     const uniqueIndex = uniqueIndexNameForColumn(valueTable, "v");
 
+    /**
+     * A plugin's index on `v` of `table`, recorded as its install records an element it adds to
+     * another owner's table. `prefix` keys that many characters, as MySQL has to on a text column.
+     */
+    async function addPluginIndex(
+      t: TestNextly,
+      table: string,
+      prefix?: number
+    ): Promise<void> {
+      const keyed =
+        prefix !== undefined && dialect === "mysql"
+          ? `${q("v")}(${prefix})`
+          : q("v");
+      await sql(t, `CREATE INDEX tcarry_seo_v ON ${q(table)} (${keyed})`);
+      await new SchemaOwnersRepository(t.adapter.getDrizzle(), dialect).upsert([
+        {
+          tableName: table,
+          elementKind: "index",
+          elementName: "tcarry_seo_v",
+          ownerKind: "plugin",
+          ownerId: "seo-kit",
+          migratedBy: "plugin:seo-kit",
+          ownerVersion: null,
+          schemaVersion: null,
+          state: "active",
+        } as never,
+      ]);
+    }
+
+    /** The entity's table as the database holds it. */
+    async function liveTable(t: TestNextly) {
+      const live = await introspectLiveSnapshot(
+        t.adapter.getDrizzle(),
+        dialect,
+        [TABLE]
+      );
+      return live.tables[0];
+    }
+
     if (perLanguage) {
       // JSON is kept on the entity's own table, never per language: a text becoming JSON stops
       // being kept per language in the same change, which is refused before anything runs, the
@@ -291,7 +336,80 @@ describe.each(RUNS)(
         expect(await schemaVersion(t)).toBe(before);
         expect(await read(t)).toEqual({ a: null });
       });
+
+      // Judged on the index the column has, which this save would only drop: two saves, each of
+      // which says what it does, rather than one that drops the uniqueness on the way.
+      it("refuses a unique text becoming JSON as Unique is turned off, saying to turn it off first, and then goes ahead", async () => {
+        const t = await boot([{ name: "v", type: "text", unique: true }]);
+        await write(t, "a", {});
+        const before = await schemaVersion(t);
+
+        expect(await save(t, [{ name: "v", type: "json" }])).toMatchObject(
+          refusedSaying(new RegExp(uniqueIndex), /turn off Unique first/)
+        );
+        expect(await schemaVersion(t)).toBe(before);
+
+        expect(await save(t, [{ name: "v", type: "text" }])).toBeUndefined();
+        expect(await save(t, [{ name: "v", type: "json" }])).toBeUndefined();
+      });
     }
+
+    if (dialect === "mysql" && !perLanguage) {
+      it("refuses a unique text becoming a unique list, naming the unique index, and changes nothing", async () => {
+        const t = await boot([{ name: "v", type: "text", unique: true }]);
+        await write(t, "a", {});
+        const before = await schemaVersion(t);
+
+        expect(
+          await save(t, [{ name: "v", type: "chips", unique: true }])
+        ).toMatchObject(refusedSaying(new RegExp(uniqueIndex), /unique index/));
+
+        expect(await schemaVersion(t)).toBe(before);
+        expect(
+          (await liveTable(t))?.indexes?.some(i => i.name === uniqueIndex)
+        ).toBe(true);
+      });
+    }
+
+    it("judges a plugin's index on a relationship coming to keep several entries: refused on MySQL before its key is dropped, kept elsewhere", async () => {
+      const t = await boot([]);
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "createCollection",
+        {},
+        { name: TARGET, label: "Author", fields: [] }
+      );
+      const one = { name: "v", type: "relationship", relationTo: TARGET };
+      expect(await save(t, [one])).toBeUndefined();
+      await addPluginIndex(t, TABLE);
+      const author = (await t.nextly.create({
+        collection: TARGET,
+        data: { title: "ada" },
+      } as never)) as { item: { id: string } };
+      expect(await write(t, "a", { v: author.item.id })).toBeUndefined();
+      const before = await schemaVersion(t);
+      const standing = async () => {
+        const table = await liveTable(t);
+        return {
+          key: table?.foreignKeys?.some(fk => fk.columns.includes("v")),
+          index: table?.indexes?.some(i => i.name === "tcarry_seo_v"),
+        };
+      };
+      // The control: both stand before the save.
+      expect(await standing()).toEqual({ key: true, index: true });
+
+      const refusal = await save(t, [{ ...one, hasMany: true }]);
+
+      if (dialect === "mysql") {
+        expect(refusal).toMatchObject(refusedSaying(/tcarry_seo_v/, /seo-kit/));
+        expect(await schemaVersion(t)).toBe(before);
+        // Nothing ran: the relationship's own key would have gone first.
+        expect(await standing()).toEqual({ key: true, index: true });
+      } else {
+        expect(refusal).toBeUndefined();
+        expect(await standing()).toEqual({ key: false, index: true });
+      }
+    });
 
     if (dialect === "mysql") {
       it("keeps a unique text's collation becoming an email, so a value it held equal is still refused", async () => {
@@ -411,41 +529,19 @@ describe.each(RUNS)(
       });
     }
 
-    // Per language a text becoming JSON is refused first, as above.
-    if (!perLanguage)
+    // Per language a text becoming JSON or a list is refused first, as above.
+    for (const type of perLanguage ? [] : ["json", "chips"]) {
       it(
         dialect === "sqlite"
-          ? "keeps a plugin's index on a text becoming JSON, which keeps the column as it is"
-          : "refuses a text a plugin has an index on becoming JSON, naming the index and the plugin",
+          ? `keeps a plugin's index on a text becoming ${type}, which keeps the column as it is`
+          : `refuses a text a plugin has an index on becoming ${type}, naming the index and the plugin`,
         async () => {
           const t = await boot([{ name: "v", type: "text" }]);
-          // MySQL keys a text column by a prefix of it, as an index on one has to.
-          const keyed = dialect === "mysql" ? `${q("v")}(50)` : q("v");
-          await sql(
-            t,
-            `CREATE INDEX tcarry_seo_v ON ${q(valueTable)} (${keyed})`
-          );
-          // Recorded as a plugin's install records an element it adds to another owner's table.
-          await new SchemaOwnersRepository(
-            t.adapter.getDrizzle(),
-            dialect
-          ).upsert([
-            {
-              tableName: valueTable,
-              elementKind: "index",
-              elementName: "tcarry_seo_v",
-              ownerKind: "plugin",
-              ownerId: "seo-kit",
-              migratedBy: "plugin:seo-kit",
-              ownerVersion: null,
-              schemaVersion: null,
-              state: "active",
-            } as never,
-          ]);
+          await addPluginIndex(t, valueTable, 50);
           await write(t, "a", {});
           const before = await schemaVersion(t);
 
-          const refusal = await save(t, [{ name: "v", type: "json" }]);
+          const refusal = await save(t, [{ name: "v", type }]);
 
           if (dialect === "sqlite") {
             expect(refusal).toBeUndefined();
@@ -460,6 +556,7 @@ describe.each(RUNS)(
           }
         }
       );
+    }
 
     // The definition's own check refuses a number field's text default before the type change is
     // judged, naming it: the change is refused before anything runs, in that check's words.

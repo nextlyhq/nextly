@@ -20,7 +20,8 @@
  *   rule would lose or block blocks the change.
  * - **What the field's own type sets and the pair removes** is part of the change, named and never
  *   blocking: a relationship's foreign key once it keeps several targets as a list, a one-to-one's
- *   uniqueness, and a list's plain index.
+ *   uniqueness, and the plain index Nextly gave a field that becomes a list. Another owner's index,
+ *   and a field's own unique one, still block.
  *
  * A character set or collation the new type has no place for is named as not carried, and blocks
  * nothing: no stored value depends on it.
@@ -201,7 +202,9 @@ function keepsOneIdNoMore(change: FieldTypeChange): boolean {
 /**
  * Whether the plan's element is the field's own, set by its type and removed by the pair itself,
  * so it is named and does not block: a relationship's foreign key once it keeps its targets as a
- * list, the uniqueness of a one-to-one that stops being one, and a list's plain index.
+ * list, the uniqueness of a one-to-one that stops being one, and the plain index Nextly gives a
+ * field that becomes a list. Any other index on the column, a plugin's, the app's, one made by hand
+ * or a field's own unique one, is removed by nothing here: it blocks.
  */
 export function removedWithTheChange(
   change: FieldTypeChange,
@@ -211,10 +214,15 @@ export function removedWithTheChange(
     uniqueKeys: ReadonlySet<string>;
     /** The plain index Nextly gives the field's column (`indexNameForColumn`). */
     ownIndex?: string;
+    /** Whether a plugin or the app is recorded as holding an element of that name. */
+    heldByAnother?: (name: string) => boolean;
   }
 ): boolean {
   const to = change.toType;
   const toList = to.family === "list" || to.relation?.kept === "list";
+  const isOwnIndex =
+    element.property === "index" &&
+    live.ownIndex?.toLowerCase() === element.name.toLowerCase();
   if (keepsOneIdNoMore(change)) {
     // Its key, and the index that serves it (MySQL names the two alike) or that its column was
     // given for joins (`indexNameForColumn`): another owner's index on the column still blocks.
@@ -222,23 +230,24 @@ export function removedWithTheChange(
       return true;
     }
     if (
-      element.property === "index" &&
-      (live.foreignKeys.has(element.name) ||
-        live.ownIndex?.toLowerCase() === element.name.toLowerCase())
+      isOwnIndex ||
+      (element.property === "index" && live.foreignKeys.has(element.name))
     ) {
       return true;
     }
   }
-  // A one-to-one's uniqueness is its own (`builderColumnIsUnique`), and goes once it is one no more.
+  // A one-to-one's uniqueness is its own (`builderColumnIsUnique`), and goes once it is one no more;
+  // so does a unique upload's or relationship's once it keeps a list, which is never unique.
   if (
-    change.from.type === "relationship" &&
+    change.fromType.family === "relationship" &&
     builderColumnIsUnique(change.from) &&
     !builderColumnIsUnique(change.to) &&
-    live.uniqueKeys.has(element.name)
+    live.uniqueKeys.has(element.name) &&
+    live.heldByAnother?.(element.name) !== true
   ) {
     return true;
   }
-  return toList && element.property === "index";
+  return toList && isOwnIndex;
 }
 
 /**
@@ -368,6 +377,11 @@ async function plannedCarry(
     foreignKeys: foreignKeysOn(args.live, args.column),
     uniqueKeys: new Set(keys),
     ownIndex: indexNameForColumn(args.table, args.column),
+    heldByAnother: (name: string) =>
+      // A plugin's own field can have its unique index recorded as the plugin's: it is the field's.
+      name.toLowerCase() !==
+        uniqueIndexNameForColumn(args.table, args.column).toLowerCase() &&
+      ![THE_FIELD, NO_RECORDED_OWNER].includes(ownerOf(name)),
   };
   const blocks: CarriedBlock[] = [];
   const notes: CarriedNote[] = [];
@@ -375,7 +389,9 @@ async function plannedCarry(
     if (removedWithTheChange(args.change, element, live)) {
       notes.push(removedNote(element.property, element.name));
     } else {
-      blocks.push(blockOf(element, live.uniqueKeys, ownerOf));
+      blocks.push(
+        blockOf(element, live.uniqueKeys, ownerOfElement(args.change, ownerOf))
+      );
     }
   }
   notes.push(...keysRemovedWithTheChange(args.change, live.foreignKeys, notes));
@@ -414,14 +430,14 @@ function foreignKeysOn(
 function blockOf(
   element: CannotCarry,
   uniqueKeys: ReadonlySet<string>,
-  ownerOf: (name: string) => string
+  ownerOf: (element: CannotCarry) => string
 ): CarriedBlock {
   const property =
     uniqueKeys.has(element.name) &&
     (element.property === "index" || element.property === "key")
       ? "unique index"
       : element.property;
-  const owner = ownerOf(element.name);
+  const owner = ownerOf(element);
   return {
     property,
     name: element.name,
@@ -429,6 +445,21 @@ function blockOf(
     reason: element.reason,
     ownerCan: typeChangeFix(property, owner),
   };
+}
+
+/**
+ * Who holds an element of the plan: the field, for the column default a field stating a `default`
+ * was created with, which the plan names by its column; otherwise as `ownerOf` reads its name.
+ */
+function ownerOfElement(
+  change: FieldTypeChange,
+  ownerOf: (name: string) => string
+): (element: CannotCarry) => string {
+  const stated = change.from.default;
+  return element =>
+    element.property === "default" && stated !== undefined && stated !== null
+      ? THE_FIELD
+      : ownerOf(element.name);
 }
 
 /** An element the pair itself removes, as the review names it. */
