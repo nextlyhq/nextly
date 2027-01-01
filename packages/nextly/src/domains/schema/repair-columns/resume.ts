@@ -19,7 +19,11 @@ import { parseColumnType } from "../value-conversion/column-type";
 
 import { notJsonCondition } from "./clearing";
 import { compareColumn } from "./column-comparison";
-import type { RecordedProgress } from "./record";
+import {
+  deleteRepair,
+  readUnfinishedRepairs,
+  type RecordedProgress,
+} from "./record";
 import type {
   ColumnFinding,
   ColumnState,
@@ -204,6 +208,54 @@ export async function liveProgressOf(
 ): Promise<{ live: ColumnState | null; reached: number | null }> {
   const live = await readLiveState(db, dialect, progress);
   return { live, reached: await liveStepOf(db, dialect, progress, live) };
+}
+
+/**
+ * Whether an unfinished repair never started, by its record and by its column, and the column is
+ * its next migration's: it has left its field as last migrated and stands where that migration
+ * takes it, as a sync or a reload leaves one. Finishing the repair would undo that.
+ */
+function neverStartedAndSynced(
+  progress: RecordedProgress,
+  findings: readonly ColumnFinding[]
+): boolean {
+  if (progress.step !== 0) return false;
+  const here = findings.filter(f => isAt(f, progress.table, progress.column));
+  if (here.some(f => f.kind === "differs")) return false;
+  return here.some(f => {
+    if (f.kind !== "pending-migration") return false;
+    const { live, applied } = f;
+    const next = f.registered ?? f.configured;
+    return (
+      live !== null &&
+      applied !== null &&
+      next !== null &&
+      holds(live, progress.from) &&
+      !holds(live, applied) &&
+      holds(live, next)
+    );
+  });
+}
+
+/**
+ * The repairs an apply has to finish. Where one never started and a sync changed its column, its
+ * record is removed: nothing was converted, and the column is reported as pending its migration.
+ * Kept, every run would report it as interrupted, and none could finish it.
+ */
+export async function repairsToFinish(
+  db: unknown,
+  dialect: SupportedDialect,
+  findings: readonly ColumnFinding[]
+): Promise<RecordedProgress[]> {
+  const toFinish: RecordedProgress[] = [];
+  for (const progress of await readUnfinishedRepairs(db, dialect)) {
+    if (neverStartedAndSynced(progress, findings)) {
+      await deleteRepair(db, dialect, progress.id);
+    } else {
+      toFinish.push(progress);
+    }
+  }
+  return toFinish;
 }
 
 /**

@@ -109,6 +109,7 @@ import {
   notResumed,
   progressFinding,
   progressStepName,
+  repairsToFinish,
   stepName,
 } from "./resume";
 import { findingLock, type TableWaitSettings } from "./run-report";
@@ -424,13 +425,13 @@ class ApplyRun {
   }
 
   async run(): Promise<RepairColumnsDocument> {
-    const unfinished = await readUnfinishedRepairs(this.db, this.dialect);
     const findings = await findColumnDifferences({
       db: this.db,
       dialect: this.dialect,
       entities: this.args.entities,
       waits: this.waits,
     });
+    const unfinished = await repairsToFinish(this.db, this.dialect, findings);
     const records: RepairRecord[] = [];
     // Each unfinished conversion first, before any other column converts.
     for (const progress of unfinished) {
