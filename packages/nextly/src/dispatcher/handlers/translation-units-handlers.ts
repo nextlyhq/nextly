@@ -5,8 +5,6 @@
  *
  * @module dispatcher/handlers/translation-units-handlers
  */
-import { z } from "zod";
-
 import {
   respondAction,
   respondData,
@@ -21,18 +19,12 @@ import { unitsAnswer } from "../../domains/i18n/pipeline/unit-answer";
 import { requireParam } from "../helpers/validation";
 import type { Params } from "../types";
 
-import { FieldNamed, parsed, requestCaller } from "./source-review-handlers";
-
-/** The language a request's units are in. */
-const LanguageNamed = FieldNamed.pick({ locale: true });
-
-/** The body of a dismissal: the language the suggestion is in. */
-const DismissBody = LanguageNamed.strict();
-
-/** The body of an acceptance: the same, with the text the person changed the suggestion to. */
-const AcceptBody = LanguageNamed.extend({
-  value: z.unknown().optional(),
-}).strict();
+import { parsed, requestCaller } from "./source-review-handlers";
+import {
+  AcceptBody,
+  DismissBody,
+  LanguageNamed,
+} from "./translation-request-bodies";
 
 /** `GET …/translation-units?locale=`, of one document. */
 export async function respondTranslationUnits(
