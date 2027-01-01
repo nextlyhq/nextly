@@ -83,6 +83,8 @@ const NO_CALLER_OF_ITS_OWN: Record<string, string> = {
   forms: "submits as a visitor does",
   notices: "names the person whose inbox it is",
   principals: "tells who a plugin's signed-in person is, and reads no content",
+  rateLimit:
+    "removes the limit store's expired entries, whoever asks, and reads no content",
 };
 
 /** The releases take their caller by other names. */

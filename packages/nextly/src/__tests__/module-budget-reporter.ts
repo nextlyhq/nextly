@@ -310,13 +310,19 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * REST route, three that run the whole command line, whose program gained 22
  * modules, and the production guard of the dev server, which has crossed the
  * line before.
+ * The heavy-file pin fell to 231 when CI measured 228 on 1 January 2027, at
+ * 30007913bb, and a tail mean of 1,872, under its pin. Ten files went back
+ * under the line: each runs a listed command through the program, whose
+ * runner now loads the code that works on a site only where a command does.
+ * Six others crossed it: the three tests of the AI setup commands, two of
+ * `migrate:check` and one of a run as the installation.
  * Each pin is the higher measurement plus its margin, at most the lower
  * measurement plus it, so it holds on both. A run that measures below a pin by
  * more than twice its margin fails, naming the pin to set; the list is
  * refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 235, tailMeanModules: 1_892 };
+export const BUDGET = { heavyFiles: 231, tailMeanModules: 1_892 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

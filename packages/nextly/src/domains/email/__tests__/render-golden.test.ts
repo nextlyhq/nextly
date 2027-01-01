@@ -16,7 +16,7 @@
  * data: typical values, hostile values, nothing at all, and values that are
  * not strings.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EmailTemplateInsert } from "../../../schemas/email-templates/types";
 import {
@@ -207,6 +207,17 @@ const TEMPLATES: Array<[string, TemplateFields]> = [
 ];
 
 describe("every template renders exactly as before", () => {
+  // The layout prints the current year where the data gives none, as the pinned emails hold it.
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ["Date"],
+      now: new Date("2026-06-15T12:00:00Z"),
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("matches the pinned output of the engine it replaced", async () => {
     const out: Record<string, Record<string, unknown>> = {};
     for (const [slug, template] of TEMPLATES) {
