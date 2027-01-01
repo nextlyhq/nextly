@@ -15,9 +15,11 @@
  *   still refused beside `cafe@x.io`; becoming a long text, whose column takes a unique index only
  *   on a prefix, is refused naming the unique index.
  * - **A field becoming a list:** only the plain index Nextly gave the field goes with the change.
- *   MySQL's JSON column takes no index, so a plugin's index on a relationship coming to keep several
- *   entries, or on a text becoming chips, and a unique text's own index are refused naming them,
- *   while the relationship's foreign key still stands. SQLite and PostgreSQL keep the index.
+ *   MySQL's JSON column takes no index, so an index made by hand or a plugin's, on a relationship
+ *   coming to keep several entries or on a text becoming chips, and a unique text's own index are
+ *   refused naming them, while the relationship's foreign key still stands. No other check knows an
+ *   index made by hand. SQLite keeps each, its column staying as it is; PostgreSQL keeps one made by
+ *   hand and refuses over a plugin's, in the check of what another owner built.
  * - **Unique turned off and the type changed in one save:** refused where the new type cannot keep
  *   the index the column still has, saying to turn off Unique first; the two saves go ahead.
  * - **A default:** converted by the pair's rule, so a text default that is no number refuses a text
@@ -215,11 +217,12 @@ describe.each(RUNS)(
     const uniqueIndex = uniqueIndexNameForColumn(valueTable, "v");
 
     /**
-     * A plugin's index on `v` of `table`, recorded as its install records an element it adds to
-     * another owner's table. `prefix` keys that many characters, as MySQL has to on a text column.
+     * An index on `v` of `table` made by hand, which no record names. `prefix` keys that many
+     * characters, as MySQL has to on a text column.
      */
-    async function addPluginIndex(
+    async function addIndex(
       t: TestNextly,
+      name: string,
       table: string,
       prefix?: number
     ): Promise<void> {
@@ -227,7 +230,19 @@ describe.each(RUNS)(
         prefix !== undefined && dialect === "mysql"
           ? `${q("v")}(${prefix})`
           : q("v");
-      await sql(t, `CREATE INDEX tcarry_seo_v ON ${q(table)} (${keyed})`);
+      await sql(t, `CREATE INDEX ${name} ON ${q(table)} (${keyed})`);
+    }
+
+    /**
+     * A plugin's index on `v` of `table`, recorded as its install records an element it adds to
+     * another owner's table.
+     */
+    async function addPluginIndex(
+      t: TestNextly,
+      table: string,
+      prefix?: number
+    ): Promise<void> {
+      await addIndex(t, "tcarry_seo_v", table, prefix);
       await new SchemaOwnersRepository(t.adapter.getDrizzle(), dialect).upsert([
         {
           tableName: table,
@@ -371,45 +386,80 @@ describe.each(RUNS)(
       });
     }
 
-    it("judges a plugin's index on a relationship coming to keep several entries: refused on MySQL before its key is dropped, kept elsewhere", async () => {
-      const t = await boot([]);
-      await dispatchCollections(
-        {} as ServiceContainer,
-        "createCollection",
-        {},
-        { name: TARGET, label: "Author", fields: [] }
+    for (const index of ["tcarry_by_hand_v", "tcarry_seo_v"]) {
+      const byHand = index === "tcarry_by_hand_v";
+      const refused =
+        dialect === "mysql" || (dialect === "postgresql" && !byHand);
+      const whose = byHand ? "an index made by hand" : "a plugin's index";
+      it(
+        refused
+          ? `refuses a relationship with ${whose} coming to keep several entries, naming it, before its key is dropped`
+          : `keeps ${whose} on a relationship coming to keep several entries`,
+        async () => {
+          const t = await boot([]);
+          await dispatchCollections(
+            {} as ServiceContainer,
+            "createCollection",
+            {},
+            { name: TARGET, label: "Author", fields: [] }
+          );
+          const one = { name: "v", type: "relationship", relationTo: TARGET };
+          expect(await save(t, [one])).toBeUndefined();
+          if (byHand) await addIndex(t, index, TABLE);
+          else await addPluginIndex(t, TABLE);
+          const author = await t.nextly.create({
+            collection: TARGET,
+            data: { title: "ada" },
+          } as never);
+          expect(await write(t, "a", { v: author.item.id })).toBeUndefined();
+          const before = await schemaVersion(t);
+          const standing = async () => {
+            const table = await liveTable(t);
+            return {
+              key: table?.foreignKeys?.some(fk => fk.columns.includes("v")),
+              index: table?.indexes?.some(i => i.name === index),
+            };
+          };
+          // The control: both stand before the save.
+          expect(await standing()).toEqual({ key: true, index: true });
+
+          const refusal = await save(t, [{ ...one, hasMany: true }]);
+
+          // Nothing ran where it is refused: the relationship's own key would have gone first.
+          expect(await standing()).toEqual({ key: refused, index: true });
+          if (refused) {
+            expect(wordsOf(refusal)).toMatch(new RegExp(index));
+            if (dialect === "mysql") {
+              expect(refusal).toMatchObject(
+                refusedSaying(
+                  new RegExp(index),
+                  byHand ? /no owner Nextly records/ : /seo-kit/
+                )
+              );
+            }
+            expect(await schemaVersion(t)).toBe(before);
+          } else {
+            expect(refusal).toBeUndefined();
+          }
+        }
       );
-      const one = { name: "v", type: "relationship", relationTo: TARGET };
-      expect(await save(t, [one])).toBeUndefined();
-      await addPluginIndex(t, TABLE);
-      const author = await t.nextly.create({
-        collection: TARGET,
-        data: { title: "ada" },
-      } as never);
-      expect(await write(t, "a", { v: author.item.id })).toBeUndefined();
-      const before = await schemaVersion(t);
-      const standing = async () => {
-        const table = await liveTable(t);
-        return {
-          key: table?.foreignKeys?.some(fk => fk.columns.includes("v")),
-          index: table?.indexes?.some(i => i.name === "tcarry_seo_v"),
-        };
-      };
-      // The control: both stand before the save.
-      expect(await standing()).toEqual({ key: true, index: true });
+    }
 
-      const refusal = await save(t, [{ ...one, hasMany: true }]);
+    if (dialect === "mysql" && !perLanguage) {
+      it("refuses a text with an index made by hand becoming chips, naming it, and changes nothing", async () => {
+        const t = await boot([{ name: "v", type: "text" }]);
+        await addIndex(t, "tcarry_by_hand_v", TABLE, 50);
+        await write(t, "a", {});
+        const before = await schemaVersion(t);
 
-      if (dialect === "mysql") {
-        expect(refusal).toMatchObject(refusedSaying(/tcarry_seo_v/, /seo-kit/));
+        expect(await save(t, [{ name: "v", type: "chips" }])).toMatchObject(
+          refusedSaying(/tcarry_by_hand_v/, /no owner Nextly records/)
+        );
+
         expect(await schemaVersion(t)).toBe(before);
-        // Nothing ran: the relationship's own key would have gone first.
-        expect(await standing()).toEqual({ key: true, index: true });
-      } else {
-        expect(refusal).toBeUndefined();
-        expect(await standing()).toEqual({ key: false, index: true });
-      }
-    });
+        expect(await read(t)).toEqual({ a: null });
+      });
+    }
 
     if (dialect === "mysql") {
       it("keeps a unique text's collation becoming an email, so a value it held equal is still refused", async () => {
