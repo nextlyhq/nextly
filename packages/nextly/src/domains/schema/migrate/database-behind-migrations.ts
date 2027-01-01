@@ -34,7 +34,7 @@ import {
 } from "../migrate-create/snapshot-io";
 import type { NextlySchemaSnapshot } from "../pipeline/diff/types";
 
-import { sidesOfFiles } from "./line-states";
+import { anyRecordOfEarlierRelease, sidesOfFiles } from "./line-states";
 import {
   orderedMigrations,
   qualifiedFilename,
@@ -237,8 +237,12 @@ export async function appliedSnapshotsOf(
     throw error;
   }
   const files = new Map<string, SnapshotFile>();
+  const waiting: string[] = [];
   for (const name of names.reverse()) {
-    if (!(await isApplied(ledgerNameOfSnapshot(name)))) continue;
+    if (!(await isApplied(ledgerNameOfSnapshot(name)))) {
+      waiting.push(name.replace(/\.snapshot\.json$/, ""));
+      continue;
+    }
     try {
       files.set(
         name.replace(/\.snapshot\.json$/, ""),
@@ -269,7 +273,41 @@ export async function appliedSnapshotsOf(
       ...appOwnedTables(target),
     });
   }
+  // A merge record an earlier release wrote repeats the other branches' changes: rolled back, it
+  // has undone them, though their migrations are applied. While one is not applied, only what the
+  // newest snapshot holds as well is looked for, and applying the record makes the rest again.
+  const newest = applied.at(-1);
+  const filed = newest && files.get(newest.migration);
+  if (filed && (await anyRecordOfEarlierRelease(metaDir, waiting))) {
+    newest.snapshot = heldByBoth(newest.snapshot, filed.snapshot);
+  }
   return applied;
+}
+
+/** The tables of `one` that `other` has too, each with the columns both hold. */
+function heldByBoth(
+  one: NextlySchemaSnapshot,
+  other: NextlySchemaSnapshot
+): NextlySchemaSnapshot {
+  const columns = new Map(
+    other.tables.map(table => [
+      table.name,
+      new Set(table.columns.map(column => column.name)),
+    ])
+  );
+  return {
+    ...one,
+    tables: one.tables.flatMap(table => {
+      const held = columns.get(table.name);
+      if (held === undefined) return [];
+      return [
+        {
+          ...table,
+          columns: table.columns.filter(each => held.has(each.name)),
+        },
+      ];
+    }),
+  };
 }
 
 /** One line per missing table or column, as the refusal names them. */
