@@ -24,6 +24,8 @@ The snapshot keeps each file of the migration as it read then, every dialect's v
 - Put the migration's files back as they were, without any file added since, and make the change in a new migration.
 - Or, only where neither the migration nor its record was applied to any database, and no migration was written after them on any branch: delete the record and its snapshot in `meta/`, and run the command again.
 
+It does not record two merged branches that change the same table or column either, as `nextly migrate:create` does not. See [MIGRATION_HISTORY_FORKED](/docs/cli/errors/migration-history-forked).
+
 A hand-written migration that only changes rows (`INSERT`, `UPDATE` and `DELETE`, such as a backfill) leaves every snapshot true and never makes the history unverifiable. Any other statement, one the system cannot classify included, counts as changing the schema.
 
 ## Fix

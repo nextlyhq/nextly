@@ -11,6 +11,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -409,6 +410,48 @@ describe.each(getConfiguredTestDialects())(
       expect(passed.refused, passed.said).toBe(false);
       const applied = await migrate(both);
       expect(applied.refused, applied.said).toBe(false);
+    }, 120_000);
+
+    // The record names every branch end, so it would record the merge too, and `nextly migrate`
+    // would then run two files that add one column.
+    it("branches that both add a column, one with a hand-written migration, are not recorded as merged", async () => {
+      // One branch: a generated migration that adds the column, then a hand-written one.
+      const first = await migrateCreate(postsWith(["color"]), "color");
+      expect(first.refused, first.said).toBe(false);
+      await pause(5);
+      const index = await handWritten(
+        "index_color",
+        `CREATE INDEX ms_color ON ${POSTS_TABLE} (title);`
+      );
+      // The other branch, written from the same migration without them.
+      const aside = mkdtempSync(join(tmpdir(), "nextly-branch-aside-"));
+      const theirs = [
+        fileOf("color"),
+        `meta/${fileOf("color").replace(/\.sql$/, ".snapshot.json")}`,
+        index,
+      ];
+      mkdirSync(join(aside, "meta"));
+      for (const name of theirs) {
+        renameSync(join(dir, "migrations", name), join(aside, name));
+      }
+      await pause(5);
+      const second = await migrateCreate(postsWith(["color"]), "color_too");
+      expect(second.refused, second.said).toBe(false);
+      for (const name of theirs) {
+        renameSync(join(aside, name), join(dir, "migrations", name));
+      }
+      rmSync(aside, { recursive: true, force: true });
+      const before = sqlFiles();
+      expect(before).toHaveLength(4);
+
+      const refused = await snapshot(postsWith(["color"]), ["--yes"]);
+
+      expect(refused.code, JSON.stringify(refused.document)).not.toBe(0);
+      expect(refused.document.errors[0]?.code).toBe("MIGRATION_HISTORY_FORKED");
+      expect(JSON.stringify(refused.document.errors[0])).toContain(
+        `${POSTS_TABLE}.color`
+      );
+      expect(sqlFiles()).toEqual(before);
     }, 120_000);
 
     it("records with no DATABASE_URL set", async () => {

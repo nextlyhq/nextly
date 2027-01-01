@@ -24,6 +24,7 @@ import {
   asAccountedFor,
   unverifiableHandWritten,
 } from "./hand-written-history";
+import { refuseUnrecordableMerge } from "./history-line";
 import {
   declaredSchemaInputs,
   differencesFromNewestSnapshot,
@@ -61,13 +62,17 @@ const NAME_OF_RECORD = "record_snapshot";
 /**
  * The hand-written migrations to account for, with every difference the newest snapshot has from
  * the configuration; null where the history is verifiable, so there is nothing to record. Refused
- * where one changed since a snapshot accounted for it, which a second snapshot cannot put right.
+ * where one changed since a snapshot accounted for it, which a second snapshot cannot put right, and
+ * where the folder holds branches that cannot be recorded as merged (`refuseUnrecordableMerge`).
  */
 export async function accountingFindings(
   args: UnwrittenChangesArgs
 ): Promise<AccountingFindings | null> {
   const found = await unverifiableHandWritten(args.migrationsDir, args.dialect);
   if (found.length === 0) return null;
+  // The record names every branch end, so it would record a merge as `migrate:create` does: of
+  // branches that change the same thing, which `migrate:create` refuses, as well.
+  await refuseUnrecordableMerge(args.migrationsDir);
   if (found.some(each => each.changed !== undefined)) {
     throw migrationHistoryUnverifiable(found, { nothingWritten: true });
   }

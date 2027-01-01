@@ -62,7 +62,9 @@ export interface UnrecordedMerge {
    * What more than one branch changes, as `table` or `table.column`: the
    * branches cannot be applied one after another where there is any, since
    * each was written against the same thing as it stood before the other.
-   * Undefined where the branches share no parent to compare them from.
+   * Undefined where the branches share no parent to compare them from, and
+   * where a blank migration is among them and nothing generated shows one:
+   * what it makes is in no snapshot.
    */
   overlap: string[] | undefined;
   /** Whether a blank migration, written by hand, is among them. */
@@ -614,17 +616,46 @@ export async function unrecordedMerges(
       members,
       newest:
         branches.find(branch => branch.includes(latest?.base ?? "")) ?? [],
-      // Read from snapshots, so only where every branch has one and the
-      // parent they share is in the folder to compare them from.
-      overlap:
-        parent === undefined ||
-        blank ||
-        (parent !== null && !line.placed.some(each => each.base === parent))
-          ? undefined
-          : await overlapOf(line, parent, heads),
+      overlap: await comparedOverlap({ line, parent, branches, heads, blank }),
       blank,
     },
   ];
+}
+
+/**
+ * What the branches change in common, as their snapshots tell it: undefined where the parent they
+ * share is not in the folder to compare them from, or where a blank migration is among them and the
+ * generated ones show nothing in common, since what the blank one makes is in no snapshot. What
+ * those do show stands whatever it makes.
+ */
+async function comparedOverlap(args: {
+  line: Line;
+  parent: string | null | undefined;
+  branches: readonly (readonly string[])[];
+  heads: readonly string[];
+  blank: boolean;
+}): Promise<string[] | undefined> {
+  const { line, parent, branches } = args;
+  if (
+    parent === undefined ||
+    (parent !== null && !line.placed.some(each => each.base === parent))
+  ) {
+    return undefined;
+  }
+  if (!args.blank) return overlapOf(line, parent, args.heads);
+  const generated = new Set(
+    line.placed.filter(each => each.blank !== true).map(each => each.base)
+  );
+  // Each branch's last generated migration; a branch of blank ones alone shows no change.
+  const ends = branches.flatMap(branch => {
+    const own = branch.filter(base => generated.has(base));
+    const end = own.findLast(
+      base => !own.some(other => line.known(other).has(base))
+    );
+    return end === undefined ? [] : [end];
+  });
+  const overlap = ends.length < 2 ? [] : await overlapOf(line, parent, ends);
+  return overlap.length > 0 ? overlap : undefined;
 }
 
 /**

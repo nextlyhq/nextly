@@ -257,6 +257,36 @@ describe("the merges a migration history does not record", () => {
     expect(await unrecordedMerges(dir)).toEqual([]);
   });
 
+  // What a blank migration makes is in no snapshot, but two generated ones that add one column
+  // cannot both run, whatever the blank one beside them makes.
+  it("finds what generated migrations both change beside a blank one, and leaves open what they don't", async () => {
+    migration("0001_a", null, undefined, [], { dc_posts: ["title"] });
+    migration("0002_b", "0001_a", undefined, [], {
+      dc_posts: ["title", "color"],
+    });
+    migration("0003_c", "0001_a", undefined, [], {
+      dc_posts: ["title", "color"],
+    });
+    blank("0004_index", "0003_c");
+
+    expect((await unrecordedMerges(dir))[0]).toMatchObject({
+      blank: true,
+      overlap: ["dc_posts.color"],
+    });
+    await expect(refuseUnrecordableMerge(dir)).rejects.toThrow(
+      "They both change dc_posts.color"
+    );
+
+    migration("0003_c", "0001_a", undefined, [], {
+      dc_posts: ["title", "size"],
+    });
+    expect((await unrecordedMerges(dir))[0]).toMatchObject({
+      blank: true,
+      overlap: undefined,
+    });
+    await refuseUnrecordableMerge(dir);
+  });
+
   it("counts a blank migration that states no place as no part of the line, and one after a migration as accounted for by the next", async () => {
     migration("0001_a", null);
     writeFileSync(join(dir, "0002_old_blank.sql"), "-- Migration: old\n");
