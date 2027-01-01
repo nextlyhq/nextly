@@ -250,13 +250,19 @@ describe("assertDeclaredTablesProduced", () => {
     ).toBeUndefined();
   });
 
-  it("counts a table created with IF NOT EXISTS, under its own name or one renamed later", async () => {
+  it("counts a table created with IF NOT EXISTS, one renamed later, and one its entry creates second", async () => {
     for (const up of [
       ["CREATE TABLE IF NOT EXISTS pa__tags (id varchar(36) PRIMARY KEY)"],
       [
         "CREATE TABLE IF NOT EXISTS pa__labels (id varchar(36) PRIMARY KEY)",
         "ALTER TABLE pa__labels RENAME TO pa__tags",
       ],
+      [
+        "CREATE TABLE IF NOT EXISTS pa__labels (id varchar(36) PRIMARY KEY)",
+        "ALTER TABLE IF EXISTS pa__labels RENAME TO pa__tags",
+      ],
+      // Two statements in one entry, which a module's list is split into.
+      [`${createNotes}; ${createTags};`],
     ]) {
       expect(
         await refusalOf(ownersOf([["pa__tags", A]]), [
@@ -264,6 +270,19 @@ describe("assertDeclaredTablesProduced", () => {
         ])
       ).toBeUndefined();
     }
+  });
+
+  it("refuses a table only a rename with IF EXISTS would leave, of a table no module makes", async () => {
+    expect(
+      await refusalOf(ownersOf([["pa__tags", A]]), [
+        setOf(A, [
+          moduleOf("001_rename", [
+            createNotes,
+            "ALTER TABLE IF EXISTS pa__labels RENAME TO pa__tags",
+          ]),
+        ]),
+      ])
+    ).toMatchObject({ logContext: { plugin: A, tables: ["pa__tags"] } });
   });
 
   it("refuses a table created with IF NOT EXISTS that a later module drops", async () => {
@@ -332,12 +351,12 @@ describe("assertDeclaredTablesProduced", () => {
     {
       what: "a function a query calls",
       up: "SELECT make_tags()",
-      on: dialects,
+      on: ["postgresql"],
     },
     {
-      what: "the second statement of one entry",
-      up: `${createNotes}; ${createTags};`,
-      on: dialects,
+      what: "a function a query with a WITH calls",
+      up: "WITH made AS (SELECT make_tags()) SELECT * FROM made",
+      on: ["postgresql"],
     },
     {
       what: "a virtual table",
@@ -360,20 +379,49 @@ describe("assertDeclaredTablesProduced", () => {
     }
   );
 
-  it("still refuses beside statements that make no table: a function's definition, an index, a comment", async () => {
-    expect(
-      await refusalOf(ownersOf([["pa__tags", A]]), [
-        setOf(A, [
-          moduleOf("001_notes", [
-            `${createNotes};`,
-            "CREATE FUNCTION pa__touch() RETURNS trigger AS $$ BEGIN NEW.id := OLD.id; RETURN NEW; END; $$ LANGUAGE plpgsql",
-            "CREATE INDEX pa__notes_id ON pa__notes (id)",
-            "COMMENT ON TABLE pa__notes IS 'notes; and more'",
-          ]),
-        ]),
-      ])
-    ).toMatchObject({ logContext: { plugin: A, tables: ["pa__tags"] } });
-  });
+  it.each<{ on: SupportedDialect; beside: readonly string[] }>([
+    {
+      on: "postgresql",
+      beside: [
+        "CREATE FUNCTION pa__touch() RETURNS trigger AS $$ BEGIN NEW.id := OLD.id; RETURN NEW; END; $$ LANGUAGE plpgsql",
+        "COMMENT ON TABLE pa__notes IS 'notes; and more'",
+        "SELECT setval('pa__notes_seq', (SELECT max(n) FROM pa__notes))",
+      ],
+    },
+    {
+      on: "mysql",
+      beside: [
+        "CREATE TRIGGER pa__touch AFTER INSERT ON pa__notes FOR EACH ROW BEGIN UPDATE pa__a SET n = 1; UPDATE pa__b SET n = 1; END",
+        "WITH latest AS (SELECT 1 AS n) UPDATE pa__notes SET n = (SELECT n FROM latest)",
+      ],
+    },
+    {
+      on: "sqlite",
+      beside: [
+        "CREATE TRIGGER pa__touch AFTER INSERT ON pa__notes BEGIN UPDATE pa__a SET n = 1; UPDATE pa__b SET n = 1; END",
+        "WITH latest AS (SELECT 1 AS n) UPDATE pa__notes SET n = (SELECT n FROM latest)",
+      ],
+    },
+  ])(
+    "still refuses beside statements that make no table: a routine's or trigger's definition, a comment, a query ($on)",
+    async ({ on, beside }) => {
+      expect(
+        await refusalOf(
+          ownersOf([["pa__tags", A]]),
+          [
+            setOf(A, [
+              moduleOf("001_notes", [
+                `${createNotes};`,
+                "CREATE INDEX pa__notes_id ON pa__notes (id)",
+                ...beside,
+              ]),
+            ]),
+          ],
+          on
+        )
+      ).toMatchObject({ logContext: { plugin: A, tables: ["pa__tags"] } });
+    }
+  );
 
   it("lets a run go on where the database has the table already, and warns that the next one would lack it", async () => {
     const declared = ownersOf([

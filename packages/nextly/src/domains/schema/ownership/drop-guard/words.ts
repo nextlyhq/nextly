@@ -301,29 +301,31 @@ export function placesNames(
 const OTHER_TABLE_KINDS = new Set(["VIRTUAL", "FOREIGN"]);
 
 /**
- * Whether a list entry may make a table whose name its text does not give a reader of CREATE and
- * RENAME: it runs code (`MAY_PLACE_ANY_NAME`) or a query, which may call a function or select into
- * a new table; it makes a virtual or foreign table; or it holds a second statement, and only the
- * first of an entry is read as creating. A routine's definition makes nothing until one of those
- * runs it, so the statements of its body are not counted.
+ * Whether a statement may make a table whose name its text does not give a reader of CREATE and
+ * RENAME: it runs code (`MAY_PLACE_ANY_NAME`), it makes a virtual or foreign table, or on
+ * PostgreSQL it is a query, which may call a function that makes one or select into a new one. No
+ * query does on the other databases, and setting a sequence's value makes nothing. A routine's or
+ * trigger's definition makes nothing either until something runs it, so its body is not asked.
  */
-export function mayMakeUnreadTable(tokens: readonly Token[]): boolean {
+export function mayMakeUnreadTable(
+  tokens: readonly Token[],
+  dialect: SupportedDialect
+): boolean {
   const opener = wordAt(tokens, 0);
+  const next = wordAt(tokens, 1);
   if (MAY_PLACE_ANY_NAME.has(opener)) return true;
-  if (opener === "SELECT" || opener === "WITH") return true;
-  if (opener === "CREATE" && OTHER_TABLE_KINDS.has(wordAt(tokens, 1))) {
-    return true;
-  }
-  let depth = 0;
-  let ended = false;
-  for (const token of tokens) {
-    if (token.kind !== "end") {
-      if (ended) return true;
-    } else if (token.body === "open") depth += 1;
-    else if (token.body === "close") depth -= 1;
-    else if (depth === 0) ended = true;
-  }
-  return false;
+  if (opener === "CREATE") return OTHER_TABLE_KINDS.has(next);
+  if (dialect !== "postgresql") return false;
+  return opener === "WITH" || (opener === "SELECT" && next !== "SETVAL");
+}
+
+/** Whether a statement is an `ALTER TABLE IF EXISTS`, which passes where the table is not there. */
+export function altersTableIfPresent(tokens: readonly Token[]): boolean {
+  return (
+    wordAt(tokens, 0) === "ALTER" &&
+    wordAt(tokens, 1) === "TABLE" &&
+    wordAt(tokens, 2) === "IF"
+  );
 }
 
 /** The word at `at`, upper-cased; empty where another token or none stands there. */

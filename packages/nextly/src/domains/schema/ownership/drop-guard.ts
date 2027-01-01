@@ -191,6 +191,7 @@ import {
 } from "./drop-guard/statement-lists";
 import {
   placesNames,
+  altersTableIfPresent,
   mayMakeUnreadTable,
   writtenName,
   storedNameKey,
@@ -2627,16 +2628,20 @@ export function tablesCreatedBy(
  * Reads a list for the tables it leaves standing in a database that had none, which is another
  * question than the guard's: what a list is credited with having made. There, `CREATE TABLE IF NOT
  * EXISTS` makes its table, and a rename that runs leaves a table under its new name, whatever it
- * was called. A table under a name that is not local, or that a statement may make without naming
+ * was called; one that passes where its table is absent (`IF EXISTS`) does so only for a table this
+ * list made. A table under a name that is not local, or that a statement may make without naming
  * it (`mayMakeUnreadTable`), leaves the answer not known (`unread`).
  */
 class StandingReader extends DropReader {
   unread = false;
+  /** Whether the statement being read does nothing where its table is absent. */
+  private onlyIfPresent = false;
 
   override read(statement: string): void {
-    super.read(statement);
     const tokens = new Lexer(this.dialect, statement).tokens(statement);
-    if (mayMakeUnreadTable(tokens)) this.unread = true;
+    if (mayMakeUnreadTable(tokens, this.dialect)) this.unread = true;
+    this.onlyIfPresent = altersTableIfPresent(tokens);
+    super.read(statement);
   }
 
   override create(table: TableRef): void {
@@ -2650,7 +2655,7 @@ class StandingReader extends DropReader {
 
   override rename(from: TableRef, to: TableRef): void {
     super.rename(from, to);
-    this.create(to);
+    if (!this.onlyIfPresent) this.create(to);
   }
 }
 
@@ -2663,7 +2668,8 @@ class StandingReader extends DropReader {
  * takes from it. MySQL's runs built from the live catalog are read as the plain statements each
  * amounts to, as the guard reads them. Undefined where that is not known: the list cannot be read,
  * it may change which table an unqualified name reaches, or it may make a table under a name its
- * text does not show (`StandingReader`).
+ * text does not show (`StandingReader`). Each entry is one statement, as a module's are
+ * (`pluginModuleStatements`).
  */
 export function tablesStandingAfter(
   statements: readonly string[],
