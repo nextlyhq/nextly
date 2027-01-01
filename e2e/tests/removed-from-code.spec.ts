@@ -194,6 +194,13 @@ for (const state of REMOVED_STATES) {
       await gotoAdmin(page, `/singles/${staged.single.slug}`);
       await expectNotice(page, staged, staged.single);
       await expectNoWrites(page);
+      if (keepsTables(state)) {
+        // The editor itself, read-only: a screen that failed to read the
+        // document offers nothing that writes either.
+        const field = page.locator("main").getByRole("textbox").first();
+        await expect(field).toBeVisible();
+        await expect(field).not.toBeEditable();
+      }
     });
   });
 }

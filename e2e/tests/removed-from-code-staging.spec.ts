@@ -48,14 +48,14 @@ test("a staging whose wait for the listing fails leaves nothing behind", async (
 
   // Every state's collection and Single, their tables where the state keeps
   // them, the five drop migrations and the two snapshots that record one of
-  // the drops. A kept collection's tables are two:
-  // the copied tags keep their translated fields in a `_locales` table
-  // beside the main one, and the staging copies it too.
+  // the drops. A kept collection's tables are two, and a kept Single's: each
+  // keeps its translated fields in a `_locales` table beside the main one, and
+  // the staging copies it too.
   expect(written?.rows).toHaveLength(14);
-  expect(written?.tables).toHaveLength(9);
+  expect(written?.tables).toHaveLength(12);
   expect(
     written?.tables.filter(table => table.endsWith("_locales"))
-  ).toHaveLength(3);
+  ).toHaveLength(6);
   expect(written?.files).toHaveLength(7);
 
   expect(await leftoversOf(run)).toEqual({ rows: [], tables: [], files: [] });

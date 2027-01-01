@@ -148,9 +148,9 @@ function tableExists(db: DatabaseSync, table: string): boolean {
 }
 
 /**
- * The table a collection keeps its values per language in, beside its main
- * table: every text field is stored there, so a copy of the main table alone
- * holds no values.
+ * The table a collection or Single keeps its values per language in, beside
+ * its main table: every text field is stored there, so a copy of the main
+ * table alone holds no values.
  */
 const localesOf = (table: string): string => `${table}_locales`;
 
@@ -444,6 +444,13 @@ async function writeStaged(
         db.exec(
           `CREATE TABLE ${quote(single.table)} AS SELECT * FROM ${quote(landingTable)}`
         );
+        // And the document's, its title among them: without this table the
+        // Single's read fails, and its edit screen shows no editor.
+        if (tableExists(db, localesOf(landingTable))) {
+          db.exec(
+            `CREATE TABLE ${quote(localesOf(single.table))} AS SELECT * FROM ${quote(localesOf(landingTable))}`
+          );
+        }
       }
 
       if (drop !== undefined) {
@@ -459,6 +466,7 @@ async function writeStaged(
           "-- UP",
           `DROP TABLE IF EXISTS ${quote(localesOf(collection.table))};`,
           `DROP TABLE ${quote(collection.table)};`,
+          `DROP TABLE IF EXISTS ${quote(localesOf(single.table))};`,
           `DROP TABLE ${quote(single.table)};`,
           "",
           "-- DOWN",
@@ -508,6 +516,7 @@ export async function unstageRemovedEntities(
       db.prepare("DELETE FROM dynamic_singles WHERE slug = ?").run(single.slug);
       db.exec(`DROP TABLE IF EXISTS ${quote(localesOf(collection.table))}`);
       db.exec(`DROP TABLE IF EXISTS ${quote(collection.table)}`);
+      db.exec(`DROP TABLE IF EXISTS ${quote(localesOf(single.table))}`);
       db.exec(`DROP TABLE IF EXISTS ${quote(single.table)}`);
     }
     for (const id of staged.eventIds) {
