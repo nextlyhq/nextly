@@ -18,6 +18,7 @@ import { createScratchDatabase } from "../../../../../__tests__/helpers/fresh-da
 import { runMigrate } from "../../../../../cli/commands/migrate";
 import { runMigrateCheck } from "../../../../../cli/commands/migrate-check";
 import { runMigrateCreate } from "../../../../../cli/commands/migrate-create";
+import { runMigrateResolve } from "../../../../../cli/commands/migrate-resolve";
 import type { CommandContext } from "../../../../../cli/program";
 import { createLogger } from "../../../../../cli/utils/logger";
 import { defineConfig } from "../../../../../config";
@@ -490,9 +491,23 @@ export class BuilderProject {
     );
   }
 
-  migrate(url: string): Promise<Ran> {
+  /** `nextly migrate` over `url`; `acceptDataLoss` gives the consent a deletion asks for. */
+  migrate(
+    url: string,
+    options: { acceptDataLoss?: boolean } = {}
+  ): Promise<Ran> {
     this.use(url);
-    return this.command(context => runMigrate({ cwd: this.root }, context));
+    return this.command(context =>
+      runMigrate({ cwd: this.root, ...options }, context)
+    );
+  }
+
+  /** `nextly migrate:resolve --failed-cleanup` over `url`: `file` ran in part and is to run again. */
+  resolveToRunAgain(url: string, file: string): Promise<Ran> {
+    this.use(url);
+    return this.command(context =>
+      runMigrateResolve({ cwd: this.root, failedCleanup: file }, context)
+    );
   }
 
   /** The entity's registry row in `url`, or in the instance's own database: its settings, parsed. */
