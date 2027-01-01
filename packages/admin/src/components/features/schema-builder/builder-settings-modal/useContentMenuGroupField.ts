@@ -46,7 +46,7 @@ function selectedOption(
  * spelling; a group the menu does not list yet (one only this entity names,
  * or one read from the older `sidebarGroup`) stays offered while it is chosen.
  */
-export function groupFieldOptions(
+function groupFieldOptions(
   names: readonly string[],
   value: string | undefined,
   adding: boolean
