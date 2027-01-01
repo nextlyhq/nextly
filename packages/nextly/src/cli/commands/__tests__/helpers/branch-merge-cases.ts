@@ -917,10 +917,12 @@ export function branchMergeCases(args: {
           );
           for (const name of gone) expect(columns).not.toContain(name);
           expect(await adapter.tableExists(TAGS_TABLE)).toBe(true);
-          expect(await registered(adapter)).toEqual({
-            ...before,
-            [POSTS]: before[POSTS].filter(name => !gone.includes(name)),
-          });
+          // No configuration says an order here: the fields stand as the files left add them.
+          const after = await registered(adapter);
+          expect([...after[POSTS]].sort()).toEqual(
+            before[POSTS].filter(name => !gone.includes(name)).sort()
+          );
+          expect({ ...after, [POSTS]: [] }).toEqual({ ...before, [POSTS]: [] });
           expect(await outside(adapter)).toEqual(kept);
         },
         240_000
