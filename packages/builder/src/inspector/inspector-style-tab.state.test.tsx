@@ -139,7 +139,7 @@ function chooseTarget(name: string): void {
   );
   fireEvent.click(
     within(screen.getByRole("menu")).getByRole("menuitemradio", {
-      name: new RegExp(`^.?\\s*${name}`),
+      name: new RegExp(`^.?\\s*Edit ${name} style`),
     })
   );
 }
@@ -187,5 +187,29 @@ describe("the State menu for what the bar edits", () => {
     chooseTarget("Card");
     expect(onChange).toHaveBeenCalledWith("base");
     expect(states()).toEqual(["Normal", "Hover", "Focus", "Pressed"]);
+  });
+});
+
+describe("the state line over the Style tab (R-60)", () => {
+  it("says the state in the bar, not over the sections, and goes back to Normal", () => {
+    const onChange = vi.fn();
+    mount("hover", onChange);
+    const line = bar().querySelector("[data-editing-state-line]");
+    expect(line?.textContent).toBe("Editing Hover · Back to Normal");
+    // One line, in the pinned bar: the tinted sections say it no more.
+    expect(document.querySelectorAll("[data-editing-state-line]")).toHaveLength(
+      1
+    );
+    expect(
+      document.querySelector(".nx-style-tab__body")?.getAttribute("data-state")
+    ).toBe("hover");
+
+    fireEvent.click(
+      within(bar()).getByRole("button", { name: "Back to Normal" })
+    );
+    expect(onChange).toHaveBeenLastCalledWith("base");
+    expect(document.activeElement).toBe(
+      within(bar()).getByRole("button", { name: /^State: / })
+    );
   });
 });

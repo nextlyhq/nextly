@@ -112,9 +112,14 @@ async function openTargets(page: Page) {
   return menu;
 }
 
-/** A target in the open menu, by the name it starts with. */
+/**
+ * A target in the open menu, by the name it starts with: "This block", or a
+ * worn style's "Edit <name> style".
+ */
 const targetItem = (page: Page, name: string) =>
-  page.getByRole("menuitemradio", { name: new RegExp(`^${name}\\b`) });
+  page.getByRole("menuitemradio", {
+    name: new RegExp(`^(?:Edit )?${name}\\b`),
+  });
 
 /** Make a worn style, or "This block", the target from the menu. */
 async function chooseTarget(page: Page, name: string): Promise<void> {
@@ -235,7 +240,7 @@ test.describe("shared styles on a block", () => {
     ]);
     await page.getByRole("tab", { name: "Style" }).click();
     await expect(targetChip(page)).toHaveAccessibleName("Editing: This block");
-    expect(await targetLabels(page)).toEqual(["● This block", "◆ Card"]);
+    expect(await targetLabels(page)).toEqual(["● This block", "◆ Edit Card style"]);
 
     // The bar's box stands apart from the inspector it sits on, in both
     // schemes, read from the computed colours rather than by eye.
@@ -275,8 +280,11 @@ test.describe("shared styles on a block", () => {
     );
     // Counted across the site, whole: both blocks, on the one page that
     // holds them.
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveText(
+      "Editing shared style: Card"
+    );
     await expect(bar(page).locator("[data-shared-reach]")).toHaveText(
-      "Shared style · used on 2 blocks on 1 page. Changes here change all of them."
+      "Used on 2 blocks on 1 page"
     );
 
     // A change to the style reaches both blocks.
@@ -384,9 +392,9 @@ test.describe("shared styles on a block", () => {
 
     expect(await targetLabels(page)).toEqual([
       "● This block",
-      "◆ one",
-      "◆ two",
-      "◆ three",
+      "◆ Edit one style",
+      "◆ Edit two style",
+      "◆ Edit three style",
     ]);
     // One shared style per block in this release: no second one is offered.
     await openTargets(page);
@@ -411,8 +419,8 @@ test.describe("shared styles on a block", () => {
     await page.getByRole("menuitem", { name: /^Remove one/ }).click();
     expect(await targetLabels(page)).toEqual([
       "● This block",
-      "◆ two",
-      "◆ three",
+      "◆ Edit two style",
+      "◆ Edit three style",
     ]);
     // Back to this block, to read what the block itself holds.
     await chooseTarget(page, "This block");
@@ -420,7 +428,7 @@ test.describe("shared styles on a block", () => {
     // Detached: the look stays on the block, the style goes.
     await openTargets(page);
     await page.getByRole("menuitem", { name: /^Detach three/ }).click();
-    expect(await targetLabels(page)).toEqual(["● This block", "◆ two"]);
+    expect(await targetLabels(page)).toEqual(["● This block", "◆ Edit two style"]);
     await expect(await block(page, A)).toHaveCSS("color", NAVY.rgb);
     await expect(colourField(page)).toHaveValue(NAVY.hex);
 

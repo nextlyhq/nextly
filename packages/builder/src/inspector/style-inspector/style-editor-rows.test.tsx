@@ -278,7 +278,7 @@ function editSharedStyle(page: BlockDocument, selected: string): void {
   );
   fireEvent.click(
     within(screen.getByRole("menu")).getByRole("menuitemradio", {
-      name: /^Card/,
+      name: /^Edit Card style/,
     })
   );
 }

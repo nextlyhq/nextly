@@ -10,9 +10,10 @@
  *   choosing it turns the chip green and adds its line.
  * - The block's line, the tab row and the bar stay on screen while a long
  *   Style tab scrolls, and keep their place in the keyboard order.
- * - Editing Hover tints the sections and says so, in light and dark; axe
- *   finds nothing on the bar or the tinted sections in either theme, its
- *   contrast rule included.
+ * - Editing Hover tints the sections and says so in the bar ("Editing Hover ·
+ *   Back to Normal"), in light and dark; axe finds nothing on the bar or the
+ *   tinted sections in either theme, its contrast rule included.
+ * - Selecting another block while Hover is edited goes back to Normal (R-60).
  *
  * @module builder-editing-bar.spec
  */
@@ -217,14 +218,20 @@ test.describe("the editing bar", () => {
     // Choosing it as the target is the one change that adds a line.
     await targetChip(page).click();
     await page
-      .getByRole("menuitemradio", { name: new RegExp(`^${CARD.label}`) })
+      .getByRole("menuitemradio", {
+        name: new RegExp(`^Edit ${CARD.label} style`),
+      })
       .click();
     await expect(targetChip(page)).toHaveAccessibleName(
       `Editing: shared style ${CARD.label}`
     );
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      /^Shared style · .*Changes here change all of them\.$/
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveText(
+      `Editing shared style: ${CARD.label}`
     );
+    await expect(bar(page).locator("[data-shared-reach]")).not.toBeEmpty();
+    await expect(
+      bar(page).getByRole("button", { name: "Back to this block" })
+    ).toBeVisible();
     await scrollPanelTop(page);
     const shared = await box(bar(page));
     expect(shared.y).toBe(start.bar.y);
@@ -270,14 +277,61 @@ test.describe("the editing bar", () => {
     await expect(
       page.getByRole("menuitem", { name: /^Remove\s*Bar saved/ })
     ).toBeVisible();
-    await page.getByRole("menuitemradio", { name: /^Bar saved/ }).click();
+    await page
+      .getByRole("menuitemradio", { name: /^Edit Bar saved style/ })
+      .click();
     await expect(targetChip(page)).toHaveAccessibleName(
       "Editing: shared style Bar saved"
     );
     await expect(targetChip(page)).toHaveText(/◆\s*Bar saved/);
-    await expect(bar(page).locator("[data-shared-reach]")).toContainText(
-      "Changes here change all of them."
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveText(
+      "Editing shared style: Bar saved"
     );
+
+    // "Back to this block" ends it, focus back on the target chip.
+    await bar(page).getByRole("button", { name: "Back to this block" }).click();
+    await expect(targetChip(page)).toHaveAccessibleName("Editing: This block");
+    await expect(targetChip(page)).toBeFocused();
+    await expect(bar(page).locator("[data-shared-editing]")).toHaveCount(0);
+  });
+
+  test("goes back to Normal when another block is selected while Hover is edited", async ({
+    page,
+  }) => {
+    await openEditorWith(
+      page,
+      [
+        {
+          id: BUTTON,
+          type: "core/button",
+          version: 1,
+          props: { label: "Bar button", href: "/" },
+        },
+        {
+          id: HEADING,
+          type: "core/heading",
+          version: 1,
+          props: { text: "Bar heading", level: "h2" },
+        },
+      ],
+      BUTTON
+    );
+    await styleTab(page, BUTTON);
+    await bar(page)
+      .getByRole("button", { name: /^State: / })
+      .click();
+    await page.getByRole("menuitemradio", { name: /^Hover/ }).click();
+    await expect(bar(page).locator("[data-edit-state]")).toHaveText("Hover");
+    await expect(
+      inspector(page).locator("[data-editing-state-line]")
+    ).toHaveText("Editing Hover · Back to Normal");
+
+    // Another block: the state is the block's, so the bar says Normal.
+    await clickBlock(page, HEADING);
+    await expect(bar(page).locator("[data-edit-state]")).toHaveText("Normal");
+    await expect(
+      inspector(page).locator("[data-editing-state-line]")
+    ).toHaveCount(0);
   });
 
   test("keeps the tab row and the bar on screen while a long Style tab scrolls", async ({
@@ -409,7 +463,7 @@ test.describe("the editing bar", () => {
       await expect(bar(page).locator("[data-edit-state]")).toHaveText("Hover");
       await expect(
         inspector(page).locator("[data-editing-state-line]")
-      ).toHaveText("You are editing Hover. Normal stays as it is.");
+      ).toHaveText("Editing Hover · Back to Normal");
       expect(await ground(), "the sections are tinted").not.toBe(normal);
       // The state chip is drawn in the state's colour, unlike the device.
       const [state, device] = await Promise.all([

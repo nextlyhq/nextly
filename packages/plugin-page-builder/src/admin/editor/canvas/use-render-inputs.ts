@@ -127,10 +127,12 @@ import { canvasConditionsFor } from "./visitor-lists";
  * inspectability half is asked of the same predicate the panel's own early
  * return uses, so the two cannot disagree about what is inspectable.
  *
- * Derived rather than written back, so the author's choice SURVIVES: they
- * shift-click a second block, the canvas returns to the normal appearance, and
- * clicking back to one block restores the state they were editing. Writing
- * `base` into the state instead would silently discard it.
+ * Derived rather than written back, so the author's choice survives a
+ * Shift-click: they add a second block, the canvas returns to the normal
+ * appearance, and clicking back to the one block restores the state they were
+ * editing. Writing `base` into the state instead would silently discard it.
+ * Selecting ANOTHER block on its own is different: the inspector writes
+ * `base` then (R-60), since a state is edited on the block it was chosen on.
  */
 export function shownStyleStateFor(
   editing: StyleState,
@@ -140,10 +142,10 @@ export function shownStyleStateFor(
 ): StyleState {
   const switcherIsOnScreen =
     selectedIds.length <= 1 && selectionIsInspectable(document, selectedId);
-  // Shown as Normal, too, on a block that doesn't offer the state (Disabled,
-  // chosen on a Button, then a Box selected): its values there would never
-  // match, and saving refuses them. Kept, not reset, as above, so selecting
-  // a Button again brings Disabled back.
+  // Shown as Normal, too, on a block that doesn't offer the state (Disabled
+  // restored by the host over a Box): its values there would never match,
+  // and saving refuses them. Kept, not reset, as above; a different block
+  // selected on its own is reset to Normal by the inspector (R-60).
   return switcherIsOnScreen && stateOfferedAt(document, selectedId, editing)
     ? editing
     : "base";

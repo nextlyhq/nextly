@@ -1,7 +1,9 @@
 /**
  * The interaction state the editor shows is one the selected block offers:
- * Disabled, chosen on a Button, shows as Normal on a Box, so nothing is
- * written there that saving refuses, and comes back on the Button.
+ * Disabled, held while a Box is shown, shows as Normal on it, so nothing is
+ * written there that saving refuses. (Selecting another block on its own
+ * goes back to Normal in the inspector, per R-60; this is the derivation
+ * the canvas reads whatever the held state is.)
  *
  * @module admin/editor/canvas/use-render-inputs.state.test
  */

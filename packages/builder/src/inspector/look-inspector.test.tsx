@@ -694,11 +694,7 @@ describe("a block style's states and devices, in the style editor", () => {
       "Disabled",
     ]);
     fireEvent.click(items[4] as HTMLElement);
-    expect(
-      await screen.findByText(
-        "You are editing Disabled. Normal stays as it is."
-      )
-    ).toBeTruthy();
+    expect(await screen.findByText("Editing Disabled")).toBeTruthy();
   });
 
   it("offers the switch with no state choice from the host at all", () => {
@@ -716,7 +712,7 @@ describe("a block style's states and devices, in the style editor", () => {
     expect(screen.getByRole("button", { name: /^State: Normal/ })).toBeTruthy();
   });
 
-  it("starts another look at Normal, and says the state beside the controls", async () => {
+  it("starts another look at Normal, and says the state in its bar", async () => {
     const other: NamedClass = {
       ...ghost,
       id: "look:acme/button:soft",
@@ -728,9 +724,12 @@ describe("a block style's states and devices, in the style editor", () => {
       <Host writeStyles={vi.fn()} library={[ghost, other]} />
     );
     await chooseState("Hover");
+    // In the look's bar, with the way back, as a block's editing bar says it.
     expect(
-      screen.getByText("You are editing Hover. Normal stays as it is.")
-    ).toBeTruthy();
+      within(screen.getByRole("group", { name: "Editing Ghost" }))
+        .getByText("Editing Hover")
+        .closest("[data-editing-state-line]")?.textContent
+    ).toBe("Editing Hover · Back to Normal");
     view.rerender(
       <Host writeStyles={vi.fn()} library={[ghost, other]} lookId={other.id} />
     );
@@ -740,7 +739,7 @@ describe("a block style's states and devices, in the style editor", () => {
         { name: /^State: Normal/ }
       )
     ).toBeTruthy();
-    expect(screen.queryByText(/You are editing Hover/)).toBeNull();
+    expect(screen.queryByText("Editing Hover")).toBeNull();
     // Back on the first look, it opens at Normal again, not the Hover it
     // was left at.
     view.rerender(<Host writeStyles={vi.fn()} library={[ghost, other]} />);
@@ -750,6 +749,16 @@ describe("a block style's states and devices, in the style editor", () => {
         { name: /^State: Normal/ }
       )
     ).toBeTruthy();
+  });
+
+  it("goes back to Normal from the state line, focus on the State chip", async () => {
+    render(<Host writeStyles={vi.fn()} library={[ghost]} />);
+    await chooseState("Hover");
+    const bar = screen.getByRole("group", { name: "Editing Ghost" });
+    fireEvent.click(within(bar).getByRole("button", { name: "Back to Normal" }));
+    const chip = within(bar).getByRole("button", { name: /^State: Normal/ });
+    expect(document.activeElement).toBe(chip);
+    expect(bar.querySelector("[data-editing-state-line]")).toBeNull();
   });
 
   it("writes a hover colour set while Hover is chosen under :hover on the page", async () => {

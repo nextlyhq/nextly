@@ -497,21 +497,82 @@ describe("the tab that shows as the selection moves", () => {
     expect(onChange).toHaveBeenLastCalledWith("base");
   });
 
-  it("keeps a forced state while the tab shown stays Style", () => {
-    // The control: passing through a Spacer on Style is no leaving.
+  it("goes back to Normal on another block, though the tab shown stays Style", () => {
+    // Reversed: this kept Hover from a Button to a Spacer; R-60 asks to go
+    // back to Normal when another block is selected.
     const onChange = vi.fn();
     const hovering = { state: "hover" as const, onChange };
     const view = render(
       <InspectorPanel editor={editorFor("button")} styleState={hovering} />
     );
     expect(shownTabName()).toBe("Style");
-    view.rerender(
-      <InspectorPanel editor={editorFor("spacer")} styleState={hovering} />
-    );
+    // The same block again is no other block.
     view.rerender(
       <InspectorPanel editor={editorFor("button")} styleState={hovering} />
     );
-    expect(onChange).not.toHaveBeenCalledWith("base");
+    expect(onChange).not.toHaveBeenCalled();
+
+    view.rerender(
+      <InspectorPanel editor={editorFor("spacer")} styleState={hovering} />
+    );
+    expect(shownTabName()).toBe("Style");
+    expect(onChange).toHaveBeenCalledWith("base");
+  });
+
+  it("keeps the state when a Shift-click adds a block, and back on the one block", () => {
+    const onChange = vi.fn();
+    const hovering = { state: "hover" as const, onChange };
+    const view = render(
+      <InspectorPanel editor={editorFor("button")} styleState={hovering} />
+    );
+    // The Spacer added to the selection, the newest the primary.
+    const both = {
+      ...editorFor("spacer"),
+      selection: { ids: ["button", "spacer"], primary: "spacer" },
+    } as EditorState;
+    view.rerender(<InspectorPanel editor={both} styleState={hovering} />);
+    view.rerender(
+      <InspectorPanel editor={editorFor("button")} styleState={hovering} />
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("asks nothing of the host on another block while the state is Normal", () => {
+    const onChange = vi.fn();
+    const normal = { state: "base" as const, onChange };
+    const view = render(
+      <InspectorPanel editor={editorFor("button")} styleState={normal} />
+    );
+    choose("Style");
+    view.rerender(
+      <InspectorPanel editor={editorFor("spacer")} styleState={normal} />
+    );
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Content tab on a narrower screen size (R-60)", () => {
+  const NOTE = "Content settings apply on every screen size.";
+
+  it("says its settings apply on every screen size while Tablet or Phone is chosen", () => {
+    const view = render(
+      <InspectorPanel editor={editorFor("button")} breakpoint="tablet" />
+    );
+    const content = screen.getByRole("tabpanel", { name: "Content" });
+    expect(within(content).getByText(NOTE)).toBeTruthy();
+    view.rerender(
+      <InspectorPanel editor={editorFor("button")} breakpoint="mobile" />
+    );
+    expect(within(content).getByText(NOTE)).toBeTruthy();
+  });
+
+  it("says nothing of it on the base screen size", () => {
+    const view = render(<InspectorPanel editor={editorFor("button")} />);
+    expect(screen.queryByText(NOTE)).toBeNull();
+    view.rerender(
+      <InspectorPanel editor={editorFor("button")} breakpoint="base" />
+    );
+    expect(screen.queryByText(NOTE)).toBeNull();
   });
 });
 

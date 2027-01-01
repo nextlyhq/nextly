@@ -441,6 +441,8 @@ export interface StyleTargetBarProps {
   readonly breakpoints?: BreakpointSet;
   readonly state: StyleState;
   readonly stateControl?: React.ReactNode;
+  /** Go back to Normal, from the bar's state line. */
+  readonly onBackToNormal?: (() => void) | undefined;
   /** Opens Design's Block styles at a block type, from under the tiles. */
   readonly onEditBlockStyles?: ((blockType: string) => void) | undefined;
 }

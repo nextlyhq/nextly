@@ -740,9 +740,9 @@ test.describe("block styles in the Styles tab", () => {
     await expect(
       bar.getByRole("button", { name: /^State: Hover/ })
     ).toBeVisible();
-    await expect(
-      page.getByText("You are editing Hover. Normal stays as it is.")
-    ).toBeVisible();
+    await expect(bar.locator("[data-editing-state-line]")).toHaveText(
+      "Editing Hover · Back to Normal"
+    );
   });
 
   test("Undo and Redo reverse a block style's rename", async ({ page }) => {

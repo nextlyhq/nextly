@@ -455,10 +455,13 @@ describe("the shared style target", () => {
     fireEvent.pointerDown(targetChip(), { button: 0, ctrlKey: false });
     return screen.getByRole("menu");
   };
-  /** A target in the open menu; jsdom joins its words with no space. */
+  /**
+   * A target in the open menu: "This block", or a worn style's "Edit <name>
+   * style"; jsdom joins its words with no space.
+   */
   const targetItem = (name: string) =>
     within(screen.getByRole("menu")).getByRole("menuitemradio", {
-      name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+      name: new RegExp(`^(?:Edit )?${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
     });
   /** Make a target of a worn style (or "This block") from the chip's menu. */
   const chooseTarget = (name: string): void => {
@@ -475,7 +478,12 @@ describe("the shared style target", () => {
         item =>
           item.querySelector(".nx-editing-bar__item-words > span")?.textContent
       )
-    ).toEqual(["● This block", "◆ hero", "◆ Card", "◆ promo"]);
+    ).toEqual([
+      "● This block",
+      "◆ Edit hero style",
+      "◆ Edit Card style",
+      "◆ Edit promo style",
+    ]);
     expect(targetItem("This block").getAttribute("aria-checked")).toBe("true");
     // Each style says the class the page carries.
     expect(targetItem("Card").textContent).toContain(".nx-c-card");
@@ -505,9 +513,10 @@ describe("the shared style target", () => {
     );
     expect(targetChip().dataset.tone).toBe("shared");
     expect(targetChip().title).toBe("Shared style Card, .nx-c-card");
+    expect(within(bar()).getByText("Editing shared style: Card")).toBeDefined();
     expect(
       await within(bar()).findByText(
-        "Shared style · 3 blocks on this page · on at least 4 pages and 1 component. Changes here change all of them."
+        "3 blocks on this page · on at least 4 pages and 1 component"
       )
     ).toBeDefined();
     expect(within(bar()).getByRole("status").textContent).toBe(
@@ -548,7 +557,7 @@ describe("the shared style target", () => {
 
     fireEvent.click(card);
     expect(targetChip().dataset.editTarget).toBe("block");
-    expect(bar().textContent).not.toContain("Shared style ·");
+    expect(bar().textContent).not.toContain("Editing shared style");
     expect(
       (screen.getByLabelText("Opacity") as HTMLInputElement).matches(
         ":disabled"

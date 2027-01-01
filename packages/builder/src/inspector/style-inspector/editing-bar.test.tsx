@@ -9,12 +9,8 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import {
-  EditingBar,
-  type EditingBarProps,
-  sharedUsageLine,
-  stateLookLine,
-} from "./editing-bar";
+import { EDIT_REACH_WORDS } from "../../glossary/editor-words";
+import { EditingBar, type EditingBarProps, stateLookLine } from "./editing-bar";
 
 afterEach(() => cleanup());
 
@@ -137,9 +133,12 @@ describe("the editing bar's chips", () => {
     );
   });
 
-  it("adds the usage line only while a shared style is the target", () => {
+  it("adds the shared style's lines only while it is the target", () => {
     const view = render(bar({ chips: [CARD] }));
-    expect(screen.queryByText(/^Shared style/)).toBeNull();
+    expect(screen.queryByText(/^Editing shared style/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back to this block" })).toBe(
+      null
+    );
     view.rerender(
       bar({
         target: {
@@ -150,30 +149,100 @@ describe("the editing bar's chips", () => {
         chips: [CARD],
       })
     );
+    // Which style, how widely it is used, then the way back.
+    const usage = view.container.querySelector<HTMLElement>(
+      ".nx-editing-bar__usage"
+    );
     expect(
-      screen.getByText(
-        "Shared style · 3 blocks on this page · on 2 pages. Changes here change all of them."
-      )
-    ).toBeTruthy();
+      [...(usage?.children ?? [])].map(line => line.textContent ?? "")
+    ).toEqual([
+      "Editing shared style: Card",
+      "3 blocks on this page · on 2 pages",
+      "Back to this block",
+    ]);
+    expect(
+      view.container.querySelector("[data-shared-reach]")?.textContent
+    ).toBe("3 blocks on this page · on 2 pages");
+  });
+
+  it("says why a shared target is read-only, under its reach", () => {
+    render(
+      bar({
+        target: { kind: "shared", ...CARD, reach: "Not used anywhere" },
+        chips: [CARD],
+        sharedReadOnly: "This style is locked.",
+      })
+    );
+    expect(
+      document.querySelector("[data-shared-read-only]")?.textContent
+    ).toBe("This style is locked.");
+  });
+
+  it("goes back to this block from the shared style's line, focus on the target chip", () => {
+    const onTargetChange = vi.fn();
+    render(
+      bar({
+        target: { kind: "shared", ...CARD, reach: "" },
+        chips: [CARD],
+        onTargetChange,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Back to this block" }));
+    expect(onTargetChange).toHaveBeenCalledWith(null);
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Editing: shared style Card" })
+    );
+  });
+
+  it("pins a line while a state other than Normal is edited, with the way back", () => {
+    const onBackToNormal = vi.fn();
+    const stateControl = (
+      <button type="button" className="nx-state-menu">
+        State: Hover
+      </button>
+    );
+    const view = render(bar({ state: "base", stateControl, onBackToNormal }));
+    const line = () =>
+      view.container.querySelector<HTMLElement>("[data-editing-state-line]");
+    expect(line()).toBeNull();
+
+    view.rerender(bar({ state: "hover", stateControl, onBackToNormal }));
+    // In the bar, which is pinned, so it stays in view as the panel scrolls.
+    expect(line()?.closest(".nx-editing-bar")).not.toBeNull();
+    expect(line()?.textContent).toBe("Editing Hover · Back to Normal");
+
+    fireEvent.click(screen.getByRole("button", { name: "Back to Normal" }));
+    expect(onBackToNormal).toHaveBeenCalledOnce();
+    // The line goes with the state; focus waits on the State chip.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "State: Hover" })
+    );
+  });
+
+  it("names the state without a way back where the host can't carry one", () => {
+    const view = render(bar({ state: "focus" }));
+    expect(
+      view.container.querySelector("[data-editing-state-line]")?.textContent
+    ).toBe("Editing Focus");
+    expect(screen.queryByRole("button", { name: "Back to Normal" })).toBeNull();
   });
 });
 
 describe("the bar's words", () => {
-  it("says what a shared target reaches, before and after its count", () => {
-    expect(sharedUsageLine("")).toBe(
-      "Shared style. Changes here change all of them."
-    );
-    expect(sharedUsageLine("Not used anywhere")).toBe(
-      "Shared style · not used anywhere. Changes here change all of them."
-    );
+  it("says which state other than Normal is edited", () => {
+    expect(stateLookLine("hover")).toBe("Editing Hover");
+    expect(stateLookLine("active")).toBe("Editing Pressed");
   });
 
-  it("says which state other than Normal is edited", () => {
-    expect(stateLookLine("hover")).toBe(
-      "You are editing Hover. Normal stays as it is."
+  it("starts a shared style's edit with its name, saying style once", () => {
+    expect(EDIT_REACH_WORDS.editShared("Card")).toBe("Edit Card style");
+    expect(EDIT_REACH_WORDS.editShared("Button style")).toBe(
+      "Edit Button style"
     );
-    expect(stateLookLine("active")).toBe(
-      "You are editing Pressed. Normal stays as it is."
+    expect(EDIT_REACH_WORDS.editShared("Hero STYLE")).toBe("Edit Hero STYLE");
+    // A word that only ends in the letters is no "style" said twice.
+    expect(EDIT_REACH_WORDS.editShared("Lifestyle")).toBe(
+      "Edit Lifestyle style"
     );
   });
 });
@@ -192,7 +261,7 @@ describe("the target chip's menu", () => {
     const after = itemLabels(openTargetMenu());
     expect(before).toEqual([
       "● This block",
-      "◆ Card",
+      "◆ Edit Card style",
       "Detach Card",
       "Remove Card",
       "Apply a shared style…",
