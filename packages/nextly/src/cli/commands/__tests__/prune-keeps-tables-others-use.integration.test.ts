@@ -31,6 +31,13 @@ vi.mock("../../utils/config-loader", async importOriginal => ({
 }));
 
 const NOTE = { name: "note", type: "text", label: "Note" };
+/** A relationship to one entry of `target`, as the Builder sends it. */
+const pointsAt = (target: string) => ({
+  name: "about",
+  type: "relationship",
+  label: "About",
+  options: { target, relationType: "manyToOne" },
+});
 
 describe.each(getConfiguredTestDialects())(
   "nextly prune and the tables others use (%s)",
@@ -139,14 +146,7 @@ describe.each(getConfiguredTestDialects())(
       await make("posts");
       await make("tags");
       // Stored with a key into POSTS's table, from a field it no longer has.
-      await make("archive", false, [
-        {
-          name: "about",
-          type: "relationship",
-          label: "About",
-          options: { target: "posts", relationType: "manyToOne" },
-        },
-      ]);
+      await make("archive", false, [pointsAt("posts")]);
       const post = await project.nextly.create({
         collection: "posts",
         data: { title: "Old", note: "o" },
@@ -180,6 +180,43 @@ describe.each(getConfiguredTestDialects())(
         `SELECT COUNT(*) AS n FROM dynamic_collections WHERE slug = 'posts'`
       );
       expect(Number(row?.n)).toBe(1);
+    }, 300_000);
+
+    it("leaves every orphan a chain of them leads to from the table it keeps, each with its reason", async () => {
+      await make("third");
+      await make("second", false, [pointsAt("third")]);
+      await make("first", false, [pointsAt("second")]);
+      await make("archive", false, [pointsAt("first")]);
+      await storedIn("dc_first_locales");
+      // ARCHIVE no longer has the field; its table still has the key.
+      await record("archive", { fields: [NOTE] });
+      for (const slug of ["first", "second", "third"]) await orphaned(slug);
+
+      const ran = await project.prune({ acceptDataLoss: true });
+
+      expect(ran.code, ran.said).toBe(0);
+      for (const table of ["dc_first", "dc_second", "dc_third"]) {
+        expect(await rowsIn(table), table).toBe(0);
+      }
+      expect(ran.said).toContain(
+        "dc_first_locales, used by archive; dc_first, which dc_first_locales points at; dc_second, which dc_first points at; dc_third, which dc_second points at"
+      );
+    }, 300_000);
+
+    it("drops two orphans that point only at each other", async () => {
+      await make("posts");
+      await make("tags");
+      // As the code declared them: each names the other, and no key was made for either.
+      await record("posts", { fields: [NOTE, pointsAt("tags")] });
+      await record("tags", { fields: [NOTE, pointsAt("posts")] });
+      for (const slug of ["posts", "tags"]) await orphaned(slug);
+
+      const ran = await project.prune({ acceptDataLoss: true });
+
+      expect(ran.code, ran.said).toBe(0);
+      expect(await rowsIn("dc_posts")).toBeNull();
+      expect(await rowsIn("dc_tags")).toBeNull();
+      expect(ran.said).not.toContain("Kept");
     }, 300_000);
 
     it("asks about no table it keeps, and says so in a dry run", async () => {
