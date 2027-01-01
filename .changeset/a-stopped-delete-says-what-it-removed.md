@@ -34,3 +34,5 @@ A delete of several collections that stops part-way now says what became of each
 On MySQL, such a stop could take one collection off the list while the others stayed, with its migration file withdrawn. The collections now leave the list together or not at all. And where a migration file fails, the permissions of the deleted collections are removed and their cached reads expired, which used to be skipped on every database.
 
 In development, the Schema Builder now refuses to make a collection while a migration that has not run yet would drop one of its tables, and names the file. Made before, the next `nextly migrate` took the new collection's table with its entries.
+
+`nextly prune` no longer drops a table that only has the name of a translations table while a collection that is still registered keeps its entries there. It leaves the table and names it, and it also leaves a removed collection whose table such a one has a foreign key to. The rest is dropped as before, with the same consent.

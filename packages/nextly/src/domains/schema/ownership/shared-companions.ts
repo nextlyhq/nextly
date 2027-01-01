@@ -27,13 +27,8 @@ export type SharedCompanionsAdapter = DependentsAdapter & {
  * What becomes of the translations and link tables of the entities `going` that something outside
  * them names too (`judgeCompanions`): each stays with every row in it where the other really uses
  * it, or where that can't be told.
- *
- * @throws NextlyError (conflict) where one that stays holds a key into a table that goes: MySQL
- *   refuses that drop and SQLite the file it is in, each with the entities off the list by then,
- *   and PostgreSQL would strip the key and leave links to nothing. So it is refused on all three,
- *   before anything is removed
  */
-export async function sharedCompanionsOf({
+export async function judgeSharedCompanions({
   adapter,
   going,
   logger,
@@ -63,7 +58,7 @@ export async function sharedCompanionsOf({
         each.entityType === owner.entityType &&
         each.entitySlug === owner.entitySlug
     );
-  const judged = await judgeCompanions({
+  return judgeCompanions({
     going,
     others: (await readFieldOwners(adapter)).filter(owner => !goes(owner)),
     identifierCase,
@@ -85,13 +80,30 @@ export async function sharedCompanionsOf({
       }
     },
   });
-  if (judged.stays.size > 0) {
-    await refuseKeysFrom(
-      { db, dialect, identifierCase },
-      [...judged.stays.keys()],
-      going.map(({ table }) => table)
-    );
-  }
+}
+
+/**
+ * {@link judgeSharedCompanions}, for a delete.
+ *
+ * @throws NextlyError (conflict) where one that stays holds a key into a table that goes: MySQL
+ *   refuses that drop and SQLite the file it is in, each with the entities off the list by then,
+ *   and PostgreSQL would strip the key and leave links to nothing. So it is refused on all three,
+ *   before anything is removed
+ */
+export async function sharedCompanionsOf(
+  args: Parameters<typeof judgeSharedCompanions>[0]
+): Promise<SharedCompanions> {
+  const judged = await judgeSharedCompanions(args);
+  if (judged.stays.size === 0) return judged;
+  const { adapter, going } = args;
+  const db: unknown = adapter.getDrizzle();
+  const { dialect } = adapter;
+  const { tableIdentifierCase } = await import("../migrate/entity-coverage");
+  await refuseKeysFrom(
+    { db, dialect, identifierCase: await tableIdentifierCase(db, dialect) },
+    [...judged.stays.keys()],
+    going.map(({ table }) => table)
+  );
   return judged;
 }
 

@@ -224,12 +224,14 @@ describe.each(getConfiguredTestDialects())(
       await orphaned("posts");
       await archiveIn("dc_posts_locales");
 
-      const asked = await project.prune();
+      // With nobody to ask, the refusal lists what the consent would cover.
+      const asked: unknown = await project.prune().catch(error => error);
       const dry = await project.prune({ dryRun: true });
 
-      expect(asked.code).toBe(1);
-      expect(asked.said).toContain("dc_posts");
-      expect(asked.said).not.toMatch(/table dc_posts_locales/);
+      expect(asked).toMatchObject({ code: "DATA_LOSS_CONSENT_REQUIRED" });
+      const listed = String((asked as { why?: unknown }).why);
+      expect(listed).toMatch(/table dc_posts\b/);
+      expect(listed).not.toContain("dc_posts_locales");
       expect(dry.said).toMatch(/Kept .*dc_posts_locales, used by archive/);
       expect(await rowsIn("dc_posts")).toBe(0);
       expect(await rowsIn("dc_posts_locales")).toBe(1);

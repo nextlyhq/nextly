@@ -86,6 +86,7 @@ import {
   keptColumnsFor,
   type KeptColumn,
 } from "./prune-kept-columns";
+import type { KeptTable, PruneKeeps } from "./prune-kept-tables";
 
 /** A collection a plugin taken out of the config left, which the prune keeps, with that plugin. */
 export interface KeptPluginCollection {
@@ -115,6 +116,11 @@ export interface PruneResult {
    * at them, so only a catalog sweep can find them.
    */
   orphanedCompanions: string[];
+  /**
+   * The tables left since something still registered stores in them, or since one of those points
+   * at them (`prune-kept-tables.ts`). Neither listed among the drops nor dropped.
+   */
+  keptTables: KeptTable[];
   /** Companion tables actually dropped (empty unless the drop was approved). */
   droppedCompanions: string[];
   /** Every table the prune drops, and what goes with each, as the consent lists them. */
@@ -167,6 +173,15 @@ interface RunPruneArgs {
    * consent.
    */
   approve: (deletions: Deletion[]) => Promise<boolean>;
+  /**
+   * What the prune leaves of `orphans` and of `strays`, the companions whose main table is gone,
+   * since something else still uses it (`tablesPruneKeeps`). Absent, each table is taken for what
+   * its name says it is.
+   */
+  keeps?: (
+    orphans: readonly DynamicCollectionRecord[],
+    strays: readonly string[]
+  ) => Promise<PruneKeeps>;
   /**
    * How many archived translations an orphaned collection has, which its
    * teardown removes from the archive every entity shares; undefined when
@@ -305,6 +320,10 @@ interface PrunePlan {
   /** The orphans a departed plugin left or the history carries for one, kept and never dropped here. */
   keptForPlugins: KeptPluginCollection[];
   orphanedCompanions: string[];
+  /** The tables left out of the drops (`prune-kept-tables.ts`). */
+  keptTables: KeptTable[];
+  /** The orphans that stay whole, since one of those points at their table. */
+  heldOrphans: DynamicCollectionRecord[];
   keptColumns: KeptColumn[];
   /** Every table the drop would take, as the consent is asked about them. */
   deletions: Deletion[];
@@ -369,7 +388,7 @@ async function keptForPluginsOf(
  * table is gone, and list every table dropping them would take.
  */
 async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
-  const { orphans, keptForPlugins } = await keptForPluginsOf(
+  const { orphans: found, keptForPlugins } = await keptForPluginsOf(
     args,
     await args.registry.findOrphanedCollections(args.currentSlugs)
   );
@@ -379,9 +398,23 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
   // surfaces them.
   const allTables = await args.adapter.listTables();
   const liveTables = new Set(allTables);
-  const orphanedCompanions = allTables
+  const strays = allTables
     .filter(isCompanionTable)
-    .filter(t => !liveTables.has(t.replace(/_locales$/, "")));
+    .filter(t => !liveTables.has(companionMainTable(t)));
+
+  // A table only named like a companion, which something registered stores in, is none of these.
+  // Asked only where there is one the prune would drop.
+  const named =
+    strays.length > 0 ||
+    found.some(({ tableName }) => liveTables.has(`${tableName}_locales`));
+  const left = named ? await args.keeps?.(found, strays) : undefined;
+  const keptTables = left?.tables ?? [];
+  const keeps = new Set(keptTables.map(({ table }) => table));
+  const orphans = found.filter(({ slug }) => left?.orphans.has(slug) !== true);
+  const heldOrphans = found.filter(
+    ({ slug }) => left?.orphans.has(slug) === true
+  );
+  const orphanedCompanions = strays.filter(table => !keeps.has(table));
 
   // Every table the drop would take, each orphan's companion with it, judged
   // as one: a consent that leaves one out drops none of them.
@@ -392,8 +425,9 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
       table: orphan.tableName,
       alongside: await archivedAlongside(orphan.slug, args.countArchived),
     });
-    if (liveTables.has(`${orphan.tableName}_locales`)) {
-      deletions.push({ kind: "table", table: `${orphan.tableName}_locales` });
+    const companion = `${orphan.tableName}_locales`;
+    if (liveTables.has(companion) && !keeps.has(companion)) {
+      deletions.push({ kind: "table", table: companion });
     }
   }
   deletions.push(
@@ -408,8 +442,10 @@ async function planPrune(args: RunPruneArgs): Promise<PrunePlan> {
   );
   return {
     orphans,
+    heldOrphans,
     keptForPlugins,
     orphanedCompanions,
+    keptTables,
     keptColumns,
     deletions,
   };
@@ -472,6 +508,7 @@ export async function runPrune(args: RunPruneArgs): Promise<PruneResult> {
     keptForPlugins: consented.keptForPlugins,
     dropped: [],
     orphanedCompanions: consented.orphanedCompanions,
+    keptTables: consented.keptTables,
     droppedCompanions: [],
     planned: consented.deletions,
     keptColumns: consented.keptColumns.map(columnName),
@@ -488,7 +525,7 @@ export async function runPrune(args: RunPruneArgs): Promise<PruneResult> {
         slugs,
         compile === undefined
           ? {}
-          : { extensionSchema: () => compile(consented.orphans) }
+          : { extensionSchema: () => compile(unconfigured(consented)) }
       );
     } catch (error) {
       // Something still depends on an orphan: the real prune's refusal.
@@ -548,6 +585,12 @@ async function runPruneStatements(
   });
 }
 
+/** Every collection of `plan` the configuration no longer declares, which the schema is compiled with. */
+const unconfigured = (plan: PrunePlan) => [
+  ...plan.orphans,
+  ...plan.heldOrphans,
+];
+
 /** Drop what `plan` lists: the orphans' tables and metadata, then the stray companions. */
 async function dropPlanned(
   args: RunPruneArgs,
@@ -562,7 +605,9 @@ async function dropPlanned(
   const compile = args.extensionSchema;
   await args.registry.assertNothingDependsOn(
     slugs,
-    compile === undefined ? {} : { extensionSchema: () => compile(orphans) }
+    compile === undefined
+      ? {}
+      : { extensionSchema: () => compile(unconfigured(plan)) }
   );
 
   // Dialect-safe identifier quoting + FK-safe drop, mirroring the sibling drop
@@ -595,6 +640,9 @@ async function dropPlanned(
       slug: orphan.slug,
       tableName: orphan.tableName,
       kind: "collection",
+      keepsTable: plan.keptTables.some(
+        ({ table }) => table === `${orphan.tableName}_locales`
+      ),
     });
     // Drop the physical data table, then the metadata row (force-bypass the
     // pipeline lock — prune is the explicit, authorized drop path).
@@ -630,6 +678,7 @@ async function dropPlanned(
     keptForPlugins: plan.keptForPlugins,
     dropped,
     orphanedCompanions,
+    keptTables: plan.keptTables,
     droppedCompanions,
     planned: plan.deletions,
     keptColumns: plan.keptColumns.map(columnName),
@@ -913,6 +962,16 @@ export async function runPruneCommand(
         }),
       countArchived: slug =>
         countArchivedTranslations(drizzleAdapter, dialect, slug),
+      keeps: async (orphans, strays) => {
+        // Loaded when a prune finds something to drop, not with every command.
+        const { tablesPruneKeeps } = await import("./prune-kept-tables");
+        return tablesPruneKeeps({
+          adapter: drizzleAdapter,
+          logger,
+          orphans,
+          strays,
+        });
+      },
       approve: pruneApproval({
         consent,
         interactive: canPrompt(),
@@ -955,6 +1014,14 @@ export async function runPruneCommand(
       logger
     );
 
+    if (result.keptTables.length > 0) {
+      logger.info(
+        `Kept ${result.keptTables.length} table(s) something else still uses: ${result.keptTables
+          .map(({ table, because }) => `${table}, ${because}`)
+          .join("; ")}`
+      );
+    }
+
     // A dry run names what the real prune drops, in the consent's words.
     if (options.dryRun === true) {
       reportDryRun(logger, {
@@ -966,11 +1033,11 @@ export async function runPruneCommand(
 
     // The listing and the consent that drops it were printed by the
     // judgement; what remains is what was done.
-    if (result.orphans.length === 0) {
+    if (result.orphans.length === 0 && result.keptTables.length === 0) {
       logger.info("No orphaned plugin/code collections found.");
-    } else if (result.dropped.length === 0) {
+    } else if (result.dropped.length === 0 && result.orphans.length > 0) {
       logger.info(`Orphaned (retained): ${result.orphans.join(", ")}`);
-    } else {
+    } else if (result.dropped.length > 0) {
       logger.info(
         `Dropped ${result.dropped.length} orphaned collection(s): ${result.dropped.join(", ")}`
       );

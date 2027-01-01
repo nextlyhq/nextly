@@ -1,0 +1,127 @@
+/**
+ * The tables `nextly prune` leaves although their names or their owners say they go: those that
+ * something still registered stores in, and with them what they point at.
+ *
+ * A prune finds a collection's translations table by name, and a collection can keep its own entries
+ * under such a name. That table stays. Where it has a foreign key into an orphan's table, the orphan
+ * stays too, registry row and all: its table can't go without cutting the key, and a table no row
+ * names would be nobody's. A prune refuses for none of this; it drops the rest and names what it
+ * left.
+ *
+ * @module cli/commands/prune-kept-tables
+ */
+import { fieldsPointingAt } from "../../domains/collections/services/collection-dependents";
+import {
+  tableIdentifierCase,
+  tableKeyAmong,
+} from "../../domains/schema/migrate/entity-coverage";
+import {
+  judgeSharedCompanions,
+  type SharedCompanionsAdapter,
+} from "../../domains/schema/ownership/shared-companions";
+import { readReferencingTables } from "../../domains/schema/pipeline/live-table-facts";
+import type { Logger } from "../../shared/types";
+
+/** A table a prune leaves, and what it is left for, as the command says it. */
+export interface KeptTable {
+  table: string;
+  because: string;
+}
+
+/** An orphaned collection, as far as this reads one. */
+interface Orphan {
+  slug: string;
+  tableName: string;
+  fields?: unknown;
+}
+
+/** What a prune leaves: tables by name, and the orphans that stay whole, by slug. */
+export interface PruneKeeps {
+  tables: KeptTable[];
+  orphans: ReadonlySet<string>;
+}
+
+/**
+ * What of `orphans` and of `strays`, the translations tables whose main table is gone, a prune
+ * leaves. Link tables are not asked about: a prune drops none.
+ */
+export async function tablesPruneKeeps({
+  adapter,
+  logger,
+  orphans,
+  strays,
+}: {
+  adapter: SharedCompanionsAdapter;
+  logger: Pick<Logger, "warn">;
+  orphans: readonly Orphan[];
+  strays: readonly string[];
+}): Promise<PruneKeeps> {
+  const going = (entitySlug: string, table: string) => ({
+    entityType: "collection" as const,
+    entitySlug,
+    table,
+    fields: [],
+  });
+  const { stays } = await judgeSharedCompanions({
+    adapter,
+    logger,
+    going: [
+      ...orphans.map(({ slug, tableName }) => going(slug, tableName)),
+      // No entity is registered for one of these, so it goes under no address.
+      ...strays.map(table => going("", table.replace(/_locales$/, ""))),
+    ],
+  });
+  const tables: KeptTable[] = [];
+  const held = new Set<string>();
+  for (const [table, { entitySlug }] of stays) {
+    if (await adapter.tableExists(table)) {
+      tables.push({ table, because: `used by ${entitySlug}` });
+    }
+  }
+  if (tables.length === 0) return { tables, orphans: held };
+
+  const db: unknown = adapter.getDrizzle();
+  const identifierCase = await tableIdentifierCase(db, adapter.dialect);
+  const pointing = new Map<string, readonly string[]>();
+  for (const { slug, tableName } of orphans) {
+    pointing.set(
+      slug,
+      await readReferencingTables(db, adapter.dialect, tableName)
+    );
+  }
+  const key = tableKeyAmong(
+    [
+      ...tables.map(({ table }) => table),
+      ...orphans.map(({ tableName }) => tableName),
+      ...[...pointing.values()].flat(),
+    ],
+    identifierCase
+  );
+  /** The table left so far that `orphan` can't go without, or undefined. */
+  const holderOf = (orphan: Orphan): string | undefined =>
+    tables.find(({ table }) =>
+      (pointing.get(orphan.slug) ?? []).some(from => key(from) === key(table))
+    )?.table ??
+    // A field of an orphan that stays, keyed in the database or not, still points at it.
+    orphans.find(
+      other =>
+        held.has(other.slug) &&
+        other.slug !== orphan.slug &&
+        fieldsPointingAt(other.fields, orphan.slug).length > 0
+    )?.tableName;
+  // Each that stays can hold another in turn.
+  for (let found = true; found; ) {
+    found = false;
+    for (const orphan of orphans) {
+      const holder = held.has(orphan.slug) ? undefined : holderOf(orphan);
+      if (holder === undefined) continue;
+      held.add(orphan.slug);
+      tables.push({
+        table: orphan.tableName,
+        because: `which ${holder} points at`,
+      });
+      found = true;
+    }
+  }
+  return { tables, orphans: held };
+}
