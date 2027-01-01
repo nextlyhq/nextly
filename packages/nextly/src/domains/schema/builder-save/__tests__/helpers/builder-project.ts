@@ -283,7 +283,7 @@ export class BuilderProject {
 
   /**
    * Deletes what can go of `collections`, as the Builder's list asks for those a person selected,
-   * each by its address its id and when it was created. Answers what went and what stayed, and why.
+   * each by its address, its id and when it was created. Answers what went, and what stayed and why.
    */
   async deleteWhatCanGo(
     collections: readonly { slug: string; id: string; createdAt: string }[]
