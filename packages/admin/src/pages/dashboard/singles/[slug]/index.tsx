@@ -83,6 +83,7 @@ import { failureWords } from "@admin/lib/api/no-answer";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { staleVersionOf, type ShownCopy } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
+import { openedOutcomeOf } from "@admin/lib/navigation/opened-document";
 import { documentViewMissing } from "@admin/lib/plugins/document-view-registry";
 
 // ============================================================================
@@ -245,11 +246,6 @@ export default function SingleEditPage({
   const pin = usePinAction(
     document && slug ? { targetType: "single", targetSlug: slug } : null
   );
-  // Recorded as the person's most recent item once the Single is on screen,
-  // so Recent and ⌘K bring them back to it.
-  useRecordOpen(
-    document && slug ? { targetType: "single", targetSlug: slug } : null
-  );
   // Schedule…, on the Publish split: on its own at a time, with a release or
   // in a new one. A release of its own is named after the Single.
   const schedule = useScheduleDocumentAction({
@@ -304,6 +300,16 @@ export default function SingleEditPage({
 
   const isLoading = isLoadingSchema || isLoadingDocument;
   const error = schemaError || documentError;
+  // Recorded as the person's most recent item once the Single is on screen,
+  // so Recent and ⌘K bring them back to it. Recent keeps its row from the
+  // first draw, and is told here when there is no Single to show in it.
+  useRecordOpen(
+    slug ? { targetType: "single", targetSlug: slug } : null,
+    openedOutcomeOf({
+      loading: isLoading,
+      title: document && schema && !error ? schema.label || slug : undefined,
+    })
+  );
 
   /**
    * The page's measure, on every branch.

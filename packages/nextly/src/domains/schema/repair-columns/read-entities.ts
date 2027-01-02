@@ -21,6 +21,7 @@ import {
   readableMigrationFiles,
   type DeclaredNames,
 } from "../../../cli/utils/migration-discovery";
+import { failureText } from "../../../errors/failure-text";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { UserFieldDefinitionRecord } from "../../../schemas/user-field-definitions/types";
 import type { Logger } from "../../../shared/types";
@@ -558,7 +559,7 @@ function parsedSnapshot(
   try {
     return JSON.parse(text) as LoadedSnapshot["snapshot"];
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = failureText(error);
     throw appliedSnapshotInvalidError(
       file,
       `JSON parse failed: ${detail}.`,

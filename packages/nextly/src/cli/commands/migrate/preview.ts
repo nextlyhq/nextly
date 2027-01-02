@@ -81,6 +81,7 @@ import {
   safeListTables,
 } from "./files-and-history";
 import type { ParsedMigration } from "./options";
+import { reportPartsOff } from "./parts-off";
 import {
   changeFilesFrom,
   listMigrationFiles,
@@ -138,13 +139,13 @@ export async function previewMigrate(args: {
   const rows = hasLedger
     ? await new SchemaEventsRepository(db, dialect).listFileApplies()
     : [];
-  const { pluginMigrationSets, declaredPlugins } = await pluginMigrationArgs(
-    args.plugins
-  );
+  const { pluginMigrationSets, declaredPlugins, leftOutModules } =
+    await pluginMigrationArgs(args.plugins);
   const modules = await previewPluginMigrations(pluginMigrationSets, {
     dialect,
     rows,
     declaredPlugins,
+    leftOutModules,
     limit: args.step,
     serverConstructs: args.serverConstructs,
     existingTables: async () => new Set(await safeListTables(adapter)),
@@ -208,6 +209,7 @@ export async function previewMigrate(args: {
       .map(({ unit, deletions }) => [unit.label, deletions])
   );
   previewModules(modules, moduleDeletions, logger);
+  await reportPartsOff(args.plugins, () => Promise.resolve(rows), logger);
   await previewFiles(
     judged.slice(moduleRuns.length).map(({ deletions }) => deletions),
     pendingFiles,

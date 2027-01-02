@@ -46,7 +46,7 @@ import {
 } from "../../cli/errors/areas/operations";
 import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
-import { failureCode } from "../../domains/audit/system-run";
+import { failureCode } from "../../domains/audit/failure-code";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import type {
@@ -61,6 +61,7 @@ import type {
   OperationRunContext,
 } from "../definition";
 import type { ListedOperation } from "../list";
+import { commandLists } from "../list-commands";
 import { isOperationJob, type OperationJob } from "../long/job";
 import {
   longOperationOf,
@@ -1059,12 +1060,12 @@ function isRunPage(value: unknown): value is OperationRunPage {
   );
 }
 
-/** Where a list operation's page ended: its result's `meta`, for a command whose verb is `list`. */
+/** Where a list operation's page ended: its result's `meta`, for a command that lists. */
 function pageOf(
   op: RunnableOperation,
   result: unknown
 ): OperationRunPage | undefined {
-  if (op.command.at(-1) !== "list") return undefined;
+  if (!commandLists(op.command)) return undefined;
   if (typeof result !== "object" || result === null) return undefined;
   const meta = (result as Record<string, unknown>).meta;
   if (!isRunPage(meta)) return undefined;

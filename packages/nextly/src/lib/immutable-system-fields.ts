@@ -647,6 +647,32 @@ function spellsReservedName(
 }
 
 /**
+ * Why a body may not carry `key`, a name no declared field goes by, or undefined where it may:
+ * where it reaches one field's column (`reached`) that the body names no other way, and where it
+ * reaches none and spells no name the server keeps for itself.
+ */
+function spellingIssue(
+  key: string,
+  entity: WritableEntityKind,
+  /** The declared names of the fields stored in the column `key` reaches. */
+  reached: readonly string[],
+  body: {
+    isContributed: (key: string) => boolean;
+    /** Whether the body gives a field's value under its name, or under a key before this one. */
+    isGiven: (name: string) => boolean;
+  }
+): ReturnType<typeof sameFieldIssue> | undefined {
+  const [name, ...others] = reached;
+  if (name === undefined) {
+    return spellsReservedName(key, entity, body.isContributed)
+      ? unknownFieldIssue(key, entity)
+      : undefined;
+  }
+  if (others.length > 0) return unknownFieldIssue(key, entity);
+  return body.isGiven(name) ? sameFieldIssue(key, name) : undefined;
+}
+
+/**
  * A create's body as it goes to the collection's hooks, every value under the name its field
  * declares. Called once the write's access has been judged and before a field rule, a validator or
  * a hook reads the body, since each of them looks a field up by that name.
@@ -670,27 +696,40 @@ export function declaredBodyOf(
   const isContributed = contributedColumnOf(tableName);
   const names = namesByColumn(fields);
   const issues: ReturnType<typeof sameFieldIssue>[] = [];
-  let named = data;
+  // Each value to move, by the declared name it goes to.
+  const moves = new Map<string, string>();
   for (const key of undeclaredWriteKeys(data, entity, fields)) {
     if (isContributed(key)) continue;
-    const [name, ...others] = names.get(columnOf(key, names)) ?? [];
-    if (name === undefined) {
-      if (spellsReservedName(key, entity, isContributed)) {
-        issues.push(unknownFieldIssue(key, entity));
-      }
-      continue;
-    }
-    if (named === data) named = { ...data };
-    if (others.length > 0) issues.push(unknownFieldIssue(key, entity));
-    else if (Object.hasOwn(named, name)) issues.push(sameFieldIssue(key, name));
-    else named[name] = data[key];
-    delete named[key];
+    const reached = names.get(columnOf(key, names)) ?? [];
+    const issue = spellingIssue(key, entity, reached, {
+      isContributed,
+      isGiven: name => Object.hasOwn(data, name) || moves.has(name),
+    });
+    if (issue) issues.push(issue);
+    else if (reached[0] !== undefined) moves.set(reached[0], key);
   }
   if (issues.length > 0) throw NextlyError.validation({ errors: issues });
   return withoutKeys(
-    named,
+    withMoved(data, moves),
     key => NOT_STORED_KEYS.has(key) || isContributed(key)
   );
+}
+
+/**
+ * `data` with the value of each key of `moves` under the name it goes to; itself where there is
+ * none. A copy keeps what is under a symbol, as {@link withoutKeys} does.
+ */
+function withMoved(
+  data: Record<string, unknown>,
+  moves: ReadonlyMap<string, string>
+): Record<string, unknown> {
+  if (moves.size === 0) return data;
+  const named = { ...data };
+  for (const [name, key] of moves) {
+    named[name] = data[key];
+    delete named[key];
+  }
+  return named;
 }
 
 /**

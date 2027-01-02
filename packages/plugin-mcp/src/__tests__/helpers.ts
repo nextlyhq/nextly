@@ -259,15 +259,20 @@ export async function ownerOf(handle: TestNextly): Promise<string> {
 /**
  * The id of the permission spelled `slug` (`read-posts`, `sign-off-posts`), created when the
  * install has not seeded it: a workflow's named action, such as `sign-off`, has no seeded row.
- * The resource is the part after the last `-`, which holds for the one-word slugs used here.
+ * The resource is the part after the last `-`, or `ai-access`, the one of two words used here.
  */
-async function permissionId(handle: TestNextly, slug: string) {
+export async function permissionId(
+  handle: TestNextly,
+  slug: string
+): Promise<string> {
   const api = handle.nextly as unknown as RbacApi;
   const found = (await api.permissions.find({ limit: 1000 })).items.find(
     permission => permission.slug === slug
   );
   if (found) return found.id;
-  const cut = slug.lastIndexOf("-");
+  const cut = slug.endsWith("-ai-access")
+    ? slug.length - "-ai-access".length
+    : slug.lastIndexOf("-");
   expect(cut, `${slug} must read <action>-<resource>`).toBeGreaterThan(0);
   const action = slug.slice(0, cut);
   const resource = slug.slice(cut + 1);
@@ -304,6 +309,17 @@ export async function keyGranting(
     expiresIn: "never",
   });
   return { key, id: meta.id, roleId: role.item.id };
+}
+
+/** A key of the type that only reads, minted by the install's owner. Returns its secret. */
+export async function readOnlyKey(handle: TestNextly): Promise<string> {
+  const apiKeys = handle.getService("apiKeyService") as unknown as ApiKeys;
+  const { key } = await apiKeys.createApiKey(await ownerOf(handle), {
+    name: "an agent's read-only key",
+    tokenType: "read-only",
+    expiresIn: "never",
+  });
+  return key;
 }
 
 /**

@@ -23,9 +23,9 @@
  * @module approvals
  * @experimental
  */
+import { highestLevel } from "nextly/agent-tools";
 import { NextlyError } from "nextly/errors";
 
-import { highestLevel } from "./hints";
 import type { AgentOperation, Door } from "./operation";
 
 /** The `_meta` key Claude Code reads to ask the person before every call of a tool. */

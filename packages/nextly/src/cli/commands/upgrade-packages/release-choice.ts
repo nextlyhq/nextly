@@ -112,7 +112,7 @@ export function chooseRelease(args: {
   const { argument, installed, releases } = args;
   const fromChannel = channelChoice(installed, releases);
   if (argument === undefined) return fromChannel;
-  if (releases.versions.includes(argument)) {
+  if (validVersion(argument) !== null && releases.versions.includes(argument)) {
     return { kind: "move", version: argument };
   }
   return {

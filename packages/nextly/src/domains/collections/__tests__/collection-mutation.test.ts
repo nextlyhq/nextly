@@ -95,7 +95,9 @@ vi.mock("../../../database/index", () => ({
   getDialectTables: vi.fn(() => ({})),
 }));
 
-vi.mock("../../../collections/fields/guards", () => ({
+// The module itself, with one answer replaced: a write's event asks its other guards too.
+vi.mock("../../../collections/fields/guards", async importOriginal => ({
+  ...(await importOriginal<object>()),
   isFieldGroupField: vi.fn().mockReturnValue(false),
 }));
 

@@ -48,6 +48,7 @@ import { assertRunnableAsPrincipal } from "../../plugins/principals/run-as";
 import { withCurrentSchema } from "../../route-handler/schema-version";
 import type { TrustBound } from "../../services/collections/trust-grant";
 import type { RequestContext } from "../../shared/types/index";
+import type { CallerOptionKey } from "../caller-option-keys";
 import { guidedOnRefusal } from "../checked-by-default-guidance";
 import type {
   DirectAPIConfig,
@@ -246,35 +247,6 @@ export function directApiActor(
 /** A key as the actor of a change: by its id, where its scope belongs to one. */
 const keyActor = (scope: AuthenticatedScope): RequestActor =>
   actorOfKey(scope) ?? { type: "apiKey" };
-
-/**
- * Every option of a Direct API call that says who is calling, under which
- * key, as which plugin person or account, with which roles, or with what
- * trust: the keys `accessOptions` and `suppliedByCall` read for a call's
- * access, and those a namespace reads for the account it acts for
- * (`principal`, `userId`, `userRoles`, `apiKeyId`, `authenticatedScope`),
- * which it reads only through `ownCallerOption`. The one list of them: a
- * handle that names its caller itself refuses a call carrying any of these.
- *
- * @experimental
- */
-export const CALLER_OPTION_KEYS = Object.freeze([
-  "user",
-  "overrideAccess",
-  "enforceFieldAccess",
-  "fieldAccessUser",
-  "trusted",
-  "actor",
-  "request",
-  "principal",
-  "userId",
-  "userRoles",
-  "apiKeyId",
-  "authenticatedScope",
-] as const);
-
-/** One of the options that carry a caller (`CALLER_OPTION_KEYS`). */
-export type CallerOptionKey = (typeof CALLER_OPTION_KEYS)[number];
 
 /**
  * Whether a call gives `key`, one of the options that carry a caller, as its
@@ -510,6 +482,53 @@ export function checkedScope(
   args: DirectAPIConfig
 ): AuthenticatedScope | undefined {
   return callAccess(defaultConfig, args).authenticatedScope;
+}
+
+/**
+ * The refusal of a call that names another key than the one its scope was made
+ * for, as a key that no longer stands is refused: the caller is told nothing
+ * of either key, and which two they were is for the record.
+ */
+export function anotherKeyNamed(call: {
+  /** What the record says was refused. */
+  readonly reason: string;
+  readonly userId: string;
+  /** The id the call gave. */
+  readonly named: string;
+  /** The key the scope was made for; `undefined` for a scope made for none. */
+  readonly madeFor: string | undefined;
+}): NextlyError {
+  return NextlyError.authRequired({
+    logContext: {
+      reason: call.reason,
+      cause: "key-mismatch",
+      userId: call.userId,
+      apiKeyId: call.named,
+      ...(call.madeFor === undefined ? {} : { scopeKeyId: call.madeFor }),
+    },
+  });
+}
+
+/**
+ * The key a call judged by `scope` is recorded as. A scope authentication made
+ * for a key, whole or narrowed, says which key it is, and an id given beside it
+ * has to name that one: recorded as another, a call would be judged by one key
+ * and written down as the next. Beside a scope built by hand, which says
+ * nothing of a key, the id given is the key.
+ *
+ * @throws NextlyError (`AUTH_REQUIRED`) for an id that names another key.
+ */
+export function keyRecordedFor(
+  scope: AuthenticatedScope | undefined,
+  named: string | undefined,
+  call: { readonly reason: string; readonly userId: string }
+): string | undefined {
+  const madeFor = keyOfScope(scope)?.keyId;
+  if (madeFor === undefined) return named;
+  if (named !== undefined && named !== madeFor) {
+    throw anotherKeyNamed({ ...call, named, madeFor });
+  }
+  return madeFor;
 }
 
 /**

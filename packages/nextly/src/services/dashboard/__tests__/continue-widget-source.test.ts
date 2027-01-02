@@ -35,6 +35,13 @@ vi.mock("../activity-subjects", () => ({
 vi.mock("../dashboard-pins-service", () => ({
   dashboardPinsService: () => ({ list: listPins }),
 }));
+// Who is told of unpublished work is its own suite's; here the reader is told of all but `untold`.
+const untold = new Set<string>();
+vi.mock("../../../auth/access/told-of-unpublished-work", () => ({
+  toldOfUnpublishedWork: (slug: string) => Promise.resolve(!untold.has(slug)),
+  toldOfWorkIn: (slugs: readonly string[]) =>
+    Promise.resolve(slugs.filter(slug => !untold.has(slug))),
+}));
 // The real `headingKey`, so the source and this test key a document alike;
 // the read itself is the test's.
 vi.mock("../readable-headings", async importOriginal => ({
@@ -570,6 +577,24 @@ describe("what it refuses", () => {
 });
 
 describe("each row's pending changes", () => {
+  it("says nothing of them to a reader who only reads the collection", async () => {
+    getRecentEdits.mockResolvedValue({
+      edits: [edit("posts", "p1")],
+      hasMore: false,
+    });
+    pendingChangeLocales.mockResolvedValue(new Map([["p1", new Set([null])]]));
+    untold.add("posts");
+    try {
+      const answer = rows(await ask({ tab: "team" }));
+      expect(answer.map(row => [row.entryId, row.pendingChanges])).toEqual([
+        ["p1", null],
+      ]);
+      expect(pendingChangeLocales).not.toHaveBeenCalled();
+    } finally {
+      untold.clear();
+    }
+  });
+
   it("says whether changes are not published, and nothing when the read failed", async () => {
     getRecentEdits.mockResolvedValue({
       edits: [edit("posts", "p1"), edit("pages", "g1")],

@@ -75,7 +75,9 @@ async function boot(dialect: TestDialect): Promise<{
     ],
   });
   for (const who of [AUTHOR, EDITOR]) {
-    await userWhoMay(current, who.id, "update", [SLUG]);
+    // They read the entry too, as its editors do.
+    await userWhoMay(current, who.id, "read", [SLUG]);
+    await grantTo(current, who.id, "update", [SLUG]);
     await grantTo(current, who.id, "publish", [SLUG]);
   }
   const h = current.getService("collectionsHandler") as CollectionsHandler;

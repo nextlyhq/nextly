@@ -32,16 +32,10 @@ export interface TextRun {
   /**
    * The words that run the command again as it was typed: its command words (the new ones when
    * an old name ran), then each option given on the command line but `--after`, so a next page
-   * keeps the site, page size, fields and language it was asked for.
+   * keeps the site, page size, fields and language it was asked for. Each as it was given:
+   * what prints them quotes them for the shell (`listText`).
    */
   again: readonly string[];
-}
-
-/** A value as a shell reads it back: as it is where it holds no character a shell treats apart. */
-function shellWord(value: string): string {
-  return /^[\w.,:/=@%+-]+$/.test(value)
-    ? value
-    : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 /**
@@ -61,7 +55,7 @@ function optionsGiven(command: Command): string[] {
       const value: unknown = at.getOptionValue(key);
       if (typeof value === "boolean") own.push(option.long);
       else if (typeof value === "string" || typeof value === "number") {
-        own.push(option.long, shellWord(String(value)));
+        own.push(option.long, String(value));
       }
     }
     words.unshift(...own);

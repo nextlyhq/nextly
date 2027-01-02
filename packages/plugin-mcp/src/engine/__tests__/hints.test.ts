@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { highestLevel, hintsFor } from "../hints";
+import { hintsFor } from "../hints";
 
 import { fixtureToolSet } from "./fixtures";
 
@@ -96,23 +96,6 @@ describe("hints from the risk level", () => {
       idempotentHint: true,
       openWorldHint: false,
     });
-  });
-
-  it("follows the highest level any raise rule can reach", () => {
-    expect(highestLevel({ level: "read" })).toBe("read");
-    expect(
-      highestLevel({
-        level: "read",
-        raise: [{ level: "draft" }, { level: "change" }],
-      })
-    ).toBe("change");
-    expect(
-      highestLevel({ level: "change", raise: [{ level: "critical" }] })
-    ).toBe("critical");
-    // A rule naming a lower level never lowers it.
-    expect(highestLevel({ level: "change", raise: [{ level: "read" }] })).toBe(
-      "change"
-    );
   });
 
   it("marks a read idempotent even when the operation doesn't say so", () => {

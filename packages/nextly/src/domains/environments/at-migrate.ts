@@ -19,6 +19,7 @@ import { join } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { getDialectTables } from "../../database/index";
+import { failureText } from "../../errors/failure-text";
 import { appDatabaseUrl } from "../../shared/lib/database-url";
 import type { Logger } from "../../shared/types";
 import type { StoragePlugin } from "../../storage/types";
@@ -139,7 +140,7 @@ export async function stampAtMigrate(
     return state;
   } catch (error) {
     input.logger.warn(
-      `Could not stamp this database with its environment (${error instanceof Error ? error.message : String(error)}). The site's first start stamps it.`
+      `Could not stamp this database with its environment (${failureText(error)}). The site's first start stamps it.`
     );
     return null;
   }

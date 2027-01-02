@@ -48,6 +48,7 @@ import { provisionUserFieldStorage } from "../../../domains/users/services/provi
 import { UserExtSchemaService } from "../../../domains/users/services/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../../domains/users/services/user-field-definition-service";
 import { type NextlyError, describeError } from "../../../errors";
+import { failureText } from "../../../errors/failure-text";
 import { configWatchAllowed } from "../../../runtime/hmr-listener";
 import type { UserConfig } from "../../../users/config/types";
 import { busyTableNotices } from "../../busy-table-options";
@@ -79,6 +80,7 @@ import { upgradeSiteOf } from "../upgrade-steps/localisation-site";
 import { migrateCore } from "./core";
 import { commandLineConsent } from "./deletions";
 import type { MigrateCommandOptions, ResolvedMigrateOptions } from "./options";
+import { reportPartsOff } from "./parts-off";
 import {
   migrateExitCode,
   migrationsAhead,
@@ -708,7 +710,7 @@ export async function runMigrate(
       // stays, and the next run settles it.
       await settleAfterMigrate(saveSettle, leftSaves).catch((error: unknown) =>
         logger.warn(
-          `The migrations applied, but settling the Builder save they finished failed (${error instanceof Error ? error.message : String(error)}). Its record stays, and the next \`nextly migrate\` settles it.`
+          `The migrations applied, but settling the Builder save they finished failed (${failureText(error)}). Its record stays, and the next \`nextly migrate\` settles it.`
         )
       );
 
@@ -721,11 +723,17 @@ export async function runMigrate(
         ran === 0
           ? metadata.stillPending > 0 ||
             metadata.unreadable.length > 0 ||
+            (metadata.rowsSetBack?.length ?? 0) > 0 ||
             metadata.rowsNotWritten.length > 0 ||
             (metadata.leftoversLeft?.length ?? 0) > 0
             ? "No migration files to apply."
             : "Nothing to migrate. Database is up to date."
           : `${formatCount(ran, "migration")} applied.`
+      );
+      await reportPartsOff(
+        configResult.config.plugins ?? [],
+        () => new SchemaEventsRepository(db, dialect).listFileApplies(),
+        logger
       );
     } catch (err) {
       await upgrade.finish({ error: err });

@@ -144,7 +144,8 @@ To add them to an app by hand:
   `updateTag` lets the person who made the change read it straight away.
 - **Route Handler and the admin API:** the expiry starts before the response is
   sent and completes in the same invocation. With Nextly's cache handlers
-  installed, a request made after the response arrives reads the new version.
+  installed, a request made after the response arrives reads the new version,
+  unless Next.js is [still rendering the page](#while-a-page-is-still-being-rendered).
   A request already in flight while the write ran may still read the previous
   one.
 - **Other instances:** with Nextly's cache handlers installed (see Cache
@@ -164,6 +165,19 @@ To add them to an app by hand:
   cache also serves a page's previous version once after a write expires it.
   Nextly's handlers judge each entry by when its render began and expire it at
   once, which is why `create-nextly-app` installs them.
+
+#### While a page is still being rendered
+
+Next.js can go on rendering a page after it has answered a visitor: on the
+first visit to an address the build didn't make, and when the page's revalidate
+time has passed. A write can land during that render. A request for the same
+address that arrives before the render ends shares its answer, which can be the
+previous version. Nextly doesn't keep that answer, so the next request shows
+the new version.
+
+This matters most when you take a page down. To be sure it is gone, open its
+address, and then open it once more: the second answer is current. On a site
+with several instances, wait the five seconds above first.
 
 ### If an expiry fails
 
@@ -498,7 +512,7 @@ week after the first one.
 Without a profile, `updateTag` and `revalidateTag(tag, { expire: 0 })` expire
 the tag at once, as they always have: the next read of each entry waits for a
 fresh render. Nextly's own writes always expire at once, so an unpublished
-entry is never served stale. An expiry also wins over a mark: `"max"` after
+entry is never served stale from the cache. An expiry also wins over a mark: `"max"` after
 `{ expire: 0 }`, or before it, never brings the old copy back. Where your own
 code reacts to content being deleted or unpublished, a webhook for instance,
 use `updateTag` or `{ expire: 0 }` there too: `"max"` would serve each cached

@@ -243,20 +243,31 @@ function mergeField(
   }
 }
 
-function mergeFields(fields: FieldConfig[], populated: Doc, stored: Doc): Doc {
+/** How a level gives a field's value. */
+type ValueOf = (level: Doc, name: string) => unknown;
+
+/**
+ * A value inside a group, a list's row or a field group's instance: under the
+ * field's own name alone, where the read gives every declared field and the
+ * site reads it. Another key there is no field's, and is kept as it is.
+ */
+const declaredValueOf: ValueOf = (level, name) => level[name];
+
+function mergeFields(
+  fields: FieldConfig[],
+  populated: Doc,
+  stored: Doc,
+  valueOf: ValueOf = declaredValueOf
+): Doc {
   const merged: Doc = { ...populated };
   for (const field of fields) {
     const name = (field as { name?: unknown }).name;
     if (typeof name !== "string") continue;
-    // Read as the form reads them, under the field's name or its column name,
-    // and written under the name, which the form reads first.
-    const storedValue = storedValueOf(stored, name);
+    // Read as the form reads that level, and written under the name, which the
+    // form reads first.
+    const storedValue = valueOf(stored, name);
     if (storedValue === undefined) continue;
-    const value = mergeField(
-      field,
-      storedValueOf(populated, name),
-      storedValue
-    );
+    const value = mergeField(field, valueOf(populated, name), storedValue);
     // Only a field that took a value is written, so one absent from the
     // populated read stays absent rather than appearing as undefined.
     if (value !== undefined) merged[name] = value;
@@ -302,7 +313,7 @@ const referenceAmongLinks: AmongCheck = (field, populated, stored) =>
 const groupAmongStored: AmongCheck = (field, populated, stored) =>
   !isRecord(populated) ||
   !isRecord(stored) ||
-  populatedAmongStored(nestedFields(field), populated, stored);
+  levelAmongStored(nestedFields(field), populated, stored);
 
 /** A repeater: rows paired by position, and the same number of them. */
 const repeaterAmongStored: AmongCheck = (field, populated, stored) => {
@@ -327,7 +338,7 @@ const instanceAmongStored: AmongCheck = (field, populated, stored) => {
   return (
     populated.id === stored.id &&
     readFieldGroupType(populated) === readFieldGroupType(stored) &&
-    populatedAmongStored(instanceFields(field, populated), populated, stored)
+    levelAmongStored(instanceFields(field, populated), populated, stored)
   );
 };
 
@@ -364,17 +375,25 @@ export function populatedAmongStored(
   populated: Doc,
   stored: Doc
 ): boolean {
+  return levelAmongStored(fields, populated, stored, storedValueOf);
+}
+
+/** {@link populatedAmongStored} for one level: the document's, or one inside it. */
+function levelAmongStored(
+  fields: FieldConfig[],
+  populated: Doc,
+  stored: Doc,
+  valueOf: ValueOf = declaredValueOf
+): boolean {
   return fields.every(field => {
     const name = (field as { name?: unknown }).name;
     if (typeof name !== "string") return true;
-    const storedValue = storedValueOf(stored, name);
+    const storedValue = valueOf(stored, name);
     if (storedValue === undefined) return true;
     const check = isFieldGroupFieldType(field.type)
       ? fieldGroupAmongStored
       : AMONG_STORED[field.type as string];
-    return check
-      ? check(field, storedValueOf(populated, name), storedValue)
-      : true;
+    return check ? check(field, valueOf(populated, name), storedValue) : true;
   });
 }
 
@@ -513,5 +532,5 @@ export function withStoredReferences<T extends Doc>(
   populated: T,
   stored: Doc
 ): T {
-  return mergeFields(fields, populated, stored) as T;
+  return mergeFields(fields, populated, stored, storedValueOf) as T;
 }

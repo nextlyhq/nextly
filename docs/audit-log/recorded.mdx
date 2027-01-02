@@ -213,7 +213,8 @@ recorded when that attempt ends.
 
 Each run of one of Nextly's operations that could change something is recorded once, whichever door
 it came through: the person's own machine, the site's command door, an AI app or a deploy. Refused
-runs are recorded too. A dry run, and an operation that only reads, are not.
+runs are recorded too. A dry run is not. An operation that only reads is recorded when it came
+through the site's command door, and not when it ran on the person's own machine.
 
 | Fact | What it says |
 |---|---|
@@ -243,8 +244,14 @@ When an agent acts for a person, its change is recorded like any other, as the p
 record names the agent, the door it came through, its session and the approval behind the call
 (see [Agents, doors and approvals](/docs/audit-log#agents-doors-and-approvals)).
 
-What agents read is not recorded yet. The Type **Agents and AI access** is where those records
-will be filed, kept 30 days.
+When someone revokes a command-line sign-in or an agent's pass, the record names who revoked it,
+whose it was, how many ended and of which kinds, and the ID of each one. A sign-in ends together
+with the passes made from it. An API key made for an agent is recorded with the other API keys, as
+a security record.
+
+Each read an agent makes through the site's command door is recorded as well: which operation it ran,
+and how it ended, never what it read. Those records are filed under the Type **Agents and AI
+access** and kept 30 days (see [Retention](/docs/audit-log#retention)).
 
 ## Plugins
 

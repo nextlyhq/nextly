@@ -115,6 +115,8 @@ import { useListCreateDialog } from "./useListCreateDialog";
 import { useTitlesInLanguage } from "./useTitlesInLanguage";
 import {
   choosesReviewFilter,
+  forReader,
+  isOffered,
   workflowListFilters,
 } from "./workflow-list-filters";
 
@@ -302,8 +304,9 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   const declaredActions = useDeclaredRowActions<EntryRow>(collectionSlug);
   // Fetch collection metadata: read before the filters, since a workflow's review filters are
   // offered from it.
-  const { data: collection, isLoading: collectionLoading } =
+  const { data: readCollection, isLoading: collectionLoading } =
     useCollection(collectionSlug);
+  const collection = useMemo(() => forReader(readCollection), [readCollection]);
   // Whether the collection's content is per language: the list's languages
   // column, its language filter and its "Titles in" control all start here.
   const collectionLocalized =
@@ -314,15 +317,23 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     collectionSlug,
     collectionLocalized
   );
+  const reviewFilters = useMemo(
+    () =>
+      workflowListFilters(
+        readCollection?.workflow,
+        readCollection?.reviewShown
+      ),
+    [readCollection]
+  );
   // The plugins' filters, then the review filters of the workflow holding the collection, then
   // the language filter: one toolbar, one `pf` in the URL and one way into the request for all.
   const pluginFilters = useMemo(
     () => [
       ...listFiltersFor(plugins, collectionSlug),
-      ...workflowListFilters(collection?.workflow),
+      ...reviewFilters,
       ...languageFilters.filters,
     ],
-    [plugins, collectionSlug, collection?.workflow, languageFilters.filters]
+    [plugins, collectionSlug, reviewFilters, languageFilters.filters]
   );
   const chosenPluginFilterOptions = useMemo(
     () =>
@@ -346,6 +357,12 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     param => !choosesReviewFilter(param)
   );
   const choosesAnyFilter = chosenParams.length > 0;
+  // A link to a review filter this reader is not offered: the list is drawn without it, and says so.
+  const leavesOutReviewFilter =
+    readCollection?.reviewShown === false &&
+    chosenParams.some(
+      param => choosesReviewFilter(param) && !isOffered(param, reviewFilters)
+    );
   const awaitsPluginFilters =
     (pluginFiltersPending && choosesPluginFilter) ||
     ((collectionLoading || languageFilters.pending) && choosesAnyFilter);
@@ -1106,6 +1123,15 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                     path={beforeListTablePath}
                     props={injectionProps}
                   />
+                )}
+
+                {leavesOutReviewFilter && (
+                  <Alert className="mb-4">
+                    <AlertDescription>
+                      This link chooses a review filter you can&apos;t use here,
+                      so the list is shown without it.
+                    </AlertDescription>
+                  </Alert>
                 )}
 
                 {/* Content — a plugin List override replaces the default table (D23) */}

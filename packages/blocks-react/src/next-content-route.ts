@@ -16,6 +16,7 @@ import {
   createContentRoute,
   createPublicContentRoute,
   deferToRequest,
+  draftLanguage,
   isDraftModeRequest,
   isReadRefusal,
   nextlyTags,
@@ -135,14 +136,22 @@ type NamedGrant = Extract<
 /**
  * The grant a draft gate answered, where it names one document, or null.
  * Read as runtime input: the gate is a site's code, and its declared type is
- * no guarantee. An id that is empty names nothing and grants nothing.
+ * no guarantee. An id that is empty names nothing and grants nothing, and so
+ * does a grant decided in another language than `routed`, the one this route
+ * draws. Its `locale` is the language to read the draft in.
  */
-function grantedEntryOf(grant: unknown): NamedGrant | null {
+function grantedEntryOf(
+  grant: unknown,
+  routed: string | undefined
+): NamedGrant | null {
   if (typeof grant !== "object" || grant === null) return null;
   const { entryId, readAs, at } = grant as Record<string, unknown>;
   if (typeof entryId !== "string" || entryId === "") return null;
+  const language = draftLanguage(grant, routed);
+  if (language === null) return null;
   return {
     entryId,
+    ...language,
     ...(typeof readAs === "object" && readAs !== null
       ? { readAs: readAs as NonNullable<NamedGrant["readAs"]> }
       : {}),
@@ -621,7 +630,7 @@ export function buildContentRoute(
         ...(language.locale === undefined ? {} : { locale: language.locale }),
       });
       if (grant === true) return true;
-      const named = grantedEntryOf(grant);
+      const named = grantedEntryOf(grant, language.locale);
       if (
         named !== null &&
         (await grantAnswersPath(named, collection, segments, language, holder))
@@ -710,7 +719,7 @@ export function buildContentRoute(
       const place = entryPlaceOf(segments, target);
       if (place === null) return null;
       return await entryAnswer(target, place, language, async () =>
-        grantedDraft(await entryDraftOf(collection, grant, language.locale))
+        grantedDraft(await entryDraftOf(collection, grant))
       );
     }
     return null;
@@ -750,7 +759,8 @@ export function buildContentRoute(
         collection,
         slug: segments.join("/"),
         ...(language.locale === undefined ? {} : { locale: language.locale }),
-      })
+      }),
+      language.locale
     );
     if (grant === null) return null;
     const holdsIt =
@@ -765,14 +775,15 @@ export function buildContentRoute(
   /**
    * The working draft of the entry a grant names, read as the pages route
    * reads a granted page (`resolveContent`, by the granted id, trusted for
-   * the row and judged field by field as the person who shared it), or null
-   * where it is gone or has no slug to read it by.
+   * the row and judged field by field as the person who shared it, in the
+   * language the grant names), or null where it is gone or has no slug to
+   * read it by.
    */
   async function entryDraftOf(
     collection: string,
-    grant: NamedGrant,
-    locale: string | undefined
+    grant: NamedGrant
   ): Promise<ContentEntry | null> {
+    const { locale } = grant;
     const route = entryRouteOf(collection);
     const slugField = route.slugField ?? "slug";
     const nextly = readerOf(pages);

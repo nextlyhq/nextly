@@ -145,6 +145,9 @@ test("a type size picked for a heading is stored as a reference, and follows the
       await page.keyboard.press("Tab");
     }
     await expect(sizesButton).toBeFocused();
+    // Measured before it opens, as the list is placed from: where the
+    // button is as the list opens.
+    const button = await sizesButton.boundingBox();
 
     // Enter opens the list below the field: the type size named as Design
     // names it, and only once, since its line height is not offered for a
@@ -156,17 +159,23 @@ test("a type size picked for a heading is stored as a reference, and follows the
     const display = list.getByRole("option", { name: /^Display/ });
     await expect(display).toBeVisible();
     // Below the field, or above it only where the list would not fit below.
-    const button = await sizesButton.boundingBox();
+    // Judged by the list's whole height, as it is placed by: drawn, a list
+    // taller than its room is held to that room and scrolls inside.
     const opened = await list.boundingBox();
+    const whole = await list.evaluate(element => {
+      const surface =
+        element.closest<HTMLElement>(".nx-style-inspector__picker") ?? element;
+      return surface.scrollHeight;
+    });
     if (button === null || opened === null)
       throw new Error("nothing to measure");
     if (opened.y < button.y) {
       expect(opened.y + opened.height).toBeLessThanOrEqual(button.y + 1);
       // A popup keeps a small gap from the window's edge, so "no room" is
       // judged against the window less that gap.
-      expect(button.y + button.height + opened.height).toBeGreaterThan(
-        (page.viewportSize()?.height ?? 0) - 16
-      );
+      expect(
+        button.y + button.height + Math.max(opened.height, whole)
+      ).toBeGreaterThan((page.viewportSize()?.height ?? 0) - 16);
     }
     await expectNoAxeViolations(page, {
       include: ".nx-style-inspector__picker",

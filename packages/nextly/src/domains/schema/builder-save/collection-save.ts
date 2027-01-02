@@ -48,6 +48,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
 
 import { serializeUiSchema } from "../../../cli/utils/ui-schema-writer";
+import { failureText } from "../../../errors/failure-text";
 import { NextlyError } from "../../../errors/nextly-error";
 import type {
   RefusedPartwayPublicData,
@@ -4206,6 +4207,8 @@ async function inputsArgs(
       ? {}
       : { held: held.map((entity): HeldEntity => ({ kind, entity })) }),
     judged: { kind, slug: save.slug },
+    // An entity there already keeps the permissions it has, whatever else declares one.
+    refuseSharedPermissionSlugs: save.previous === null,
     config: deps.config,
     ...(deps.deferredExtends === undefined
       ? {}
@@ -4934,7 +4937,7 @@ function triedHoldOf(
       // (`runHeld`) rather than going back to the pool held.
       await releasing?.release().catch((error: unknown) => {
         deps.logger.warn(
-          `'${entity.kind}:${entity.slug}': its hold for the save could not be let go on the migration's connection (${error instanceof Error ? error.message : String(error)}); that connection is closed once the migration's try is over.`
+          `'${entity.kind}:${entity.slug}': its hold for the save could not be let go on the migration's connection (${failureText(error)}); that connection is closed once the migration's try is over.`
         );
         leftHeld(releasing.connection);
       });

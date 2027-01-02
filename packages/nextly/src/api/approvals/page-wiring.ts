@@ -14,7 +14,7 @@ import { placeSources } from "../../auth/cli-sign-in/place";
 import { getService } from "../../di";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import { getCachedNextly } from "../../init";
-import { personHolds } from "../command-door/site-actor";
+import { personHolds, personMayPerform } from "../command-door/site-actor";
 import { requireRouteAuthentication } from "../route-auth";
 
 import { liveApprovedRunDeps } from "./live";
@@ -30,6 +30,7 @@ async function liveDeps(): Promise<ApprovalPageDeps> {
   return {
     runs: liveApprovedRunDeps,
     holds: personHolds,
+    mayPerform: personMayPerform,
     aiAccess: () => effectiveAIAccessLevel(getService("metaService")),
     placeSources: placeSources(getService("config")),
   };

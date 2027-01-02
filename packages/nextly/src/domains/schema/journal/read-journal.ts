@@ -25,6 +25,7 @@ import {
   type SQLWrapper,
 } from "drizzle-orm";
 
+import { withoutQueryValues } from "../../../errors/failure-text";
 import { NextlyError } from "../../../errors/nextly-error";
 import { schemaEventsTables } from "../../../schemas/schema-events";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
@@ -252,7 +253,10 @@ function mapRow(r: Record<string, unknown>, now: Date): JournalRowApi {
     endedAt: r.endedAt != null ? toIso(r.endedAt) : null,
     durationMs: (r.durationMs as number | null) ?? null,
     errorCode: (r.errorCode as string | null) ?? null,
-    errorMessage: (r.errorMessage as string | null) ?? null,
+    errorMessage:
+      typeof r.errorMessage === "string"
+        ? withoutQueryValues(r.errorMessage)
+        : null,
   };
 }
 

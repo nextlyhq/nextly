@@ -124,6 +124,11 @@ export interface PromotionAccessInput {
    */
   pending?: Record<string, unknown>;
   /**
+   * Whether what the caller sends is judged as the publish writes it too: a value they may not
+   * change that a group sent as nothing, or a list sent without its row, takes away is refused.
+   */
+  judgesSent?: boolean;
+  /**
    * Applies the field rules to the document it is given, in place, removing
    * what this caller may not write.
    *
@@ -287,10 +292,27 @@ export async function resolvePromotedDocument(
         valueAt(judged.live, path)
       )) &&
     !pathExists(keyedCredited, path);
+  // What the caller sends, as it is written, over live: every other field as it stands.
+  const asSent: PromotionAccessInput | undefined = input.judgesSent
+    ? {
+        ...judged,
+        pending: keyed({
+          ...input.live,
+          ...Object.fromEntries(
+            Object.entries(persisted).filter(([name]) =>
+              hasOwn(input.callerSupplied ?? {}, name)
+            )
+          ),
+        }),
+      }
+    : undefined;
   const refusals = [...denied]
     .flatMap(path => [
       ...refusedLeaves(judged, path, keyedCredited, replaced),
       ...(changedWhole(path) ? [path] : []),
+      ...(asSent
+        ? refusedLeaves(asSent, path, keyedCredited, NONE_REPLACED)
+        : []),
     ])
     .map(path =>
       placedPath(
@@ -727,6 +749,179 @@ async function withUnread(
   return kept;
 }
 
+/**
+ * The fields hidden from a writer who isn't shown the document's pending change: every one of them,
+ * so a save over that change is answered as one with nothing pending is.
+ */
+export const EVERY_FIELD: ReadonlySet<string> = new Set([""]);
+
+/**
+ * The fields a save's writer may not read, at any depth: each by its path through named fields,
+ * a list's rows and a field's instances left out of it. A field hidden on any of the documents
+ * judged counts as hidden, and so does everything inside it.
+ *
+ * Judged are the document its writer is shown (`unread.stored`, the pending change over the live
+ * document) and the live one (`live`), each as it is, since the pending change can hold nothing
+ * where live holds a value, or lack one of its rows. And each with what was sent laid over it: a
+ * value sent for a field neither holds is asked about there, beside the values it will stand
+ * beside. A read rule reads its siblings, so what a writer sends can hide from them a field they
+ * saw: what they send in that one is then kept from the save without a word, as in any hidden one.
+ */
+export async function fieldsHiddenFrom(
+  unread: UnreadValues,
+  { live, sent }: Record<"live" | "sent", Record<string, unknown>>
+): Promise<ReadonlySet<string>> {
+  const stored = [unread.stored, live].map(unread.openStored);
+  const update = unread.openStored(sent);
+  const hidden = new Set<string>();
+  for (const document of [
+    ...stored,
+    ...stored.map(each => overlayRecord(each, update)),
+  ]) {
+    const readable = detachData(document);
+    await unread.applyRules(readable);
+    collectHidden(document, readable, "", hidden);
+  }
+  return hidden;
+}
+
+/** {@link fieldsHiddenFrom} for one value at `at`, and what the read rules left of it. */
+function collectHidden(
+  value: unknown,
+  readable: unknown,
+  at: string,
+  hidden: Set<string>
+): void {
+  if (Array.isArray(value)) {
+    // Rows taken out leave no telling which: the list counts as hidden whole.
+    if (!Array.isArray(readable) || readable.length !== value.length) {
+      hidden.add(at);
+      return;
+    }
+    value.forEach((row, index) =>
+      collectHidden(row, readable[index], at, hidden)
+    );
+    return;
+  }
+  if (!isRecord(value)) return;
+  for (const key of Object.keys(value)) {
+    const path = at === "" ? key : `${at}.${key}`;
+    if (isRecord(readable) && hasOwn(readable, key)) {
+      collectHidden(value[key], readable[key], path, hidden);
+    } else {
+      hidden.add(path);
+    }
+  }
+}
+
+/** Whether the field at `path`, or one it sits in, is among `hidden` ({@link fieldsHiddenFrom}). */
+function isHidden(path: string, hidden: ReadonlySet<string>): boolean {
+  if (hidden === EVERY_FIELD) return true;
+  const steps = path.split(".");
+  return steps.some((_step, index) =>
+    hidden.has(steps.slice(0, index + 1).join("."))
+  );
+}
+
+/**
+ * `hidden` ({@link fieldsHiddenFrom}) with each of `paths` whose value is another in `to` than in
+ * `from`, the document the fields were judged on: what was judged is not what stands there.
+ */
+export function withPathsMoved(
+  hidden: ReadonlySet<string>,
+  paths: Iterable<string>,
+  { from, to }: Record<"from" | "to", Record<string, unknown>>
+): ReadonlySet<string> {
+  if (hidden === EVERY_FIELD) return hidden;
+  const moved = [...paths].filter(
+    path => !sameButForTypeMarks(valueAt(from, path), valueAt(to, path))
+  );
+  return moved.length === 0 ? hidden : new Set([...hidden, ...moved]);
+}
+
+/**
+ * Whether two values are the same, where one side may name an instance's field group and the other
+ * leave it out: a document is read with those marks for a draft, and without them for a client.
+ * Named on both sides, another field group is another value.
+ */
+function sameButForTypeMarks(a: unknown, b: unknown): boolean {
+  const [one, other] = alikeMarked(a, b);
+  return sameStoredValue(one, other);
+}
+
+/** `a` and `b`, at every depth without the type marks of an instance both don't name otherwise. */
+function alikeMarked(a: unknown, b: unknown): [unknown, unknown] {
+  if (Array.isArray(a) && Array.isArray(b)) return rowsAlikeMarked(a, b);
+  if (isRecord(a) && isRecord(b) && !namedOtherwise(a, b)) {
+    return recordsAlikeMarked(a, b);
+  }
+  return [a, b];
+}
+
+/**
+ * Whether both name their field group, and each another. The mark goes by either of two names, so
+ * the types are compared and not the keys.
+ */
+function namedOtherwise(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): boolean {
+  const [one, other] = [readFieldGroupType(a), readFieldGroupType(b)];
+  return one !== undefined && other !== undefined && one !== other;
+}
+
+/** {@link alikeMarked} for two lists, row by row: lists of another length are left as they are. */
+function rowsAlikeMarked(
+  a: readonly unknown[],
+  b: readonly unknown[]
+): [unknown, unknown] {
+  if (a.length !== b.length) return [a, b];
+  const rows = a.map((row, index) => alikeMarked(row, b[index]));
+  return [rows.map(([one]) => one), rows.map(([, other]) => other)];
+}
+
+/** {@link alikeMarked} for two records, without their own type marks: each key both hold in turn. */
+function recordsAlikeMarked(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): [Record<string, unknown>, Record<string, unknown>] {
+  const one: Record<string, unknown> = {};
+  const other: Record<string, unknown> = {};
+  const marks: readonly string[] = fieldGroupTypeKeys;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of [...keys].filter(each => !marks.includes(each))) {
+    if (!hasOwn(b, key)) {
+      assign(one, key, a[key]);
+    } else if (!hasOwn(a, key)) {
+      assign(other, key, b[key]);
+    } else {
+      const [x, y] = alikeMarked(a[key], b[key]);
+      assign(one, key, x);
+      assign(other, key, y);
+    }
+  }
+  return [one, other];
+}
+
+/** `value`, the field at `path`, without what of it is among `hidden`. */
+function withoutHidden(
+  value: unknown,
+  path: string,
+  hidden: ReadonlySet<string>
+): unknown {
+  if (Array.isArray(value)) {
+    return value.map(row => withoutHidden(row, path, hidden));
+  }
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const at = `${path}.${key}`;
+    if (!hidden.has(at))
+      assign(out, key, withoutHidden(value[key], at, hidden));
+  }
+  return out;
+}
+
 /** The value at `key` where a record holds it, and nothing where it was taken out. */
 function valueIn(record: unknown, key: string): unknown {
   return isRecord(record) && hasOwn(record, key) ? record[key] : undefined;
@@ -907,13 +1102,18 @@ function identityOf(value: Record<string, unknown>): Record<string, unknown> {
  * pending one; sending either is what a writer who loaded the entry before or after the pending
  * save holds, and is no change. A change is refused, naming every field, so nothing is written.
  *
+ * A value this writer may not read (`hidden`) is never compared: whatever they send there, the
+ * pending value stands and the answer is the same. A container they may read is compared by what
+ * they may read of it.
+ *
  * Only a path through named fields, a group's child at any depth, is read: a repeater row's path
  * is its position, and a pending change's rows need not sit where the live row's do. A denied path
  * the pending change does not hold keeps the live value.
  *
  * @param input.document The pending change as this save leaves it, written in place.
  * @param input.pending The pending change before this save.
- * @param input.kept What the rules kept: each path, its live value, and the save as sent.
+ * @param input.kept What the rules kept: each path, its live value, and the save as sent, with
+ *   the fields its writer may not read ({@link fieldsHiddenFrom}).
  */
 export function keepPendingWhereDenied(input: {
   slug: string;
@@ -923,20 +1123,20 @@ export function keepPendingWhereDenied(input: {
     paths: ReadonlySet<string>;
     values: ReadonlyMap<string, unknown>;
     sent: Record<string, unknown>;
+    hidden: ReadonlySet<string>;
   };
 }): void {
+  const { hidden, sent, values } = input.kept;
   const refused: string[] = [];
   for (const path of input.kept.paths) {
     if (path.includes("[")) continue;
     if (!pathExists(input.pending, path)) continue;
     const pendingValue = valueAt(input.pending, path);
-    if (pathExists(input.kept.sent, path)) {
-      const sentValue = valueAt(input.kept.sent, path);
-      const liveValue = input.kept.values.get(path);
-      if (
-        !sameStoredValue(sentValue, liveValue) &&
-        !sameStoredValue(sentValue, pendingValue)
-      ) {
+    if (pathExists(sent, path) && !isHidden(path, hidden)) {
+      const told = (value: unknown) => withoutHidden(value, path, hidden);
+      const sentValue = told(valueAt(sent, path));
+      const known = [values.get(path), pendingValue];
+      if (!known.some(value => sameButForTypeMarks(sentValue, told(value)))) {
         refused.push(path);
         continue;
       }
@@ -1199,6 +1399,12 @@ function refusedLeaves(
       : isRefusal(input, leaf, credited)
   );
 }
+
+/** No instance put in place of another. */
+const NONE_REPLACED: Replacements = {
+  at: new Set(),
+  deniedBy: () => ({ promoted: false, live: false }),
+};
 
 /**
  * Every path the rules deny (`collectDenied`), each side's kept apart as well as together, and where

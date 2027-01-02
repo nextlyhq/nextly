@@ -182,24 +182,31 @@ export function permissionRecordOf(
 }
 
 /**
- * The record of what a loaded configuration declares, for `migrate:create`:
- * its workflows (`workflowAttachmentsOf`) and its own and its plugins'
- * permissions (`collectCustomPermissions`, disabled plugins included), with the
- * built-in permissions of `entities`, every collection and Single the app's
- * migrations hold, Schema Builder ones included.
+ * What a loaded configuration declares permissions through: its workflows
+ * (`workflowAttachmentsOf`), its own and its plugins' permissions
+ * (`collectCustomPermissions`, disabled plugins included), and `entities`,
+ * every collection and Single the app's migrations hold, Schema Builder ones
+ * included.
  */
-export function declaredPermissionsOf(
+export function permissionSourcesOf(
   config: Parameters<typeof collectCustomPermissions>[0] &
     Parameters<typeof workflowAttachmentsOf>[0] & {
       plugins?: readonly PluginDefinition[];
     },
   entities: Pick<DeclaredPermissionSources, "collections" | "singles">
-): PermissionRecord {
-  return permissionRecordOf({
+): DeclaredPermissionSources {
+  return {
     ...entities,
     workflows: workflowAttachmentsOf(config),
     custom: collectCustomPermissions(config, [...(config.plugins ?? [])]),
-  });
+  };
+}
+
+/** The record of what a loaded configuration declares (`permissionSourcesOf`), for `migrate:create`. */
+export function declaredPermissionsOf(
+  ...declared: Parameters<typeof permissionSourcesOf>
+): PermissionRecord {
+  return permissionRecordOf(permissionSourcesOf(...declared));
 }
 
 /** One owner a change can name: the app itself, or a plugin by name. */

@@ -214,6 +214,9 @@ export function createFormsNamespace(ctx: NextlyContext): FormsNamespace {
             // judges this submission on the same facts as one that arrived over
             // the built-in route.
             request: config.request,
+            // And told to the submission's hooks as a visitor's answers, with
+            // or without a request, never the site's own.
+            context: { ...config.context, "nextly.formsSubmit": true },
           },
           submissionData
         )

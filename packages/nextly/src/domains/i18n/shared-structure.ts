@@ -1090,6 +1090,50 @@ function holdsStructure(value: unknown): boolean {
 }
 
 /**
+ * Whether `overlay`, one language's text of a container, writes text in a group inside it that
+ * `structure` holds nothing of, at any depth: text with nothing to be laid on, so what every
+ * language shares of the container has to hold that group too. A blank text writes none. A row or
+ * a list `structure` doesn't hold is a change of its structure by itself (`sameStructure`).
+ */
+export function writesWhereNoGroupIs(
+  structure: unknown,
+  overlay: unknown,
+  shape: SharedStructureShape
+): boolean {
+  const held = valueOf(structure);
+  if (!isPlainRecord(overlay)) return false;
+  if (shape.kind === "group") {
+    return writesInLevel(instanceHeld(held), overlay, shape);
+  }
+  if (!Array.isArray(held)) return false;
+  const keys = rowKeys(held);
+  return held.some((row, index) => {
+    const key = keys[index];
+    return (
+      key !== undefined &&
+      Object.hasOwn(overlay, key) &&
+      writesInLevel(row, overlay[key], shape)
+    );
+  });
+}
+
+/** {@link writesWhereNoGroupIs} for one row, or one group, that is held: `level`. */
+function writesInLevel(
+  level: unknown,
+  overlay: unknown,
+  shape: SharedStructureShape
+): boolean {
+  if (!isPlainRecord(level) || !isPlainRecord(overlay)) return false;
+  return Object.entries(shapeOfRow(level, shape).inner).some(
+    ([name, inner]) =>
+      Object.hasOwn(overlay, name) &&
+      !sameShare(overlay[name], {}) &&
+      (!holdsStructure(level[name]) ||
+        writesWhereNoGroupIs(level[name], overlay[name], inner))
+  );
+}
+
+/**
  * Whether `value`, a container's value, holds translatable text on a row or component instance
  * that has no key of its own (no id, or one an earlier row of its list holds), at any depth: text
  * a split cannot file by row, so it stays on the structure ({@link splitSharedStructure}), where

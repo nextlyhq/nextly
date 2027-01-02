@@ -39,7 +39,10 @@ afterEach(async () => {
 const rule = { refuseArabic: false };
 
 interface Fixture {
+  /** Only reads posts. */
   key: string;
+  /** Reads and edits posts. */
+  editorKey: string;
   /** Public: Spanish written, then the English title changed. */
   stale: string;
   /** Public: Spanish written after the English, and nothing changed since. */
@@ -127,7 +130,7 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
   await write(hiddenStale, "en", { title: "Hidden stale, changed" });
 
   return {
-    key: await readerKey(t),
+    ...(await keysOf(t)),
     stale,
     fresh,
     missing,
@@ -137,10 +140,13 @@ async function boot(dialect: TestDialect): Promise<Fixture> {
 }
 
 /**
- * An API key for a role holding only `read-posts`, minted by the instance's first user, its
- * super admin, so a request reaches the read and the collection's rule decides it.
+ * API keys minted by the instance's first user, its super admin, so a request reaches the read and
+ * the collection's rule decides it: `key`, for a role holding only `read-posts`, and `editorKey`,
+ * for one that also edits posts, so it is told which languages are out of date.
  */
-async function readerKey(t: TestNextly): Promise<string> {
+async function keysOf(
+  t: TestNextly
+): Promise<Pick<Fixture, "key" | "editorKey">> {
   const nextly = t.nextly as unknown as {
     users: {
       create: (a: {
@@ -167,14 +173,6 @@ async function readerKey(t: TestNextly): Promise<string> {
     },
   });
   const permissions = await nextly.permissions.find({ limit: 300 });
-  const read = permissions.items.find(p => p.slug === "read-posts");
-  expect(
-    read,
-    "`read-posts` must be seeded, or every answer below is a refusal for the wrong reason"
-  ).toBeDefined();
-  const role = await nextly.roles.create({
-    data: { name: "Reader", slug: "reader", permissionIds: [read!.id] },
-  });
   const apiKeys = t.getService("apiKeyService") as unknown as {
     createApiKey: (
       userId: string,
@@ -186,13 +184,27 @@ async function readerKey(t: TestNextly): Promise<string> {
       }
     ) => Promise<{ key: string }>;
   };
-  const { key } = await apiKeys.createApiKey(owner.item.id, {
-    name: "reader",
-    tokenType: "role-based",
-    roleId: role.item.id,
-    expiresIn: "unlimited",
-  });
-  return key;
+  const keyFor = async (name: string, slugs: string[]): Promise<string> => {
+    const held = permissions.items.filter(p => slugs.includes(p.slug));
+    expect(
+      held.map(p => p.slug).sort(),
+      "each must be seeded, or every answer below is a refusal for the wrong reason"
+    ).toEqual([...slugs].sort());
+    const role = await nextly.roles.create({
+      data: { name, slug: name, permissionIds: held.map(p => p.id) },
+    });
+    const { key } = await apiKeys.createApiKey(owner.item.id, {
+      name,
+      tokenType: "role-based",
+      roleId: role.item.id,
+      expiresIn: "unlimited",
+    });
+    return key;
+  };
+  return {
+    key: await keyFor("reader", ["read-posts"]),
+    editorKey: await keyFor("editor-of-posts", ["read-posts", "update-posts"]),
+  };
 }
 
 type Item = {
@@ -268,12 +280,26 @@ describe.each(getConfiguredTestDialects())(
     it("lists the posts out of date in a language, never one the rule withholds", async () => {
       const f = await boot(dialect);
 
-      const outOfDate = await list(f.key, filtered("es", "stale"));
+      const outOfDate = await list(f.editorKey, filtered("es", "stale"));
       expect(outOfDate.status, JSON.stringify(outOfDate.body)).toBe(200);
       // The fresh translation is the control: translated, and not out of date.
       expect(idsOf(outOfDate.items)).toEqual([f.stale]);
       expect(outOfDate.items?.[0]?._translations?.es?.stale).toBe(true);
       expect(JSON.stringify(outOfDate.body)).not.toContain(f.hiddenStale);
+    });
+
+    it("finds nothing out of date for a key that only reads, and its rows say nothing of it", async () => {
+      const f = await boot(dialect);
+
+      const outOfDate = await list(f.key, filtered("es", "stale"));
+      expect(outOfDate.status, JSON.stringify(outOfDate.body)).toBe(200);
+      expect(outOfDate.items).toEqual([]);
+
+      // The control: the same key is shown the post, and that it is translated.
+      const all = await list(f.key, "status=all&limit=50&translation-status=1");
+      const post = all.items?.find(item => item.id === f.stale);
+      expect(post?._translations?.es?.translated).toBe(true);
+      expect(post?._translations?.es).not.toHaveProperty("stale");
     });
 
     it("keeps a translation whose record names no source fingerprint in the stamp fallback", async () => {
@@ -313,7 +339,7 @@ describe.each(getConfiguredTestDialects())(
       );
       expect(await fingerprintOf()).toBeNull();
 
-      const outOfDate = await list(f.key, filtered("es", "stale"));
+      const outOfDate = await list(f.editorKey, filtered("es", "stale"));
       expect(outOfDate.status, JSON.stringify(outOfDate.body)).toBe(200);
       // The stale post is still out of date, by its stamp; the fresh one,
       // whose record still matches its source, is the control.

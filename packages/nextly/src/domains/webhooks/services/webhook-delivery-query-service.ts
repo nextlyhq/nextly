@@ -20,6 +20,7 @@ import { and, count, desc, eq } from "drizzle-orm";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 import { NextlyError } from "../../../errors";
+import { withoutQueryValues } from "../../../errors/failure-text";
 import type {
   nextlyEvents as eventsMysql,
   nextlyWebhookDeliveries as deliveriesMysql,
@@ -318,7 +319,8 @@ export class WebhookDeliveryQueryService extends BaseService {
       attemptCount: row.attemptCount,
       lastStatusCode: row.lastStatusCode,
       lastLatencyMs: row.lastLatencyMs,
-      lastError: row.lastError,
+      lastError:
+        row.lastError === null ? null : withoutQueryValues(row.lastError),
       // The adapter hands back each stamp as the instant stored, on every
       // dialect and in any server time zone; an invalid one reads as none.
       nextAttemptAt: dbTimestampToInstant(row.nextAttemptAt),
@@ -351,7 +353,8 @@ export class WebhookDeliveryQueryService extends BaseService {
       const attempt: WebhookDeliveryAttempt = { at: e.at, outcome: e.outcome };
       if (typeof e.statusCode === "number") attempt.statusCode = e.statusCode;
       if (typeof e.latencyMs === "number") attempt.latencyMs = e.latencyMs;
-      if (typeof e.error === "string") attempt.error = e.error;
+      if (typeof e.error === "string")
+        attempt.error = withoutQueryValues(e.error);
       return [attempt];
     });
   }

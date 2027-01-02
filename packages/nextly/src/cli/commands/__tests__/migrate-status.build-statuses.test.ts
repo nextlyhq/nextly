@@ -53,6 +53,69 @@ describe("buildMigrationStatuses", () => {
   });
 });
 
+describe("a failed migration's stored error", () => {
+  it("is reported without the values of the statement that failed, a file missing too", () => {
+    const statement = "Failed query: update notes set body = ?";
+    const failed = (name: string) => ({
+      id: name,
+      filename: `${name}.sql`,
+      sha256: "abc",
+      status: "failed" as const,
+      appliedBy: null,
+      durationMs: 5,
+      errorJson: {
+        message: `${statement}\nparams: words of a note`,
+        stack: `Error: ${statement}\nparams: words of a note\n    at run`,
+        sqlState: "22000",
+      } as never,
+      appliedAt: new Date("2026-01-01T00:00:00Z"),
+    });
+    const statuses = buildMigrationStatuses(
+      [
+        {
+          name: "20260101_000000_000_init",
+          checksum: "abc",
+        },
+      ],
+      [failed("20260101_000000_000_init"), failed("20260102_000000_000_gone")]
+    );
+
+    expect(statuses).toHaveLength(2);
+    for (const { errorJson } of statuses) {
+      expect(errorJson).toEqual({
+        message: statement,
+        stack: `Error: ${statement}`,
+        sqlState: "22000",
+      });
+    }
+  });
+});
+
+describe("a plugin's migration whose part the configuration leaves off", () => {
+  const record = (name: string) => ({
+    id: name,
+    filename: `plugin:@acme/door/${name}`,
+    sha256: "abc",
+    status: "applied" as const,
+    appliedBy: null,
+    durationMs: 1,
+    errorJson: null,
+    appliedAt: new Date("2026-01-01T00:00:00Z"),
+  });
+
+  it("is told apart from one the plugin no longer ships", () => {
+    const statuses = buildMigrationStatuses(
+      [],
+      [record("0001_apps"), record("0002_gone")],
+      new Set(["plugin:@acme/door/0001_apps"])
+    );
+    expect(statuses.map(({ status }) => status)).toEqual([
+      "applied (part off)",
+      "applied (file missing)",
+    ]);
+  });
+});
+
 describe("an applied file's checksum", () => {
   const SUM = "a".repeat(64);
   const file = {

@@ -312,6 +312,22 @@ describe.each(getConfiguredTestDialects())(
         ["read-posts", "read-secrets", "read-content-releases"],
         { email: "everything@example.com", name: "Everything" }
       );
+      // To read them and work on them, which is who is told of their unpublished work.
+      const works = await keyHolding(
+        t,
+        [
+          "read-posts",
+          "update-posts",
+          "read-secrets",
+          "update-secrets",
+          "read-content-releases",
+        ],
+        { email: "works@example.com", name: "Works" }
+      );
+      const worksOnPosts = await keyHolding(t, ["read-posts", "update-posts"], {
+        email: "works-on-posts@example.com",
+        name: "Works on posts",
+      });
       const postsAndReleases = await keyHolding(
         t,
         ["read-posts", "read-content-releases"],
@@ -328,6 +344,8 @@ describe.each(getConfiguredTestDialects())(
         weekEnd: at(7 * DAY),
         keys: {
           everything: everything.key,
+          works: works.key,
+          worksOnPosts: worksOnPosts.key,
           postsAndReleases: postsAndReleases.key,
           postsOnly: postsOnly.key,
         },
@@ -336,7 +354,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("keeps entries whose draft holds unpublished changes, in any language, and counts what it lists", async () => {
       const { posts, secret, keys } = await seed();
-      for (const key of [keys.everything, keys.postsOnly]) {
+      for (const key of [keys.works, keys.worksOnPosts]) {
         const pending = await listed(key, "posts", { _pendingChange: true });
         expect(pending.ids).toEqual(
           new Set([posts.drafted, posts.draftedInFrench])
@@ -344,10 +362,24 @@ describe.each(getConfiguredTestDialects())(
         expect(pending.total).toBe(2);
         expect(pending.counted).toBe(2);
       }
-      const secrets = await listed(keys.everything, "secrets", {
+      const secrets = await listed(keys.works, "secrets", {
         _pendingChange: true,
       });
       expect(secrets.ids).toEqual(new Set([secret]));
+      // Whoever only reads the collection is refused it, releases or not.
+      for (const key of [keys.everything, keys.postsOnly]) {
+        const refused = await refusedWith(
+          key,
+          "posts",
+          `status=all&where=${encodeURIComponent(JSON.stringify({ _pendingChange: true }))}`
+        );
+        expect(refused).toMatchObject({
+          status: 400,
+          errors: [
+            { path: "where._pendingChange", code: "FILTER_UNKNOWN_FIELD" },
+          ],
+        });
+      }
     });
 
     it("keeps entries a release will publish within the bound, once each, and counts what it lists", async () => {
@@ -392,7 +424,7 @@ describe.each(getConfiguredTestDialects())(
       expect(narrowed.ids).toEqual(new Set([posts.later]));
       expect(narrowed.counted).toBe(1);
 
-      const both = await listed(keys.everything, "posts", {
+      const both = await listed(keys.works, "posts", {
         _pendingChange: true,
         _inRelease: true,
       });
@@ -442,7 +474,7 @@ describe.each(getConfiguredTestDialects())(
       expect(readHookRuns).toEqual([]);
       // The control: the same caller's read the hook does run for, so the
       // empty record above is the refusal's doing, not a hook that never runs.
-      await listed(keys.postsOnly, "posts", { _pendingChange: true });
+      await listed(keys.postsOnly, "posts", { title: { equals: "Later" } });
       expect(readHookRuns).toContain("posts");
       // Word for word once the name is the same.
       expect(
@@ -677,17 +709,20 @@ describe.each(getConfiguredTestDialects())(
       };
     }
 
-    /** A super admin's key, judged on its scope: it may read both collections and releases. */
+    const MAY = [
+      "read-notes",
+      "update-notes",
+      "read-opennotes",
+      "update-opennotes",
+      "read-content-releases",
+    ];
+    /** A super admin's key, judged on its scope: it may work on both collections and read releases. */
     const reader = {
       user: { id: "admin", roles: ["super-admin"] },
       authenticatedScope: {
         actorType: "apiKey" as const,
-        permissions: ["read-notes", "read-opennotes", "read-content-releases"],
-        grants: grantsNamed([
-          "read-notes",
-          "read-opennotes",
-          "read-content-releases",
-        ]),
+        permissions: MAY,
+        grants: grantsNamed(MAY),
       },
     };
 

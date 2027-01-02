@@ -30,6 +30,9 @@ vi.mock("../preview-identity", () => ({ resolvePreviewIdentity }));
 // actually be revoked. Here it stands aside so these cases stay about
 // confinement — which document a token reaches.
 const assertEntryPreviewable = vi.hoisted(() => vi.fn());
+vi.mock("../preview-translations", () => ({
+  previewAwaitsTranslations: async () => false,
+}));
 vi.mock("../../../api/preview-access", () => ({ assertEntryPreviewable }));
 
 // The link's own record. What it decides is covered by the integration suite

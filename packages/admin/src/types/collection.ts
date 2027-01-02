@@ -291,6 +291,11 @@ export interface Collection extends RemovedFromCodeMark {
     }[];
   } | null;
   /**
+   * Whether this reader is told where its entries stand in review: `false` for somebody who only
+   * reads the collection. Read-only.
+   */
+  reviewShown?: boolean;
+  /**
    * The workflow a Schema Builder collection's definition names that this start could not use,
    * so it has none; `null` (or absent) where there is none.
    */

@@ -11,6 +11,7 @@ import {
   queriesPassword,
   carryStoredPasswords,
   hashPasswordFieldValues,
+  ownPasswordContainers,
   hasPasswordField,
   NO_FIELD_GROUPS,
   reachesPasswordField,
@@ -188,6 +189,140 @@ describe("nested password fields", () => {
     for (const hash of stored) {
       await expect(verifyPassword("samesecret", hash)).resolves.toBe(true);
     }
+  });
+
+  describe("in objects of the write's own", () => {
+    const fields = [
+      { name: "title", type: "text" },
+      ...["front", "rear"].map(name => ({
+        name,
+        type: "group",
+        fields: [
+          { name: "label", type: "text" },
+          { name: "pin", type: "password" },
+          { name: "extra", type: "json" },
+        ],
+      })),
+      {
+        name: "rows",
+        type: "repeater",
+        fields: [{ name: "pin", type: "password" }],
+      },
+      {
+        name: "plain",
+        type: "group",
+        fields: [{ name: "label", type: "text" }],
+      },
+    ];
+    const MARK = Symbol("mark");
+
+    it("hashes one object at two places at each, and leaves the object as it was given", async () => {
+      const both = { pin: "shared-pin" };
+      const data: Record<string, unknown> = {
+        front: both,
+        rear: both,
+        rows: [both, both],
+      };
+      await hashPasswordFieldValues(data, fields, NO_FIELD_GROUPS);
+
+      expect(both).toEqual({ pin: "shared-pin" });
+      const pins = [data.front, data.rear, ...(data.rows as unknown[])].map(
+        held => (held as { pin: string }).pin
+      );
+      expect(new Set(pins).size).toBe(4);
+      for (const pin of pins) {
+        expect(await verifyPassword("shared-pin", pin)).toBe(true);
+      }
+    });
+
+    it("puts back each place's own stored password where the one object has none", () => {
+      const both = { label: "both" };
+      const row = {};
+      const data = { front: both, rear: both, rows: [row, row] };
+      carryStoredPasswords(
+        data,
+        {
+          front: { pin: "front-hash" },
+          rear: { pin: "rear-hash" },
+          rows: [{ pin: "one-hash" }, { pin: "two-hash" }],
+        },
+        fields,
+        NO_FIELD_GROUPS
+      );
+      expect(data).toEqual({
+        front: { label: "both", pin: "front-hash" },
+        rear: { label: "both", pin: "rear-hash" },
+        rows: [{ pin: "one-hash" }, { pin: "two-hash" }],
+      });
+      expect([both, row]).toEqual([{ label: "both" }, {}]);
+    });
+
+    it("keeps all a rebuilt object holds, and every object not on the way to a password", async () => {
+      const mark = { held: "by a plugin" };
+      const extra = { deep: Buffer.from("bytes") };
+      const front = { pin: "a-pin", extra, label: "front", [MARK]: mark };
+      const plain = { label: "plain" };
+      const data = { title: "title", plain, front };
+      await hashPasswordFieldValues(data, fields, NO_FIELD_GROUPS);
+
+      expect(data.plain).toBe(plain);
+      expect(data.front).not.toBe(front);
+      expect(Object.keys(data.front)).toEqual(["pin", "extra", "label"]);
+      expect(data.front[MARK]).toBe(mark);
+      expect(data.front.extra).toBe(extra);
+      expect(front.pin).toBe("a-pin");
+    });
+
+    it("changes no object where the fields hold no password", async () => {
+      const plain = { label: "plain" };
+      const data = { title: "title", plain, front: plain };
+      const before = { ...data };
+      const none = fields.filter(({ name }) => name === "plain");
+      await hashPasswordFieldValues(data, none, NO_FIELD_GROUPS);
+      expect(data.plain).toBe(before.plain);
+      expect(data.front).toBe(before.front);
+    });
+
+    it("takes a field group placed directly by the one its field names, whatever type it claims", () => {
+      const boxes: Record<string, { name: string; type: string }[]> = {
+        lockbox: [{ name: "pin", type: "password" }],
+        card: [{ name: "label", type: "text" }],
+      };
+      const reach = {
+        fieldsOf: (slug: string) => boxes[slug],
+        direct: true,
+      };
+      const placed = { name: "box", type: "fieldGroup", component: "lockbox" };
+      const either = {
+        name: "either",
+        type: "fieldGroup",
+        components: ["card", "lockbox"],
+      };
+      const claims = { _componentType: "card", pin: "a-pin" };
+      const untyped = { pin: "a-pin" };
+      const card = { _componentType: "card", label: "a card" };
+      const data = { box: claims, either: untyped };
+      const cards = { either: card };
+
+      ownPasswordContainers(data, [placed, either], reach);
+      ownPasswordContainers(cards, [either], reach);
+
+      expect(data).toEqual({ box: claims, either: untyped });
+      expect(data.box).not.toBe(claims);
+      expect(data.either).not.toBe(untyped);
+      expect(cards.either).toBe(card);
+    });
+
+    it("writes into an instance of a class as it is given", async () => {
+      class Side {
+        pin = "a-pin";
+      }
+      const front = new Side();
+      const data = { front };
+      await hashPasswordFieldValues(data, fields, NO_FIELD_GROUPS);
+      expect(data.front).toBe(front);
+      expect(await verifyPassword("a-pin", front.pin)).toBe(true);
+    });
   });
 
   it("strips nested password values from responses", () => {

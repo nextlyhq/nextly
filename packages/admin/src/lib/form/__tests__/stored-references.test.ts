@@ -7,6 +7,7 @@
 // placeholders, lost the order, or marked a readable row would fail by name.
 import { describe, expect, it } from "vitest";
 
+import { getDefaultValues } from "../default-values";
 import {
   RESTRICTED_REFERENCE,
   holdsPlaceholders,
@@ -883,5 +884,99 @@ describe("a value that is not there", () => {
     const written = withoutPlaceholders(fields, held);
     expect(Object.keys(written)).toEqual(["note", "by", "box"]);
     expect(Object.keys(written.box)).toEqual(["line"]);
+  });
+});
+
+// Inside a group, a list or a field group held in one, a read gives every declared field, empty
+// where nothing is stored for it, beside any other key the document stores there. The site reads a
+// field by its name, and so does the form.
+describe("a group's or a list's own fields", () => {
+  const inside = [
+    f({ name: "rowNote", type: "text" }),
+    f({ name: "rowPage", type: "relationship", relationTo: "pages" }),
+    f({ name: "rowPass", type: "password" }),
+  ];
+  const fields = [
+    f({ name: "topNote", type: "text" }),
+    f({ name: "box", type: "group", fields: inside }),
+    f({ name: "items", type: "repeater", fields: inside }),
+    f({
+      name: "holder",
+      type: "group",
+      fields: [f({ name: "card", type: "component", componentFields: inside })],
+    }),
+    f({ name: "card", type: "component", componentFields: inside }),
+  ];
+  const empty = { rowNote: null, rowPage: null, rowPass: null };
+  const other = { row_note: "other", row_page: "p-9", row_pass: "other" };
+  const level = (more = {}) => ({ ...empty, ...other, ...more });
+  const document = (more = {}, page?: unknown) => ({
+    top_note: "top",
+    box: level(more),
+    items: [{ id: "i-1", ...level(more) }],
+    holder: { card: level(more) },
+    // Kept in a table of its own: each value under the field's name.
+    card: { ...empty, rowNote: "theirs", rowPage: page ?? "a" },
+  });
+  /** What the form starts from, and what an unchanged save of it sends. */
+  const opened = (read: Record<string, unknown>, stored = read) => {
+    const values = getDefaultValues(
+      fields,
+      withStoredReferences(fields, read, stored)
+    );
+    return { values, sent: withoutPlaceholders(fields, values) };
+  };
+
+  it("start the form from the value under each field's name, empty where the site shows none", () => {
+    const { values } = opened(document());
+
+    for (const held of [
+      values.box,
+      (values.items as unknown[])[0],
+      (values.holder as Record<string, unknown>).card,
+    ]) {
+      expect(held).toMatchObject(empty);
+    }
+    expect(values.topNote).toBe("top");
+    expect(values.card).toMatchObject({
+      rowNote: "theirs",
+      rowPage: placeholder("a"),
+    });
+  });
+
+  it("are saved unchanged as they were read, every other key as it was", () => {
+    const { sent } = opened(document());
+
+    expect(sent).toMatchObject({
+      box: level(),
+      items: [{ id: "i-1", ...level() }],
+      holder: { card: level() },
+      card: { rowNote: "theirs", rowPage: "a" },
+    });
+  });
+
+  it("keep a link of their own that the read gave no row for", () => {
+    const { values, sent } = opened(document({ rowPage: "a" }));
+
+    expect(values.box).toMatchObject({ rowPage: placeholder("a") });
+    expect(sent).toMatchObject({
+      box: { rowPage: "a" },
+      items: [{ rowPage: "a" }],
+    });
+  });
+
+  it("count no other key as a link when two reads are compared", () => {
+    const read = document({}, pageA);
+    const stored = document();
+
+    expect(populatedAmongStored(fields, read, stored)).toBe(true);
+    // Another version's: a row under the field's name that the stored read has no link for.
+    expect(
+      populatedAmongStored(
+        fields,
+        { ...read, box: level({ rowPage: { id: "p-9", title: "Page" } }) },
+        stored
+      )
+    ).toBe(false);
   });
 });

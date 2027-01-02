@@ -17,7 +17,6 @@ import {
   dialectVariantOf,
   migrationNameOf,
 } from "../../../domains/schema/migrate/dialect-variant";
-import { shellQuote } from "../../../domains/schema/migrate/drift-error";
 import {
   BLANK_FILE_LINE,
   HISTORY_FORKED_REASON,
@@ -41,6 +40,7 @@ import {
   SNAPSHOT_WITHOUT_ENTITIES_REASON,
 } from "../../../domains/schema/repair-columns/stop-reasons";
 import { NextlyError } from "../../../errors/nextly-error";
+import { shellWord } from "../../../shared/lib/shell-word";
 import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 import {
@@ -1623,7 +1623,7 @@ export function migrationSnapshotMissing(
  */
 function snapshotMissingNext(sqlName: string, group: string): string {
   // Quoted as one shell argument, since a hand-added file's name may hold a space or a quote.
-  const accept = `accept the edit with \`nextly migrate:resolve --applied ${shellQuote(group)} --skip-verify\` on every database that has applied it`;
+  const accept = `accept the edit with \`nextly migrate:resolve --applied ${shellWord(group, "migration")} --skip-verify\` on every database that has applied it`;
   const mark = `add the line \`${BLANK_FILE_LINE}\` to its header`;
   if (dialectVariantOf(sqlName) !== undefined) {
     return `Restore the snapshot if it was deleted. For SQL you wrote yourself for this dialect, ${mark}; if a database has applied the file, then ${accept}. Otherwise delete the file.`;

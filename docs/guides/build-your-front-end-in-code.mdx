@@ -386,7 +386,8 @@ declare function getPublishedPost(slug: string): Promise<ContentEntry | null>;
 
 async function getPost(slug: string) {
   // A preview link covers one entry. The gate checks the link, and that the
-  // person who shared it may still edit the post.
+  // person who shared it may still edit the post. On a site with languages,
+  // give the gate the `locale` you read in, and read in `grant.locale`.
   const grant = (await draftMode()).isEnabled
     ? await previewDraftGate()({ collection: "posts", slug })
     : false;
@@ -394,6 +395,7 @@ async function getPost(slug: string) {
   return resolveContent("posts", slug, {
     draft: true,
     entryId: grant.entryId,
+    locale: grant.locale,
     draftFieldAccessAs: grant.readAs,
     overrideAccess: true,
     trustedCollections: ["posts"],

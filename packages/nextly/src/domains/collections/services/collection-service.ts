@@ -856,6 +856,8 @@ export class CollectionService extends BaseService {
    * dry run rolled back after it judges the copy as the create itself does.
    * Preceded by {@link warmLocalizedReadiness} for both collections.
    * Intended to become stable with it.
+   *
+   * The object you pass becomes the stored row. Give each entry its own.
    */
   // Reached only through the plugin facade's method list, which the dead-code
   // gate cannot trace.
@@ -1337,14 +1339,19 @@ export class CollectionService extends BaseService {
    */
   // Reached only through the DI container, which the dead-code gate cannot trace.
   // fallow-ignore-next-line unused-class-member
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.entryService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.entryService.rebuildMediaUsage(collectionName, heldLanguages);
   }
 
   /**
    * Create an entry within an existing transaction
    *
    * Use this when you need to coordinate multiple operations atomically.
+   *
+   * The object you pass becomes the stored row. Give each entry its own.
    *
    * @param tx - Transaction context from adapter
    * @param collectionName - Name of the collection

@@ -18,6 +18,7 @@ import type {
   readCompanionLocaleStatus,
 } from "../../../i18n/companion-join";
 import type { SuggestionAcceptance } from "../../../i18n/pipeline/acceptance";
+import type { AnswersTogether } from "../../../versions/answer-as-read";
 import type { FieldRewriteRequest } from "../../../versions/field-rewrite";
 import type { FieldSources } from "../../../versions/restored-from";
 import type {
@@ -186,6 +187,12 @@ export interface UpdateEntryWriteParams {
    * @internal
    */
   goingLiveBatch?: GoingLiveRelationsBatch;
+  /**
+   * What the answers of this call's saves share, where this is one of several.
+   *
+   * @internal
+   */
+  answers?: AnswersTogether;
 }
 
 export interface UpdateEntryWriteOptions {
@@ -489,11 +496,44 @@ export type UpdateEntryParams = {
    */
   goingLiveBatch?: GoingLiveRelationsBatch;
   /**
+   * What the answers of this call's saves share, where this is one of several.
+   *
+   * @internal
+   */
+  answers?: AnswersTogether;
+  /**
    * @experimental Make the update and roll it back: the answer is what it
    * would store, and nothing is stored. See `update-dry-run`.
    */
   dryRun?: UpdateDryRun;
 };
+
+/** Whose save of an entry it was, and how it was asked: what an answer as their read needs. */
+export type SavedEntryParams = Pick<
+  UpdateEntryWriteParams,
+  | "collectionName"
+  | "user"
+  | "overrideAccess"
+  | "routeAuthorized"
+  | "authenticatedScope"
+  | "context"
+  | "request"
+> &
+  Pick<UpdateEntryParams, "answers" | "dryRun"> & {
+    locale?: string;
+    depth?: number;
+  };
+
+/** The read by id a save's answer is made with where its caller's read is limited. */
+export type ReadEntryAsCaller = (
+  read: Omit<SavedEntryParams, "routeAuthorized" | "answers" | "dryRun"> & {
+    entryId: string;
+    routeAuthorized: false;
+    fallbackLocale: false;
+    includeWorkingDraft: true;
+    status?: "all";
+  }
+) => Promise<CollectionServiceResult>;
 
 /** The Drizzle select surface a main row's structures are read through. */
 export interface StructureSelect {

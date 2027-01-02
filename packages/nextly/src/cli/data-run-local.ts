@@ -40,6 +40,7 @@ import {
 import type { RunKindRegistry } from "../domains/data/runs/run-kinds";
 import type { DataRunRow } from "../domains/data/runs/runs-repository";
 import { JobRegistry } from "../domains/jobs/job-registry";
+import { withoutQueryValues } from "../errors/failure-text";
 import {
   driveRun,
   passesRunHere,
@@ -162,7 +163,7 @@ function endLines(end: DriveEnd): string[] {
       return [`Cancelled. What it had done is kept. Run ${run.id}.`];
     case "failed":
       return [
-        `Failed: ${run.error ?? "unknown error"}. Run ${run.id} can be resumed from where it stopped.`,
+        `Failed: ${withoutQueryValues(run.error ?? "unknown error")}. Run ${run.id} can be resumed from where it stopped.`,
       ];
     default:
       return [

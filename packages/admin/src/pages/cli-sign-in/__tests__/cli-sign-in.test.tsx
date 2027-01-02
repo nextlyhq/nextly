@@ -1,9 +1,10 @@
 /**
  * The two command line sign-in pages: each shows that a command line on
  * another device is asking, with its machine, system, approximate place and
- * time, and the phone page the code to compare; Approve and Deny send the
- * person's choice, and the browser page then sends the browser on to the
- * command line. The service is a stand-in recording what each page asked.
+ * time, and the phone page the code to compare, once the person continues
+ * with the code it opened on; Approve and Deny send the person's choice, and
+ * the browser page then sends the browser on to the command line. The service
+ * is a stand-in recording what each page asked.
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -46,6 +47,16 @@ vi.mock("@admin/services/cliSignInApi", () => ({
   },
 }));
 
+// These cases are about what a taken press does. Which presses are taken is
+// `approve-press.test.tsx`'s.
+vi.mock("@admin/hooks/usePersonsPress", () => ({
+  usePersonsPress: (_name: string, onPress: () => void) => ({
+    buttonRef: { current: null },
+    onClick: () => onPress(),
+    note: null,
+  }),
+}));
+
 import CliSignInPage from "../index";
 import CliSignInCodePage from "../code";
 
@@ -57,6 +68,11 @@ const asking: CliSignInDetails = {
   userCode: null,
   startedAt: "2026-11-30T10:00:00.000Z",
   expiresAt: "2026-11-30T10:10:00.000Z",
+};
+
+/** Continue with the code the phone page holds. */
+const continueWithCode = (): void => {
+  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 };
 
 let assigned: string[];
@@ -149,8 +165,21 @@ describe("the phone sign-in page", () => {
       Promise.resolve({ ...asking, flow: "phone", userCode: "BCDF-GHJK" });
   });
 
+  it("opens on its link's code, and looks nothing up until the person continues", async () => {
+    render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />);
+    expect(screen.getByLabelText("Code")).toHaveValue("BCDF-GHJK");
+    expect(
+      screen.getByText(/check that this is the code your terminal shows/i)
+    ).toBeTruthy();
+    // Long enough for a lookup made as the page opened to be seen.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(calls).toEqual([]);
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
   it("finds the sign-in by the code in its link and shows the code to compare", async () => {
     render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />);
+    continueWithCode();
     expect(await screen.findByText("BCDF-GHJK")).toBeTruthy();
     expect(
       screen.getByText(/check that it matches the code in your terminal/i)
@@ -177,12 +206,14 @@ describe("the phone sign-in page", () => {
     details = () =>
       Promise.reject(new Error("No sign-in is waiting for that code."));
     render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJX" }} />);
+    continueWithCode();
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByLabelText("Code")).toBeTruthy();
   });
 
   it("denies with the code", async () => {
     render(<CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />);
+    continueWithCode();
     fireEvent.click(await screen.findByRole("button", { name: "Deny" }));
     expect(await screen.findByText("Sign-in denied")).toBeTruthy();
     expect(calls).toContain("deny-code BCDF-GHJK");
@@ -231,8 +262,12 @@ describe("a decision is about the sign-in the page shows", () => {
     const { rerender } = render(
       <CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />
     );
+    continueWithCode();
     expect(await screen.findByText("first-laptop")).toBeTruthy();
     rerender(<CliSignInCodePage searchParams={{ code: "LMNP-QRST" }} />);
+    expect(screen.queryByText("first-laptop")).toBeNull();
+    expect(screen.getByLabelText("Code")).toHaveValue("LMNP-QRST");
+    continueWithCode();
     expect(await screen.findByText("second-laptop")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
     await screen.findByText(/command line signed in/i);
@@ -249,7 +284,11 @@ describe("a decision is about the sign-in the page shows", () => {
     const { rerender } = render(
       <CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />
     );
+    continueWithCode();
     rerender(<CliSignInCodePage searchParams={{ code: "LMNP-QRST" }} />);
+    expect(screen.queryByText("first-laptop")).toBeNull();
+    expect(screen.getByLabelText("Code")).toHaveValue("LMNP-QRST");
+    continueWithCode();
     expect(await screen.findByText("second-laptop")).toBeTruthy();
     first.settle(on("first-laptop"));
     await new Promise(resolve => setTimeout(resolve, 0));
@@ -271,8 +310,12 @@ describe("an approval that answers after the page has moved on", () => {
     const { rerender } = render(
       <CliSignInCodePage searchParams={{ code: "BCDF-GHJK" }} />
     );
+    continueWithCode();
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
     rerender(<CliSignInCodePage searchParams={{ code: "LMNP-QRST" }} />);
+    expect(screen.queryByText("first-laptop")).toBeNull();
+    expect(screen.getByLabelText("Code")).toHaveValue("LMNP-QRST");
+    continueWithCode();
     expect(await screen.findByText("second-laptop")).toBeTruthy();
     answer.settle(on("first-laptop"));
     await new Promise(resolve => setTimeout(resolve, 0));

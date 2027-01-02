@@ -17,11 +17,13 @@ import {
   DOCUMENT_FORMAT_VERSION,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
+import { container } from "nextly";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { afterOverrunLines } from "./__tests__/overrun-quiet";
+import { onSiteWith, SAME_LANGUAGE } from "./__tests__/site-languages";
 import { throughBoundary } from "./__tests__/through-boundary";
 import { coreBlocks } from "./blocks";
 import { createBlockResolver } from "./resolver";
@@ -105,6 +107,7 @@ function siteReader() {
   const draftReads: {
     collection: string;
     id: string;
+    locale?: unknown;
     user?: unknown;
     fieldAccessUser?: unknown;
     enforceFieldAccess?: unknown;
@@ -174,10 +177,13 @@ function gate(
   entryId: string,
   embedded?: (collection: string, id: string) => boolean,
   /** Whom the grant names as its sharer; `null` for nobody. */
-  readAs: unknown = SHARER
+  readAs: unknown = SHARER,
+  /** The language the grant says it was decided in. */
+  locale?: string
 ) {
   return vi.fn(async () => ({
     entryId,
+    ...(locale === undefined ? {} : { locale }),
     ...(readAs === null ? {} : { readAs }),
     ...(embedded === undefined
       ? {}
@@ -287,6 +293,42 @@ describe("an allowed draft is read as the sharer would see it", () => {
         enforceFieldAccess: true,
       });
     }
+  });
+
+  it.each(SAME_LANGUAGE)(
+    "draws each embedded draft on $site, in the language granted",
+    async ({ codes, routed, granted, read }) => {
+      const { html, draftReads } = await onSiteWith(container, codes, () =>
+        render(
+          gate("p1", () => true, SHARER, granted),
+          createBlocksPage,
+          routed === undefined ? {} : { locale: routed }
+        )
+      );
+
+      expect(html).toContain("Draft card");
+      const embedded = draftReads.filter(each => each.collection !== "pages");
+      expect(embedded.map(each => each.collection)).toEqual(
+        expect.arrayContaining([COMPONENTS, LAYOUTS])
+      );
+      for (const each of embedded) expect(each.locale).toBe(read);
+    }
+  );
+
+  it("draws published what a grant decided in another language than the page's allows", async () => {
+    const { html, draftReads } = await onSiteWith(container, ["en", "de"], () =>
+      render(
+        gate("p1", () => true, SHARER, "en"),
+        createBlocksPage,
+        {
+          locale: "de",
+        }
+      )
+    );
+
+    expect(html).toContain("Published header");
+    expect(html).toContain("Published card");
+    expect(draftReads).toEqual([]);
   });
 
   it("draws published where the grant names no sharer to judge by", async () => {

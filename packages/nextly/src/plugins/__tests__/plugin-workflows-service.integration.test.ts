@@ -303,7 +303,10 @@ describe.each(getConfiguredTestDialects())(
       it("reads a document's review state for a key", async () => {
         await boot(dialect);
         const id = await entry(app(), PAGES);
-        const { key } = await keyOf("reader", [["read", PAGES]]);
+        const { key } = await keyOf("writer", [
+          ["read", PAGES],
+          ["update", PAGES],
+        ]);
 
         const review = resultOf(
           await run({ key }, "reviewState", {
@@ -324,6 +327,31 @@ describe.each(getConfiguredTestDialects())(
         });
       });
 
+      it("tells a key that only reads the document nothing of a review, whatever its owner may do", async () => {
+        await boot(dialect);
+        const id = await entry(app(), PAGES);
+        await seedState(app(), partOf(PAGES, id, null), "legal", {
+          definitionHash: HASH,
+        });
+        const document = { document: { collection: PAGES, id } };
+        const reader = await keyOf("reader", [["read", PAGES]]);
+        const reviewer = await keyOf("reviewer", [
+          ["read", PAGES],
+          ["sign-off", PAGES],
+        ]);
+
+        expect(
+          resultOf(await run({ key: reader.key }, "reviewState", document))
+        ).toMatchObject({ workflow: null, parts: [] });
+        // The control: a key that may review the same document is told where it stands.
+        expect(
+          partNamed(
+            resultOf(await run({ key: reviewer.key }, "reviewState", document)),
+            null
+          )
+        ).toMatchObject({ stage: "legal" });
+      });
+
       it("marks the steps the key may take, by the key's own scope", async () => {
         await boot(dialect);
         const id = await entry(app(), PAGES);
@@ -331,22 +359,25 @@ describe.each(getConfiguredTestDialects())(
           ["read", PAGES],
           ["update", PAGES],
         ]);
-        const reader = await keyOf("reader", [["read", PAGES]]);
+        const reviewer = await keyOf("reviewer", [
+          ["read", PAGES],
+          ["sign-off", PAGES],
+        ]);
         const document = { document: { collection: PAGES, id } };
 
         const asWriter = resultOf(
           await run({ key: writer.key }, "reviewState", document)
         );
-        const asReader = resultOf(
-          await run({ key: reader.key }, "reviewState", document)
+        const asReviewer = resultOf(
+          await run({ key: reviewer.key }, "reviewState", document)
         );
 
         expect(stepNamed(partNamed(asWriter, null), "send")).toMatchObject({
           mayTake: true,
           primary: true,
         });
-        // Kim may send; the reader's key may not, whoever minted it.
-        expect(stepNamed(partNamed(asReader, null), "send")).toMatchObject({
+        // Kim may send; the reviewer's key may not, whoever minted it.
+        expect(stepNamed(partNamed(asReviewer, null), "send")).toMatchObject({
           mayTake: false,
           primary: true,
         });
@@ -359,23 +390,26 @@ describe.each(getConfiguredTestDialects())(
           slug: "banner" as never,
           data: { title: "Hello", _overwrite: true },
         } as never);
-        // Updates Pages without reading them, and reads Pages but not the Banner.
+        // Updates Pages without reading them, and edits Pages but not the Banner.
         const updater = await keyOf("updater", [["update", PAGES]]);
-        const reader = await keyOf("reader", [["read", PAGES]]);
+        const editor = await keyOf("editor", [
+          ["read", PAGES],
+          ["update", PAGES],
+        ]);
 
         const page = await run({ key: updater.key }, "reviewState", {
           document: { collection: PAGES, id },
         });
-        const banner = await run({ key: reader.key }, "reviewState", {
+        const banner = await run({ key: editor.key }, "reviewState", {
           document: { single: "banner" },
         });
 
         expect(page.error).toMatchObject({ status: 404, code: "NOT_FOUND" });
         expect(banner.error).toMatchObject({ status: 404, code: "NOT_FOUND" });
-        // The control: the same reader is told the Banner's neighbour.
+        // The control: the same key is told the Banner's neighbour.
         expect(
           resultOf(
-            await run({ key: reader.key }, "reviewState", {
+            await run({ key: editor.key }, "reviewState", {
               document: { collection: PAGES, id },
             })
           ).workflow

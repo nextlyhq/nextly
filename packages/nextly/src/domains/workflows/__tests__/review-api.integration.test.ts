@@ -647,6 +647,30 @@ describe.each(getConfiguredTestDialects())(
   "review state through the APIs (%s)",
   dialect => {
     describe.each([REST, DIRECT])("through $name", door => {
+      it("answers somebody who only reads a document as for one in no workflow, whatever stage it stands in", async () => {
+        current = await bootSteps(dialect);
+        await people();
+        await person(app(), "ori", [["read", PAGES]]);
+        const ORI: Who = { kind: "person", id: "ori" };
+        const waiting = await entry(app(), PAGES);
+        await seedState(app(), partOf(PAGES, waiting, null), "legal", {
+          definitionHash: HASH,
+        });
+        const fresh = await entry(app(), PAGES);
+
+        for (const id of [waiting, fresh]) {
+          expect(
+            await door.reviewState(ORI, { collection: PAGES, id })
+          ).toMatchObject({ workflow: null, parts: [] });
+        }
+        // The control: whoever edits Pages is told where the same document stands.
+        expect(
+          partsOf(
+            await door.reviewState(ALICE, { collection: PAGES, id: waiting })
+          )
+        ).toEqual([expect.objectContaining({ stage: "legal" })]);
+      });
+
       it("reads a document's review state, where each part stands", async () => {
         current = await bootSteps(dialect);
         await people();
@@ -2389,7 +2413,10 @@ describe.each(getConfiguredTestDialects())(
         current = await bootSteps(dialect, undefined, {
           collections: [briefs],
         });
-        await person(app(), "alice", [["read", BRIEFS]]);
+        await person(app(), "alice", [
+          ["read", BRIEFS],
+          ["update", BRIEFS],
+        ]);
         const id = await entry(app(), BRIEFS);
         await seedState(app(), partOf(BRIEFS, id, null), "done", {
           definitionHash: workflowDefinitionHash(straight),
@@ -2811,6 +2838,7 @@ describe.each(getConfiguredTestDialects())(
         current = await bootSteps(dialect);
         await person(app(), "alice", [
           ["read", PAGES],
+          ["update", PAGES],
           ["read", POSTS],
           ["update", POSTS],
         ]);

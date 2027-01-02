@@ -62,6 +62,7 @@ import {
   carryStoredPasswords,
   type FieldGroupReach,
   hashPasswordFieldValues,
+  ownPasswordContainers,
   NO_FIELD_GROUPS,
   reachesPasswordField,
   storedPasswordValues,
@@ -1357,16 +1358,34 @@ export class FieldGroupMutationService extends BaseService {
     }
   ): Promise<void> {
     for (const f of this.storedFieldGroupFields(fields)) {
-      const fieldData = data[f.name];
-
-      if (fieldData === undefined) continue;
+      if (data[f.name] === undefined) continue;
       // On update, null means "clear this field" — delete existing instances
-      if (fieldData === null) {
+      if (data[f.name] === null) {
         await handlers.clear(f);
         continue;
       }
-      refuseNonObjects(f, fieldData);
-      await handlers.save(f, fieldData);
+      refuseNonObjects(f, data[f.name]);
+      // The instances are prepared in place, a password among their fields
+      // hashed: each that holds one is the write's own object first, put back
+      // into `data`, which its caller reads the instances' ids from.
+      ownPasswordContainers(data, [f], await this.reachThrough(f));
+      await handlers.save(f, data[f.name]);
+    }
+  }
+
+  /**
+   * Where the password walk follows `field` and every field group it reaches, read on the write's
+   * connection as {@link nestedComponentsOf} reads them; a read that fails is told as the save of
+   * the field tells its own.
+   */
+  private async reachThrough(
+    field: FieldGroupFieldConfig
+  ): Promise<FieldGroupReach> {
+    try {
+      const nested = await this.nestedComponentsOf([field]);
+      return { ...reachOf(nested), direct: true };
+    } catch (error) {
+      throw await this.saveFailure(error);
     }
   }
 

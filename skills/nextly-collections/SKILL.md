@@ -20,7 +20,7 @@ you can query. Collections can also be made in the admin's visual Schema
 Builder; this skill covers the code-first way.
 
 Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
-`npx nextly --version`; if it prints a newer version, prefer
+`npx --no nextly --version`; if it prints a newer version, prefer
 <https://nextlyhq.com/docs> where it disagrees with this skill. Nextly must
 already be installed (the `nextly-install` skill), with `esbuild` among the
 dev dependencies.
@@ -118,7 +118,7 @@ screens.
 ## 4. Generate types
 
 ```bash
-npx nextly generate:types
+npx --no nextly generate:types
 ```
 
 This writes the file named in `typescript.outputFile`, and Zod schemas under
@@ -203,19 +203,19 @@ Development applies changes directly; production applies migration files.
 When the change is ready to ship:
 
 ```bash
-npx nextly migrate:create add_posts
+npx --no nextly migrate:create add_posts
 ```
 
 This compares the config with the last migration's snapshot and writes
 `src/db/migrations/<timestamp>_add_posts.sql` plus a snapshot under
 `src/db/migrations/meta/`. Read the SQL, then commit both with the config
-change. `npx nextly migrate` applies pending migrations; the `nextly-deploy`
+change. `npx --no nextly migrate` applies pending migrations; the `nextly-deploy`
 skill runs it on every deploy. Once a migration is shared, never edit it: add
 a new one.
 
 ## Check it worked
 
 - The admin lists the collection and saves an entry.
-- `npx nextly generate:types` succeeds and `npx tsc --noEmit` is clean.
+- `npx --no nextly generate:types` succeeds and `npx tsc --noEmit` is clean.
 - The page shows a published entry, and a draft does not appear.
 - `next build` succeeds.

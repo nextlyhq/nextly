@@ -143,3 +143,37 @@ describe("the admin's root, under a host that re-renders it", () => {
     expect(frame.renders).toBeGreaterThan(0);
   });
 });
+
+describe("a screen drawn on its own", () => {
+  // jsdom lays nothing out, so the rule is read rather than its height: a page
+  // that takes the window less the admin's top bar has no bar to leave out.
+  it("leaves no room for a top bar, as one inside the frame does", async () => {
+    answerStartup();
+    const NO_BAR = "[--admin-bar-height:0px]";
+    window.history.replaceState({}, "", "/admin/approvals/one");
+    frame.renders = 0;
+    const { container } = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <RootLayout />
+      </QueryClientProvider>
+    );
+    await waitFor(() =>
+      expect(document.title).toBe("Approve a request · Golden Shop")
+    );
+    expect(frame.renders).toBe(0);
+    expect(container.innerHTML).toContain(NO_BAR);
+
+    act(() => {
+      window.history.pushState({}, "", "/admin/media");
+    });
+    await waitFor(() =>
+      expect(document.title).toBe("Media Library · Golden Shop")
+    );
+    expect(frame.renders).toBeGreaterThan(0);
+    expect(container.innerHTML).not.toContain(NO_BAR);
+  });
+});

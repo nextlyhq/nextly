@@ -11,8 +11,13 @@ import {
   genericPublicMessage,
   type NextlyErrorCode,
 } from "./error-codes";
+import {
+  messageWithoutQueryValues,
+  stackWithoutQueryValues,
+} from "./failure-text";
 import type {
   ApprovalBlockedPublicData,
+  ConnectionsEndingPublicData,
   JobActionRefusalPublicData,
   NotMigratedPublicData,
   ProtocolVersionPublicData,
@@ -21,6 +26,7 @@ import type {
   ReleaseProblemsPublicData,
   RuleCouldNotRunPublicData,
   SharedFieldsConflictPublicData,
+  SharedNamePublicData,
   StaleVersionPublicData,
   VersionRequiredPublicData,
   ValidationPublicData,
@@ -260,8 +266,8 @@ export class NextlyError extends Error {
       cause: this.cause
         ? {
             name: this.cause.name,
-            message: this.cause.message,
-            stack: this.cause.stack,
+            message: messageWithoutQueryValues(this.cause),
+            stack: stackWithoutQueryValues(this.cause),
           }
         : undefined,
       timestamp: this.timestamp.toISOString(),
@@ -926,11 +932,14 @@ export class NextlyError extends Error {
    */
   static invalidInput(opts: {
     message: string;
+    /** The things that have the name given, where several have it. */
+    data?: SharedNamePublicData;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     return new NextlyError({
       code: "INVALID_INPUT",
       publicMessage: opts.message,
+      publicData: opts.data,
       logContext: opts.logContext,
     });
   }
@@ -972,14 +981,16 @@ export class NextlyError extends Error {
      * its documents, the problems by code and member; for a release that
      * cannot be deleted, the reason; for a pending change refused over the
      * fields every language shares, why and which fields; for a workflow
-     * step, the parts it could not move and why.
+     * step, the parts it could not move and why; for "revoke all" of what is
+     * connected, what it would end now.
      */
     data?:
       | ReleaseProblemsPublicData
       | ReleaseNotDeletablePublicData
       | SharedFieldsConflictPublicData
       | WorkflowRefusalPublicData
-      | JobActionRefusalPublicData;
+      | JobActionRefusalPublicData
+      | ConnectionsEndingPublicData;
     cause?: Error;
     logContext?: Record<string, unknown>;
   }): NextlyError {

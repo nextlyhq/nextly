@@ -1,9 +1,9 @@
 /**
  * A phone sign-in from start to finish in a browser: the command line, with
  * no session of its own, starts one and gets a short code and a link; the
- * person, signed in to the admin, opens the link, sees what is asking with
- * the same code to compare, and approves; the command line's next poll then
- * receives its sign-in, once.
+ * person, signed in to the admin, opens the link, continues with the code it
+ * filled in, sees what is asking with the same code to compare, and approves;
+ * the command line's next poll then receives its sign-in, once.
  *
  * The command line is a request context holding no cookie, as the real one
  * holds none; the person is the signed-in page the suite gives every test.
@@ -47,14 +47,29 @@ test("a phone sign-in approved on the page signs the command line in, once", asy
 
     // The link the terminal printed, opened by the signed-in person.
     await gotoAdmin(page, pageWithCode.slice(ADMIN.length));
+    await expect(page.getByLabel("Code", { exact: true })).toHaveValue(
+      userCode
+    );
+    await page.getByRole("button", { name: "Continue" }).click();
     await expect(
       page.getByText(/a command line on another device is asking/i)
     ).toBeVisible();
     await expect(page.getByText(userCode, { exact: true })).toBeVisible();
     await expect(page.getByText("e2e-machine")).toBeVisible();
     await expect(page.getByText("E2E OS 1")).toBeVisible();
-    await page.getByRole("button", { name: "Approve" }).click();
-    await expect(page.getByText("Command line signed in")).toBeVisible();
+    // Approve takes a press once the page has been in front for a moment and
+    // the mouse has moved on it, so it is pressed until it does.
+    const signedIn = page.getByText("Command line signed in");
+    await expect(async () => {
+      if (!(await signedIn.isVisible())) {
+        await page.getByText("e2e-machine").hover({ timeout: 1_000 });
+        await page.getByText("E2E OS 1").hover({ timeout: 1_000 });
+        await page
+          .getByRole("button", { name: "Approve" })
+          .click({ timeout: 1_000 });
+      }
+      await expect(signedIn).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
 
     // The command line's next poll receives the sign-in; the one after, none.
     const finished = (await (await poll()).json()) as {

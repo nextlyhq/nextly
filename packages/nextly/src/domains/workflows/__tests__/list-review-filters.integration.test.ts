@@ -123,11 +123,16 @@ describe.each(getConfiguredTestDialects())(
 
     it("keeps the documents with a part changed since its last approval, and counts what it lists", async () => {
       t = await bootSteps(dialect, undefined, { collections: [ledgers] });
-      await person(t, "sam", [
-        ["read", "pages"],
-        ["read", "posts"],
-        ["read", "ledgers"],
-      ]);
+      // What changed is told to whoever works on the collection; Ann only reads it.
+      await person(
+        t,
+        "sam",
+        ["pages", "posts", "ledgers"].flatMap(slug => [
+          ["read", slug] as const,
+          ["update", slug] as const,
+        ])
+      );
+      await person(t, "ann", [["read", "pages"]]);
       const app = t;
       /** Saves `title` to a page, and the version it recorded. */
       const savePage = async (id: string, title: string) => {
@@ -213,6 +218,16 @@ describe.each(getConfiguredTestDialects())(
       expect(await listedFor(t, "pages", "sam", where)).toEqual({
         ids: [changed],
         total: 1,
+      });
+      await expect(listedFor(t, "pages", "ann", where)).rejects.toMatchObject({
+        publicData: {
+          errors: [
+            {
+              path: "where._changedSinceApproved",
+              code: "FILTER_UNKNOWN_FIELD",
+            },
+          ],
+        },
       });
       // A trusted read judges no one and considers every language: still only an approval's pin.
       const trusted = await t.nextly.find({

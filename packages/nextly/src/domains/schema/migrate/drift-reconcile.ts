@@ -29,6 +29,7 @@
  */
 import type { SupportedDialect } from "../../../database/schema-registry";
 import { describeError, NextlyError } from "../../../errors";
+import { failureText, storableErrorOf } from "../../../errors/failure-text";
 import { busyTableLeftNothing } from "../busy-table/report";
 import { isPluginLedgerRow } from "../events/ledger-scope";
 import { standingOf } from "../events/migration-state";
@@ -339,7 +340,7 @@ async function recordAttemptFailed(
       ),
       errorJson:
         error instanceof Error
-          ? { name: error.name, message: error.message }
+          ? { name: error.name, message: failureText(error) }
           : null,
     });
     return;
@@ -354,8 +355,8 @@ async function recordAttemptFailed(
     ),
     errorJson:
       error instanceof Error
-        ? { name: error.name, message: error.message }
-        : error,
+        ? { name: error.name, message: failureText(error) }
+        : storableErrorOf(error),
   });
 }
 

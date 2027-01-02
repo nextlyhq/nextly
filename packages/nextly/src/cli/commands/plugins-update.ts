@@ -66,6 +66,7 @@ import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import { DEFAULT_TIMEOUT_SECONDS } from "../../plugins/runtime/outbound-timeout";
+import { shellWord } from "../../shared/lib/shell-word";
 import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import type { CliErrorCode } from "../errors";
@@ -75,6 +76,7 @@ import {
   pluginDeclarationInvalid,
   pluginNameUnreadable,
   pluginNotOnRegistry,
+  pluginRegistryNotHttps,
   pluginRegistryUnreachable,
   pluginShortNameUnknown,
 } from "../errors/areas/plugins";
@@ -102,7 +104,6 @@ import {
   projectSite,
   reinstall,
   repeatedFlags,
-  shellWord,
   touchedPaths,
   type AddSources,
   type Planned,
@@ -329,6 +330,9 @@ async function registryPackage(
 ): Promise<RegistryPackage> {
   const answer = await registry.read(name);
   if (answer.kind === "missing") throw pluginNotOnRegistry(name);
+  if (answer.kind === "not-https") {
+    throw pluginRegistryNotHttps(name, registry.addressOf(name));
+  }
   if (answer.kind === "unreachable") {
     throw pluginRegistryUnreachable(
       name,
@@ -442,7 +446,7 @@ async function checkInstalledDeclaration(
 function updateCommand(target: string, options: ResolvedUpdateOptions): string {
   return [
     "nextly plugins update",
-    shellWord(target),
+    shellWord(target, "plugin"),
     ...repeatedFlags(options),
     ...(options.json ? ["--json"] : []),
     "--yes",

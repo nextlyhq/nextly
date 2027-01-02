@@ -9,9 +9,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestDb, type TestDb } from "../../../__tests__/fixtures/db";
 import { NextlyError } from "../../../errors";
 import {
+  firstDataStepWithWork,
+  HOLDS_AHEAD,
   previewDataSteps,
   refusalOfSteps,
   runDataSteps,
+  type DataStepContext,
   type DataStepsDeps,
 } from "../data-steps";
 import { runConvertZonedDates } from "../i18n-convert-zoned-dates";
@@ -246,7 +249,10 @@ describe("the refusal asked of the steps before anything changes", () => {
     run: () => Promise.resolve(1),
   });
   /** A step of `group` whose count refuses on the database as it stands. */
-  const refusing = (group?: string): UpgradeStep => ({
+  const refusing = (
+    group?: string,
+    logContext?: Record<string, unknown>
+  ): UpgradeStep => ({
     title: "split what was tidied",
     ...(group === undefined ? {} : { group }),
     pending: () =>
@@ -254,6 +260,7 @@ describe("the refusal asked of the steps before anything changes", () => {
         new NextlyError({
           code: "NEXTLY_UPGRADE_LOCALISATION_UNRESOLVED",
           publicMessage: `Two saves at one moment. ${NOTHING_CHANGED}`,
+          ...(logContext === undefined ? {} : { logContext }),
         })
       ),
     run: () => Promise.resolve(1),
@@ -283,6 +290,22 @@ describe("the refusal asked of the steps before anything changes", () => {
     expect((await previewOf(steps)).refusals).toEqual([
       `Two saves at one moment. ${NOTHING_CHANGED}`,
     ]);
+  });
+
+  it("makes a refusal that says it holds all the same, though an earlier step of its group has work", async () => {
+    const steps = [
+      busy("translations"),
+      refusing("translations", { [HOLDS_AHEAD]: true }),
+    ];
+
+    expect(await refusalOf(steps)).toMatchObject({
+      publicMessage: `Two saves at one moment. ${NOTHING_CHANGED}`,
+    });
+    const plan = await previewOf(steps);
+    expect(plan.refusals).toEqual([
+      `Two saves at one moment. ${NOTHING_CHANGED}`,
+    ]);
+    expect(plan.notes?.join(" ")).not.toContain("may be refused once");
   });
 
   // The refusing step reads what the busy one repairs, so its count holds only once that has run.
@@ -618,5 +641,50 @@ describe("a command's dry-run plan with the data steps it takes after", () => {
     expect(
       planWithStoredData(sync, { changes: [], report }, { takesSteps: true })
     ).toEqual({ ...sync, report });
+  });
+});
+
+describe("the first step with work, where the earlier schema cannot answer a count", () => {
+  const unreadable: UpgradeStep = {
+    title: "hash what the old table lacks",
+    pending: () => Promise.reject(new Error("no such column: workflow")),
+    run: () => Promise.resolve(0),
+  };
+  const ordinary = step("tidy a thing", 2).step;
+  const holding: UpgradeStep = {
+    ...step("move what the run puts out of reach", 3).step,
+    pending: context => {
+      (context as DataStepContext).countHoldsAhead?.();
+      return Promise.resolve(3);
+    },
+  };
+  const first = async (
+    steps: readonly UpgradeStep[],
+    afterMigrations: boolean
+  ) => {
+    const found = await firstDataStepWithWork({
+      adapter: makeAdapter(await createTestDb()),
+      steps,
+      log: () => undefined,
+      warn: () => undefined,
+      afterMigrations,
+    });
+    return found?.step.title;
+  };
+
+  it("is asked about before the schema changes only where its own count holds ahead of them", async () => {
+    // As before the schema changes it always was: the others' question comes once they can be read.
+    expect(await first([unreadable, ordinary], false)).toBeUndefined();
+    expect(await first([unreadable, ordinary, holding], false)).toBe(
+      holding.title
+    );
+    // Every count read, the order of the steps decides.
+    expect(await first([ordinary, holding], false)).toBe(ordinary.title);
+  });
+
+  it("is a failure of the run once the schema is up to date", async () => {
+    await expect(first([unreadable, holding], true)).rejects.toThrow(
+      "no such column"
+    );
   });
 });

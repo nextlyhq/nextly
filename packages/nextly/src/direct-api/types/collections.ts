@@ -232,10 +232,11 @@ export interface FindByIDArgs<TSlug extends CollectionSlug = CollectionSlug>
   /**
    * Return the pending working draft in place of the live row when one exists
    * (draft/published split). Mirrors the read-side `draft` parameter in
-   * Payload's `findByID`. Effective only on a drafts-enabled, non-localized
-   * collection with the `status` lifecycle, and gated by an update-capability
-   * probe: a caller who cannot edit the document still gets the published row,
-   * so this never exposes a draft to a read-only caller.
+   * Payload's `findByID`. Effective only on a drafts-enabled collection with
+   * the `status` lifecycle, and in the language read. Trusted code is always
+   * shown it; any other caller only where they may save that language or put it
+   * live, so this never exposes a draft to a read-only caller, who gets the
+   * published row.
    *
    * @default false
    */

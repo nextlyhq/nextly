@@ -184,6 +184,25 @@ describe("nextly events report", () => {
     expect(cell).toContain("line one line two");
   });
 
+  it("prints a stored failure of a statement without the statement's values", async () => {
+    report.mockImplementationOnce(async () => [
+      {
+        id: "d-4",
+        eventId: "e-4",
+        subscriber: "@acme/email:receipt",
+        status: "failed",
+        attemptCount: 1,
+        lastError:
+          "Failed query: update notes set body = ?\nparams: words of a note",
+      },
+    ]);
+    const { rows, context } = fakeContext();
+
+    await runEventsReportCommand(context);
+
+    expect(rows[0]?.[5]).toBe("Failed query: update notes set body = ?");
+  });
+
   it("a database that is not there fails the report, and is not a dry run", async () => {
     vi.mocked(openDryRunAdapter).mockImplementationOnce(async () => ({
       missing: "the SQLite file ./data.db does not exist",

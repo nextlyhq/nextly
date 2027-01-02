@@ -51,6 +51,7 @@ import {
   repairSqliteRegistryTimestamps,
 } from "../../../database/repair-sqlite-registry-timestamps";
 import { rearmRegistryTimestampRepair } from "../../../database/repair-sqlite-timestamps";
+import { failureText } from "../../../errors/failure-text";
 import { NextlyError } from "../../../errors/nextly-error";
 import { adapterForReads } from "../../../shared/lib/read-transaction-scope";
 import type { Logger } from "../../../shared/types";
@@ -102,7 +103,10 @@ import {
 import type { PluginEntitySources } from "./plugin/plugin-collection-sources";
 import { anySlugs, droppedEntities } from "./registry-history";
 import { readRegistrySource, type RegistrySource } from "./registry-source";
-import { writeRegistryFromSource } from "./registry-writer";
+import {
+  writeRegistryFromSource,
+  type RowBehindSource,
+} from "./registry-writer";
 import {
   capturesWait,
   recordRetiredDocumentEvents,
@@ -209,6 +213,12 @@ export interface ReconcileMetadataResult {
   rowsNotWritten: string[];
   /** Rows of entities an applied migration dropped, removed this run, as `<kind> <slug>`. */
   rowsRemoved: string[];
+  /**
+   * Rows written though no migration newer than the stored schema version changed their entity:
+   * something else had changed or deleted them, and this run set them back to the newest applied
+   * migration. Each as it differed before. Absent where the rows weren't written from it.
+   */
+  rowsSetBack?: RowBehindSource[];
   /**
    * What dropped entities left in the tables every entity shares, removed this
    * run once their rows were gone: one line each, naming the entity and what
@@ -383,9 +393,9 @@ async function markApplied(
       // behind until the next invocation.
       stillPending += 1;
       logger.warn(
-        `Could not record migration status for ${registry.kind} "${named.slug}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
+        `Could not record migration status for ${registry.kind} "${named.slug}": ${failureText(
+          error
+        )}`
       );
     }
   }
@@ -547,7 +557,7 @@ async function repairRegistryTimestampsFirst(
     // that, as everywhere else in this pass.
     if (endsTheRun(error)) throw error;
     const stops = await labellingOwed(deps);
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = failureText(error);
     logger.warn(
       stops
         ? `The registries' timestamps could not be checked for values in milliseconds, so the registry rows were not written and archived translations were not labelled: ${reason}. The next run repairs them, labels and writes.`
@@ -557,9 +567,9 @@ async function repairRegistryTimestampsFirst(
     // and a start before that run is told nothing, which is said.
     await rearmRegistryTimestampRepair(adapter).catch((rearmError: unknown) => {
       logger.warn(
-        `The next start was not told to repair the registries' timestamps: ${
-          rearmError instanceof Error ? rearmError.message : String(rearmError)
-        }.`
+        `The next start was not told to repair the registries' timestamps: ${failureText(
+          rearmError
+        )}.`
       );
     });
     if (stops) throw error;
@@ -662,9 +672,9 @@ export async function deletionEventsOfRetiredDocuments(
   } catch (error) {
     if (endsTheRun(error)) throw error;
     deps.logger.warn(
-      `Could not record the deletion of a retired entity's documents: ${
-        error instanceof Error ? error.message : String(error)
-      }. The next \`nextly migrate\` tries again.`
+      `Could not record the deletion of a retired entity's documents: ${failureText(
+        error
+      )}. The next \`nextly migrate\` tries again.`
     );
   }
 }
@@ -814,9 +824,9 @@ export async function leftoverPermissionsOf(
   } catch (error) {
     if (endsTheRun(error)) throw error;
     deps.logger.warn(
-      `Could not read which permissions deleted entities left: ${
-        error instanceof Error ? error.message : String(error)
-      }. The next \`nextly migrate\` tries again.`
+      `Could not read which permissions deleted entities left: ${failureText(
+        error
+      )}. The next \`nextly migrate\` tries again.`
     );
     return undefined;
   }
@@ -861,9 +871,9 @@ async function leftoversOfDroppedEntities(
     // next run tries again, and is owed to it.
     if (endsTheRun(error)) throw error;
     logger.warn(
-      `Could not remove what deleted entities left: ${
-        error instanceof Error ? error.message : String(error)
-      }. The next \`nextly migrate\` tries again.`
+      `Could not remove what deleted entities left: ${failureText(
+        error
+      )}. The next \`nextly migrate\` tries again.`
     );
     return { removed: [], left: ["deleted entities"] };
   }
@@ -885,9 +895,9 @@ async function removeSourcesOfRemovedFields(
   } catch (error) {
     if (endsTheRun(error)) throw error;
     deps.logger.warn(
-      `Could not remove the source text kept for removed fields: ${
-        error instanceof Error ? error.message : String(error)
-      }. The next \`nextly migrate\` tries again.`
+      `Could not remove the source text kept for removed fields: ${failureText(
+        error
+      )}. The next \`nextly migrate\` tries again.`
     );
   }
 }
@@ -929,9 +939,9 @@ async function registerAndSweep(
   } catch (error) {
     awaiting = noPendingEntities();
     logger.warn(
-      `Could not read which migrations are still pending, so registry rows were promoted on table existence alone: ${
-        error instanceof Error ? error.message : String(error)
-      }`
+      `Could not read which migrations are still pending, so registry rows were promoted on table existence alone: ${failureText(
+        error
+      )}`
     );
   }
 
@@ -981,9 +991,9 @@ async function registerAndSweep(
        */
       unreadable.push(registry.kind);
       logger.warn(
-        `Could not sweep ${registry.kind} migration statuses: ${
-          error instanceof Error ? error.message : String(error)
-        }`
+        `Could not sweep ${registry.kind} migration statuses: ${failureText(
+          error
+        )}`
       );
     }
   }
@@ -1050,7 +1060,11 @@ async function registerRows(
   const writeFrom = async (
     source: Extract<RegistrySource, { kind: "snapshot" }>,
     rewrites?: (kind: SettingsEntityKind, slug: string) => boolean
-  ): Promise<{ rows: RegisteredRows; complete: boolean }> => {
+  ): Promise<{
+    rows: RegisteredRows;
+    complete: boolean;
+    brought: RowBehindSource[];
+  }> => {
     const written = await (deps.writeRegistryFn ?? writeRegistryFromSource)(
       source,
       {
@@ -1071,6 +1085,7 @@ async function registerRows(
         rowsRemoved: written.removed,
       },
       complete: written.failed.length === 0,
+      brought: written.brought,
     };
   };
   // A first run with no migration carrying the metadata takes its rows from
@@ -1151,7 +1166,23 @@ async function registerRows(
     }
     return insertMissing();
   }
-  return writeFrom(source);
+  const { rows, complete, brought } = await writeFrom(source);
+  if (brought.length === 0) return { rows, complete };
+  // The version the registry stores is still the one from before this write, which it is
+  // committed with, so what the migrations since it changed is theirs to write, and anything
+  // else had been changed by something other than a migration.
+  const owed = await outstandingEntityChanges({
+    migrationsDir,
+    isApplied,
+    writtenThrough: await writtenThrough(),
+  });
+  return {
+    rows: {
+      ...rows,
+      rowsSetBack: brought.filter(({ kind, slug }) => !owed[kind].has(slug)),
+    },
+    complete,
+  };
 }
 
 /** What step 1 wrote, as the pass reports it. */
@@ -1162,6 +1193,7 @@ type RegisteredRows = Pick<
   | "fieldGroupsRegistered"
   | "rowsNotWritten"
   | "rowsRemoved"
+  | "rowsSetBack"
 >;
 
 /**

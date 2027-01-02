@@ -956,7 +956,17 @@ const COLLECTIONS_METHODS: Record<
       const { withEditorRelationshipShape } = await import(
         "../../domains/schema/services/editor-relationship-fields"
       );
-      return respondDoc(withEditorRelationshipShape(marked) as unknown);
+      const doc = withEditorRelationshipShape(marked);
+      // Whether this caller is told where its entries stand in review, so the
+      // entry list offers no filter and no column it would be refused.
+      const { toldOfUnpublishedWork } = await import(
+        "../../auth/access/told-of-unpublished-work"
+      );
+      const reviewShown = await toldOfUnpublishedWork(p.collectionName, {
+        user: readAuthenticatedUser(),
+        authenticatedScope: readAuthenticatedScope(),
+      });
+      return respondDoc({ ...doc, reviewShown });
     },
   },
   updateCollection: {

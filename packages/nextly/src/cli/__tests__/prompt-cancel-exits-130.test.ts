@@ -416,7 +416,7 @@ describe("a cancelled prompt exits 130 and changes nothing", () => {
     it("under a held lock, a cancel hands Ctrl+C back to the lock, which lets go first", async () => {
       // The schema locks listen for SIGINT while held: they release, then
       // re-raise it to end the run. An exit here would skip the release.
-      const lockListening = () => {};
+      const lockListening = vi.fn();
       process.once("SIGINT", lockListening);
       vi.useFakeTimers();
       try {
@@ -431,7 +431,9 @@ describe("a cancelled prompt exits 130 and changes nothing", () => {
           settled = true;
         });
         await vi.advanceTimersByTimeAsync(0);
-        expect(kills).toEqual([[process.pid, "SIGINT"]]);
+        expect(lockListening).toHaveBeenCalledTimes(1);
+        // Sent as a signal it would end the process on Windows, the lock held.
+        expect(kills).toEqual([]);
         expect(exits).toEqual([]);
         expect(process.exitCode).toBe(130);
         expect(settled).toBe(false);

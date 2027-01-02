@@ -7,7 +7,9 @@
  * that a cursor walks every page of two real collections in order with nothing
  * repeated or skipped, and that core's workflow filters, read as the caller,
  * tell a draft, a published page with a working draft, a page a scheduled
- * release will publish and a plainly published page apart.
+ * release will publish and a plainly published page apart. That changes wait
+ * is told to a caller whose role lets them do more with the pages than read
+ * them, and to no one who may only read.
  *
  * @module __tests__/pages-search-state.integration.test
  */
@@ -129,8 +131,10 @@ describe.each(getConfiguredTestDialects())(
   "the pages search's paging and state (%s)",
   (dialect: TestDialect) => {
     let t: TestNextly;
-    /** Reads both page collections, and releases. */
+    /** Reads both page collections, and releases, and changes nothing. */
     let reader = "";
+    /** Reads what `reader` does, and works on the pages. */
+    let editor = "";
     /** Reads both page collections, and not releases. */
     let releaseBlind = "";
 
@@ -188,6 +192,12 @@ describe.each(getConfiguredTestDialects())(
       }
       reader = await keyHolding([
         `read-${PAGES}`,
+        `read-${ARTICLES}`,
+        "read-content-releases",
+      ]);
+      editor = await keyHolding([
+        `read-${PAGES}`,
+        `update-${PAGES}`,
         `read-${ARTICLES}`,
         "read-content-releases",
       ]);
@@ -251,7 +261,7 @@ describe.each(getConfiguredTestDialects())(
 
     describe("where each page stands", () => {
       it("says draft, changed or scheduled by core's own reading, and nothing for a plain published page", async () => {
-        const answer = await search({ q: "St " }, reader);
+        const answer = await search({ q: "St " }, editor);
 
         expect(
           answer.items.map(item => [item.title, item.status, item.state])
@@ -261,7 +271,24 @@ describe.each(getConfiguredTestDialects())(
           ["St plain", "published", undefined],
           ["St scheduled", "draft", "scheduled"],
         ]);
+        expect(answer.items[0]).toHaveProperty("pendingChange", true);
         expect(answer.items[2]).not.toHaveProperty("state");
+      });
+
+      it("tells a caller who may only read nothing of changes that wait", async () => {
+        const answer = await search({ q: "St " }, reader);
+
+        expect(
+          answer.items.map(item => [item.title, item.status, item.state])
+        ).toEqual([
+          ["St changed", "published", undefined],
+          ["St draft", "draft", "draft"],
+          ["St plain", "published", undefined],
+          ["St scheduled", "draft", "scheduled"],
+        ]);
+        // As a page with nothing waiting is answered: no trace of the change.
+        expect(answer.items[0]).not.toHaveProperty("state");
+        expect(answer.items[0]).not.toHaveProperty("pendingChange");
       });
 
       it("tells a caller who may not read releases nothing about one", async () => {

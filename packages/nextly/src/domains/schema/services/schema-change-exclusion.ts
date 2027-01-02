@@ -37,6 +37,7 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { failureText } from "../../../errors/failure-text";
 import type { Logger } from "../../../shared/types";
 import type { SettledSave } from "../builder-save/settle-left-save";
 
@@ -126,7 +127,7 @@ export async function withSchemaChangeExcluded<T>(
           await settleAfter(settled.map(save => save.id));
         } catch (error) {
           args.logger.warn(
-            `The save went through, but settling the Builder save left part-way before it failed (${error instanceof Error ? error.message : String(error)}). Its record stays, and the next development start settles it.`
+            `The save went through, but settling the Builder save left part-way before it failed (${failureText(error)}). Its record stays, and the next development start settles it.`
           );
         }
         return result;

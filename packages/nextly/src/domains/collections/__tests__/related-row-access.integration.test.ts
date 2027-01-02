@@ -270,13 +270,14 @@ async function boot(
   };
 
   // Read on the collections whose rules admit everyone, held by every person
-  // but `nobody`, since a rule only narrows the permission.
+  // but `nobody`, since a rule only narrows the permission. On `refs` too, whose
+  // entry a save answers its caller with only where they may read it.
   const admittedRole = await t.nextly.roles.create({
     data: {
       name: "Admitted reader",
       slug: "admitted-reader",
       permissionIds: await Promise.all(
-        ["memos", "chains"].map(async resource => {
+        ["memos", "chains", "refs"].map(async resource => {
           const permission = await t.nextly.permissions.create({
             data: {
               action: "read",

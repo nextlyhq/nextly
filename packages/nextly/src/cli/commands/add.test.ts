@@ -11,8 +11,16 @@
  * record is what the command asked of them. The real ones, in projects made
  * from the templates, are `plugins-add.integration.test.ts`'s.
  */
+import { shellWord } from "../../shared/lib/shell-word";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,6 +73,10 @@ const install = vi.hoisted(() => ({
   consent: undefined as
     | { rawSql: string[]; login: string[]; privateHosts: object }
     | undefined,
+  // Each run of the coding tools' refresh, and the document and exit code it ends with.
+  refreshes: [] as string[][],
+  refreshDocument: "",
+  refreshCode: 0,
 }));
 
 vi.mock("../utils/config-loader", async () => ({
@@ -154,6 +166,27 @@ vi.mock("node:child_process", async importOriginal => {
     // Node itself, in a process of its own.
     ...(await importOriginal<typeof import("node:child_process")>()),
     spawn: (command: string, args: string[]) => {
+      // The coding tools' refresh, run once the plugin is added: its document on standard output.
+      if (args.includes("agents") && args.includes("setup")) {
+        install.refreshes.push([command, ...args]);
+        const refresh = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+        });
+        setImmediate(() => {
+          refresh.stdout.emit("data", Buffer.from(install.refreshDocument));
+          refresh.emit("close", install.refreshCode);
+        });
+        return refresh;
+      }
+      throw new Error(`no process is started here: ${command}`);
+    },
+  };
+});
+
+vi.mock("../utils/start-package-manager", async () => {
+  const { EventEmitter } = await import("node:events");
+  return {
+    startPackageManager: (command: string, args: string[]) => {
       install.runs.push([command, ...args]);
       install.steps.push(`install ${args.at(-1)}`);
       const child = new EventEmitter();
@@ -349,6 +382,9 @@ describe("nextly plugins add", () => {
     install.typesFile = "./src/types/generated/nextly-types.ts";
     install.writesInto = undefined;
     install.consent = undefined;
+    install.refreshes = [];
+    install.refreshDocument = "";
+    install.refreshCode = 0;
     projectOf = () => project;
     output = [];
     printed = [];
@@ -783,7 +819,7 @@ export default defineConfig({ plugins });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes\` to apply it.`,
       });
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
@@ -806,10 +842,25 @@ export default defineConfig({ plugins });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --config ./site.config.ts --option ${shellWord("a=b c")} --json --yes\` to apply it.`,
       });
       expect(install.confirmed).toEqual([]);
       expect(install.runs).toEqual([]);
+    });
+
+    it("prints no value a shell could act on: a placeholder stands for it, to fill in by hand", async () => {
+      await installed(PLAIN);
+      const outcome = await run("@acme/p", {
+        yes: false,
+        json: true,
+        // A pasted line would end at the break, and the shell would run what follows.
+        option: ["key=one\nrm -rf site"],
+      });
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_NEEDS_APPROVAL",
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --option key=<value> --json --yes\` to apply it. Put your own value in place of <value>: it holds a character a shell could act on, so it is not printed.`,
+      });
+      expect(outcome.plan.applyCommand).not.toContain("rm -rf");
     });
 
     it("is asked once at a terminal, with No the default for a Community package; No changes nothing", async () => {
@@ -884,10 +935,10 @@ export default defineConfig({ plugins });
     it("names the package at the exact version the plan shows", async () => {
       const { plan } = await run("@acme/p", { plan: true });
       expect(plan.applyCommand).toBe(
-        `nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes`
+        `nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes`
       );
       expect(printed.join("")).toContain(
-        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes applies exactly this plan.`
+        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes applies exactly this plan.`
       );
     });
 
@@ -937,6 +988,97 @@ export default defineConfig({ plugins });
       expect(install.runs).toEqual([]);
       expect(await config()).toBe(CONFIG);
     });
+
+    /** A folder holding the plugin's package. */
+    const pluginAt = async (folder: string) => {
+      await mkdir(folder, { recursive: true });
+      await writeFile(
+        join(folder, "package.json"),
+        JSON.stringify(PLAIN.manifest)
+      );
+    };
+    /** What the install was handed for `given`, run in `cwd`. */
+    const handedOver = async (given: string, cwd = project) => {
+      await run(given, { cwd }).catch(() => undefined);
+      return install.runs[0]?.at(-1);
+    };
+
+    it.each([
+      ["plugins/local", "./plugins/local"],
+      ["./plugins/local", "./plugins/local"],
+      ["file:plugins/local", "file:./plugins/local"],
+      ["plugins/../plugins/a & b", "./plugins/a & b"],
+      ["-D.tgz", "./-D.tgz"],
+      ["./..local", "./..local"],
+    ])(
+      "install the folder %s by its path in the project",
+      async (given, spec) => {
+        await pluginAt(join(project, given.replace("file:", "")));
+        expect(await handedOver(given)).toBe(spec);
+      }
+    );
+
+    it("install the folder above the project by a path too", async () => {
+      const site = join(project, "demo");
+      await mkdir(site);
+      await writeFile(join(site, "nextly.config.ts"), CONFIG);
+      await writeFile(join(site, "package.json"), '{ "name": "demo" }');
+      await pluginAt(project);
+      expect(await handedOver("..", site)).toBe("../");
+    });
+
+    it("install a folder by its whole path where its path from the project won't do", async () => {
+      // A project reached through a link: `../` is beside the folder, not beside the link.
+      const site = join(project, "apps", "site");
+      await mkdir(site, { recursive: true });
+      await writeFile(join(site, "nextly.config.ts"), CONFIG);
+      await writeFile(join(site, "package.json"), '{ "name": "site" }');
+      await symlink(site, join(project, "linked"), "dir");
+      await pluginAt(join(project, "beside"));
+      expect(await handedOver("../beside", join(project, "linked"))).toBe(
+        join(project, "beside")
+      );
+    });
+
+    it.each([
+      "./~/local",
+      "./a#b",
+      "./a%20b",
+      "./a /local",
+      // No folder on Windows can hold this one.
+      ...(process.platform === "win32" ? [] : ["./a?b"]),
+    ])(
+      "refuse the folder %s, whose path package managers take another way, before anything is installed",
+      async given => {
+        await pluginAt(join(project, given));
+        await expect(run(given)).rejects.toMatchObject({
+          code: "PLUGIN_NAME_UNREADABLE",
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
+
+    it.each([
+      ["# yarn lockfile v1\n", (dir: string) => dir],
+      ["__metadata:\n  version: 8\n", () => "./plugins/local"],
+    ])(
+      "install a workspace member's folder where Yarn reads it (%j)",
+      async (lockfile, spec) => {
+        await rm(join(project, "pnpm-lock.yaml"));
+        await writeFile(join(project, "yarn.lock"), lockfile);
+        await writeFile(
+          join(project, "package.json"),
+          '{ "private": true, "workspaces": ["apps/*"] }'
+        );
+        const site = join(project, "apps", "site");
+        const plugin = join(site, "plugins", "local");
+        await pluginAt(plugin);
+        await writeFile(join(site, "nextly.config.ts"), CONFIG);
+        await writeFile(join(site, "package.json"), '{ "name": "site" }');
+        expect(await handedOver("./plugins/local", site)).toBe(spec(plugin));
+      }
+    );
 
     it("refuse a folder whose package has a prepare script, which a folder install runs", async () => {
       const folder = join(project, "local-plugin");
@@ -1550,6 +1692,136 @@ export function acmePlugin() {
     });
   });
 
+  describe("the coding tools' rules, once the plugin is added", () => {
+    /** The rule changes the refresh's document gives. */
+    const CHANGES = [
+      { action: "add", what: "allow Bash(npx --no nextly forms list *)" },
+      { action: "remove", what: "allow Bash(npx --no nextly forms *)" },
+    ];
+
+    /** Nextly's record of a coding tool it set up, and the project's nextly bin a refresh runs. */
+    async function setUpCodingTools(): Promise<string> {
+      await writeFile(
+        join(project, ".nextly-agents.json"),
+        JSON.stringify({
+          version: 1,
+          files: {
+            ".claude/settings.json": {
+              "permissions.allow": ["Bash(npx --no nextly forms *)"],
+            },
+          },
+        })
+      );
+      const nextly = join(project, "node_modules", "nextly");
+      await mkdir(nextly, { recursive: true });
+      await writeFile(
+        join(nextly, "package.json"),
+        JSON.stringify({
+          name: "nextly",
+          version: "0.0.2-alpha.105",
+          bin: { nextly: "./cli.mjs" },
+        })
+      );
+      install.refreshDocument = JSON.stringify({
+        result: {
+          tools: [
+            {
+              files: [
+                {
+                  file: ".claude/settings.json",
+                  status: "edit",
+                  byHand: null,
+                  written: true,
+                  changes: CHANGES,
+                },
+              ],
+            },
+          ],
+          skipped: [],
+          leftAlone: [],
+          drift: null,
+        },
+        errors: [],
+      });
+      return join(nextly, "cli.mjs");
+    }
+
+    it("brings them up to date where Nextly set them up, saying each rule, as text and in the document", async () => {
+      await installed(PLAIN);
+      const bin = await setUpCodingTools();
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(install.refreshes).toEqual([
+        [
+          process.execPath,
+          bin,
+          "agents",
+          "setup",
+          "--refresh",
+          "--yes",
+          "--json",
+        ],
+      ]);
+      expect(outcome.plan.codingTools).toEqual({
+        kind: "refreshed",
+        files: [{ file: ".claude/settings.json", changes: CHANGES }],
+        leftAlone: [],
+        drift: null,
+      });
+      expect(printed.join("")).toContain(
+        [
+          "Coding tools: Nextly's entries brought up to date:",
+          "  .claude/settings.json:",
+          "    + allow Bash(npx --no nextly forms list *)",
+          "    - allow Bash(npx --no nextly forms *)",
+        ].join("\n")
+      );
+    });
+
+    it("says how to set them up where Nextly set up none, and runs nothing", async () => {
+      await installed(PLAIN);
+      const outcome = await run("@acme/p", { yes: true });
+      expect(install.refreshes).toEqual([]);
+      expect(outcome.plan.codingTools).toEqual({ kind: "not-set-up" });
+      expect(printed.join("")).toContain(
+        "No coding tool here was set up by Nextly. `npx --no nextly agents setup` sets them up, with this plugin's commands."
+      );
+    });
+
+    it("leaves the plugin added where the refresh fails, saying how to run it again", async () => {
+      await installed(PLAIN);
+      await setUpCodingTools();
+      install.refreshCode = 1;
+      install.refreshDocument = "";
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(outcome.plan.applied?.status).toBe("done");
+      expect(outcome.plan.codingTools).toEqual({ kind: "failed", code: 1 });
+    });
+
+    it("runs no refresh for a plan that was only shown", async () => {
+      await installed(PLAIN);
+      await setUpCodingTools();
+      const outcome = await run("@acme/p", { plan: true });
+      expect(install.refreshes).toEqual([]);
+      expect(outcome.plan.codingTools).toBeUndefined();
+    });
+
+    it("says in the plan to approve that the refresh adding the plugin's rules follows, only where Nextly set them up", async () => {
+      const note =
+        "Once it is added, the coding tools Nextly set up are brought up to date (`nextly agents setup --refresh`), so the plugin's commands get their permission rules: an allow rule for each that changes nothing, an ask rule for each that changes a live site.";
+      await installed(PLAIN);
+      const none = await run("@acme/p", { plan: true });
+      expect(none.plan.notes).not.toContain(note);
+
+      await setUpCodingTools();
+      printed = [];
+      const planned = await run("@acme/p", { plan: true });
+      expect(planned.plan.notes).toContain(note);
+      expect(printed.join("")).toContain(note);
+    });
+  });
+
   describe("the result", () => {
     it("says what was done, what to do next and how to remove it, as text and in the document", async () => {
       await installed(PLAIN);
@@ -2020,6 +2292,16 @@ export default defineConfig({ plugins });
   });
 
   describe("without the registry", () => {
+    /** Puts `version` of the helper in the project's `node_modules`. */
+    async function helperInstalled(version: string): Promise<void> {
+      const dir = join(project, "node_modules", "@acme", "helper");
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "@acme/helper", version })
+      );
+    }
+
     it("checks an Official plugin against the declaration this release ships, and says so", async () => {
       registry = fixtureRegistry({ unreachable: true });
       const { plan } = await run("seo", { plan: true, json: true });
@@ -2037,5 +2319,164 @@ export default defineConfig({ plugins });
       });
       expect(install.runs).toEqual([]);
     });
+
+    it.each([
+      ["a companion", { companions: { "@acme/helper": "^1.0.0" } }, {}],
+      ["a dependency", {}, { dependencies: { "@acme/helper": "^1.0.0" } }],
+      [
+        "an optional dependency",
+        {},
+        { optionalDependencies: { "@acme/helper": "^1.0.0" } },
+      ],
+      [
+        "a dependency under another name",
+        {},
+        { dependencies: { "@acme/helper": "NPM:@acme/helper@^1.0.0" } },
+      ],
+      [
+        "a peer the project has none of, which the package manager adds,",
+        {},
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+      ],
+      [
+        "a peer the project has in a version the plugin does not take",
+        {},
+        { peerDependencies: { "@acme/helper": "^2.0.0" } },
+        "1.0.0",
+      ],
+      [
+        "a peer the project has in a prerelease its range leaves out",
+        {},
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+        "1.1.0-beta.1",
+      ],
+      [
+        "an optional dependency its archive does not carry, though it carries the others,",
+        {},
+        {
+          bundleDependencies: true,
+          optionalDependencies: { "@acme/helper": "^1.0.0" },
+        },
+      ],
+    ])(
+      "refuses %s from a registry whose credentials would travel over http, though the plugin's own is https",
+      async (_what, declared, manifest, has = "") => {
+        if (has !== "") await helperInstalled(has);
+        registry = fixtureRegistry({
+          packages: {
+            "@acme/p": {
+              name: "@acme/p",
+              "dist-tags": { latest: "1.0.0" },
+              versions: {
+                "1.0.0": {
+                  ...PLAIN.manifest,
+                  ...manifest,
+                  nextly: {
+                    format: 1,
+                    core: ">=0.0.2-alpha.0",
+                    databases: ["sqlite"],
+                    ...declared,
+                  },
+                },
+              },
+            },
+          },
+          notHttps: "http://npm.acme.example/",
+          notHttpsFor: ["@acme/helper"],
+        });
+        await expect(run("@acme/p")).rejects.toMatchObject({
+          code: "PLUGIN_REGISTRY_NOT_HTTPS",
+          what: expect.stringContaining("@acme/helper") as string,
+          why: expect.stringContaining("http://npm.acme.example/") as string,
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
+
+    it.each([
+      [
+        "comes from elsewhere",
+        {
+          dependencies: {
+            "@acme/helper": "https://files.acme.example/helper-1.0.0.tgz",
+          },
+        },
+      ],
+      [
+        "is in the plugin's own archive",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: ["@acme/helper"],
+        },
+      ],
+      [
+        "is in the plugin's own archive with all its dependencies",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: true,
+        },
+      ],
+      [
+        "is in the plugin's own archive with all its dependencies, and named as optional too",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          optionalDependencies: { "@acme/helper": "^1.0.0" },
+          bundleDependencies: true,
+        },
+      ],
+      [
+        "is named twice, and comes from elsewhere where it is optional",
+        {
+          dependencies: { "@acme/helper": "^1.0.0" },
+          optionalDependencies: {
+            "@acme/helper": "https://files.acme.example/helper-1.0.0.tgz",
+          },
+        },
+      ],
+      [
+        "is a peer it can do without",
+        {
+          peerDependencies: { "@acme/helper": "^1.0.0" },
+          peerDependenciesMeta: { "@acme/helper": { optional: true } },
+        },
+      ],
+      [
+        "is a peer the project has",
+        { peerDependencies: { "@acme/helper": "^1.0.0" } },
+        true,
+      ],
+    ])(
+      "plans a plugin whose package of such a registry's scope %s",
+      async (_how, manifest, has = false) => {
+        registry = fixtureRegistry({
+          packages: {
+            "@acme/p": {
+              name: "@acme/p",
+              "dist-tags": { latest: "1.0.0" },
+              versions: { "1.0.0": { ...PLAIN.manifest, ...manifest } },
+            },
+          },
+          notHttps: "http://npm.acme.example/",
+          notHttpsFor: ["@acme/helper"],
+        });
+        if (has) await helperInstalled("1.0.0");
+        const { plan } = await run("@acme/p", { plan: true, json: true });
+        expect(plan.packages.map(each => each.name)).toEqual(["@acme/p"]);
+      }
+    );
+
+    it.each(["@acme/p", "seo"])(
+      "refuses %s where the registry's credentials would travel over http, naming the registry and installing nothing",
+      async given => {
+        registry = fixtureRegistry({ notHttps: "http://npm.acme.example/" });
+        await expect(run(given)).rejects.toMatchObject({
+          code: "PLUGIN_REGISTRY_NOT_HTTPS",
+          why: expect.stringContaining("http://npm.acme.example/") as string,
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
   });
 });

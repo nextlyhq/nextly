@@ -12,6 +12,7 @@
 
 import type { NextlyError } from "../../../errors/nextly-error";
 import { newerFormatMessage } from "../../../plugins/declaration/newer-format";
+import { placeholderNote } from "../../../shared/lib/shell-word";
 import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 import {
@@ -370,6 +371,10 @@ export const PLUGIN_CODES = defineCodes({
     cause:
       "`nextly plugins add` could not read the plugin from the package registry, so it could not check that the plugin fits before installing it.",
   },
+  PLUGIN_REGISTRY_NOT_HTTPS: {
+    cause:
+      "The package registry's address is plain http to another machine, and your settings hold credentials for it, which are sent only over https or to a registry on this machine. It was not asked.",
+  },
   PLUGIN_ADD_ON_SITE: {
     cause:
       "`nextly plugins add` was aimed at a saved site with `--site`. Plugins are added in code, on your machine, and reach a site when it is deployed.",
@@ -439,14 +444,14 @@ export const PLUGIN_CODES = defineCodes({
   },
   PLUGIN_DISABLED: {
     cause:
-      "The plugin to install or uninstall is disabled in the configuration, so its hooks would not run.",
+      "The plugin to uninstall is disabled in the configuration, so its hooks would not run.",
     from: [
       {
         code: "PLUGIN_DISABLED",
         describe: error =>
           refusal(error.publicMessage, {
             nextFrom: 1,
-            why: "A disabled plugin's hooks do not run, so an install or uninstall of it could record a state its hook never produced. Nothing was changed.",
+            why: "A disabled plugin's hooks do not run, so an uninstall of it would record a state its hook never produced. Nothing was changed.",
           }),
       },
     ],
@@ -1108,6 +1113,18 @@ export function pluginNameUnreadable(given: string): CliError {
   });
 }
 
+/**
+ * A plugin's folder whose path no package manager takes as it is written:
+ * refused before anything is installed, with what to rename.
+ */
+export function pluginFolderUnreadable(folder: string): CliError {
+  return new CliError("PLUGIN_NAME_UNREADABLE", {
+    what: `The plugin's folder can't be installed by its path: "${folder}".`,
+    why: "Package managers give some characters in a path a meaning of their own: `~` at its start, `#`, `?`, `%`, a backslash in a name and a space at a name's end. Nothing was changed.",
+    next: "Rename the folder without them, then run the command again.",
+  });
+}
+
 /** `name` at `version`, as a person reads it: `@acme/seo 1.2.0`, or the name alone. */
 const withVersion = (name: string, version: string | undefined): string =>
   version === undefined ? name : `${name} ${version}`;
@@ -1190,6 +1207,18 @@ export function pluginRegistryUnreachable(
   });
 }
 
+/** The registry's credentials would travel over plain http, so it was not asked. */
+export function pluginRegistryNotHttps(
+  pkg: string,
+  registry: string
+): CliError {
+  return new CliError("PLUGIN_REGISTRY_NOT_HTTPS", {
+    what: `"${pkg}" was not read from the package registry, whose address is not https.`,
+    why: `Your settings hold credentials for ${registry}, and they are sent only over https, or over http to a registry on this machine (localhost, 127.0.0.1 or [::1]). The registry was not asked, and nothing was installed or changed.`,
+    next: "Give the registry's address with `https://` where it is set (`.npmrc`, or `npm_config_registry` in the environment), or, if the registry needs no credentials, take its credentials out of those settings. Then run the command again.",
+  });
+}
+
 /**
  * `nextly plugins add` aimed at a saved site: plugins are added in code, on
  * the person's machine, and reach a site through a deploy.
@@ -1221,7 +1250,7 @@ export function pluginAddNeedsApproval(
         ? "With `--json` the command asks nothing."
         : "There is no terminal to ask at."
     } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
-    next: `Read the plan, then run \`${command}\` to apply it.`,
+    next: `Read the plan, then run \`${command}\` to apply it.${placeholderNote(command)}`,
   });
 }
 

@@ -36,6 +36,26 @@ made assignable to roles (super-admin can always assign them). On uninstall they
 removed with the rest of your plugin's footprint — see
 [Schema & data lifecycle](/docs/plugins/schema).
 
+An **action is one word**, without a hyphen: `approve`, not `sign-off`. A slug is read back at
+its first hyphen, so `requiredPermission: "sign-off-orders"` asks for `sign` on `off-orders`,
+which no role holds, and refuses everyone but a super-admin. A resource may have hyphens
+(`export-order-lines`). Nextly warns at start about a permission whose action has one, naming
+the plugin; a later release will refuse to start with it. This is about a permission a plugin
+or the config declares for its own checks, not about the one a step of an attached
+[workflow](/docs/workflows) names, which may have hyphens and is asked for without its slug. A permission under a new
+action is a new permission: give it to the roles that held the old one.
+
+Two permissions can join to **one slug**: `read-internal` on `documents` and `read` on
+`internal-documents` are both `read-internal-documents`. Only one of them can be stored, so no role
+can be given the other. `nextly migrate:create` and `nextly migrate:check` refuse such a pair where
+the config declares one of the two itself, and warn of any other. To put it right:
+
+1. Give the permission your config declares another action or resource, then create and apply the
+   migration.
+2. Give the renamed permission to the roles that need it. They keep the old one, not the new one.
+3. Run `nextly permissions:cleanup` to delete the old permission, which frees its name, and
+   `nextly migrate` again to store the other one.
+
 ### The preset roles
 
 The preset roles (Admin, Editor, Author, Viewer) apply their own rules to a declared

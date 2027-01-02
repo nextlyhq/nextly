@@ -15,11 +15,14 @@ const spawned = vi.hoisted(() => ({
   calls: [] as { command: string; options: Record<string, unknown> }[],
 }));
 
-vi.mock("node:child_process", async importOriginal => {
+vi.mock("../../utils/start-package-manager", async () => {
   const { EventEmitter } = await import("node:events");
   return {
-    ...(await importOriginal<typeof import("node:child_process")>()),
-    spawn: (command: string, _args: string[], options: object) => {
+    startPackageManager: (
+      command: string,
+      _args: string[],
+      options: object
+    ) => {
       spawned.calls.push({ command, options: { ...options } });
       const child = new EventEmitter();
       setImmediate(() => child.emit("close", 0));

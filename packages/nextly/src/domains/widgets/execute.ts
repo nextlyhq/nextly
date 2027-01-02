@@ -19,6 +19,7 @@
  * @module domains/widgets/execute
  */
 
+import { toldOfUnpublishedWork } from "../../auth/access/told-of-unpublished-work";
 import type { InternalTimeseriesArgs } from "../../direct-api/namespaces/collections";
 import { requireNextly } from "../../direct-api/nextly";
 import type { FindArgs } from "../../direct-api/types/collections";
@@ -26,6 +27,10 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import type { WhereFilter } from "../collections/query/query-operators";
 import { IN_RELEASE_KEY } from "../collections/query/reserved-filter-keys";
+import {
+  isWorkflowKey,
+  workflowKeyAsker,
+} from "../collections/query/workflow-filter";
 import {
   callerMayReadAnyRelease,
   callerMayReadReleases,
@@ -588,6 +593,13 @@ function namesReleaseCondition(query: WidgetQuery): boolean {
   );
 }
 
+/** Whether a read keeps entries by work not yet published, whoever's it is. */
+function namesWorkCondition(query: WidgetQuery): boolean {
+  return Object.keys(query.where ?? {}).some(
+    key => isWorkflowKey(key) && workflowKeyAsker(key) === "works-there"
+  );
+}
+
 /** The scope key the answer below is kept under, once per batch. */
 const READABLE_RELEASE_KEY = "has-readable-release";
 
@@ -693,6 +705,18 @@ export async function executeWidgetQuery(
   ) {
     failUnavailableSourceOrOp(
       `"${IN_RELEASE_KEY}" asked by a caller with no release to read`
+    );
+  }
+
+  // The same for a condition on unpublished work, asked by somebody who only
+  // reads the collection: their card is not available to them, rather than
+  // failed.
+  if (
+    namesWorkCondition(query) &&
+    !(await toldOfUnpublishedWork(collection, caller))
+  ) {
+    failUnavailableSourceOrOp(
+      `a condition on unpublished work in "${collection}" asked by a caller who only reads it`
     );
   }
 

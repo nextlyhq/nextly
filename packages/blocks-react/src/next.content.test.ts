@@ -12,6 +12,7 @@ import {
   DOCUMENT_FORMAT_VERSION,
   type BlockDocument,
 } from "@nextlyhq/blocks-engine";
+import { container } from "nextly";
 import { NextlyError } from "nextly/errors";
 import {
   listPageNumber,
@@ -124,6 +125,7 @@ vi.mock("nextly/runtime", async importOriginal => {
   };
 });
 
+import { onSiteWith, SAME_LANGUAGE } from "./__tests__/site-languages";
 import { throughBoundary } from "./__tests__/through-boundary";
 import { coreBlocks } from "./blocks";
 import {
@@ -1576,10 +1578,14 @@ describe("a preview grant naming one document", () => {
       title: "A post not yet out",
     };
 
-    /** A route whose gate grants the post `post-9`, served at `at`. */
+    /**
+     * A route whose gate grants the post `post-9`, served at `at`, in
+     * `languages.granted`, on a route set to `languages.routed`.
+     */
     function grantingPost(
       at: string | undefined,
-      overrides: Partial<ContentPageConfig> = {}
+      overrides: Partial<ContentPageConfig> = {},
+      languages: { routed?: string; granted?: string } = {}
     ) {
       const options = config({
         addressCollections: async () => ["posts"],
@@ -1597,9 +1603,18 @@ describe("a preview grant naming one document", () => {
         ...options,
         pages: {
           ...options.pages,
+          ...(languages.routed === undefined
+            ? {}
+            : { locale: languages.routed }),
           draft: async ({ collection }) =>
             collection === "posts"
-              ? { entryId: DRAFT.id, ...(at === undefined ? {} : { at }) }
+              ? {
+                  entryId: DRAFT.id,
+                  ...(at === undefined ? {} : { at }),
+                  ...(languages.granted === undefined
+                    ? {}
+                    : { locale: languages.granted }),
+                }
               : false,
         },
       });
@@ -1611,6 +1626,39 @@ describe("a preview grant naming one document", () => {
         "new-post",
       ]);
       expect(html).toContain("A post not yet out");
+    });
+
+    it.each(SAME_LANGUAGE)(
+      "shows the entry's draft on $site, in the language granted",
+      async ({ codes, routed, granted, read }) => {
+        const html = await onSiteWith(container, codes, () =>
+          served(grantingPost("/blog/new-post", {}, { routed, granted }), [
+            "blog",
+            "new-post",
+          ])
+        );
+        expect(html).toContain("A post not yet out");
+        const reads = byIdReads();
+        // Its slug first, then the draft itself.
+        expect(reads.length).toBeGreaterThan(1);
+        for (const each of reads) {
+          expect((each as { locale?: string }).locale).toBe(read);
+        }
+      }
+    );
+
+    it("shows no draft granted in another language than the route's", async () => {
+      await onSiteWith(container, ["en", "de"], async () => {
+        const route = grantingPost(
+          "/blog/new-post",
+          {},
+          { routed: "de", granted: "en" }
+        );
+        await expect(served(route, ["blog", "new-post"])).rejects.toMatchObject(
+          NOT_FOUND
+        );
+      });
+      expect(byIdReads()).toEqual([]);
     });
 
     it("leaves every other entry's path as published", async () => {

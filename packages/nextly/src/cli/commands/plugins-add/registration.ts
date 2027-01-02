@@ -42,7 +42,7 @@ import {
   pluginRegistrationUnknown,
 } from "../../errors/areas/plugins";
 import type { CliError } from "../../errors/cli-error";
-import { shellWord } from "../add/options";
+import { optionWords } from "../add/options";
 import { isPluginDefinition } from "../plugin-definition-shape";
 
 /** An option the install asks for, as the declaration's format describes it. */
@@ -310,7 +310,7 @@ export function missingOptionsRefusal(
     {
       command: [
         `nextly plugins add ${pkg}`,
-        ...given.map(flag => `--option ${shellWord(flag)}`),
+        ...given.map(optionWords),
         ...run.missing.map(name => `--option ${name}=<value>`),
       ].join(" "),
       entry: entryText(registration, registration.localName, shown),

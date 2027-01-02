@@ -9,7 +9,7 @@
       "compiled": 5
     },
     "docs/ai/cache.mdx": {
-      "samples": 1,
+      "samples": 2,
       "compiled": 0
     },
     "docs/ai/index.mdx": {
@@ -77,8 +77,8 @@
       "compiled": 1
     },
     "docs/configuration/nextly-config.mdx": {
-      "samples": 28,
-      "compiled": 9
+      "samples": 31,
+      "compiled": 10
     },
     "docs/configuration/public-addresses.mdx": {
       "samples": 2,
@@ -105,8 +105,8 @@
       "compiled": 1
     },
     "docs/database/mysql.mdx": {
-      "samples": 8,
-      "compiled": 7
+      "samples": 9,
+      "compiled": 8
     },
     "docs/database/postgres.mdx": {
       "samples": 6,
@@ -205,8 +205,12 @@
       "compiled": 6
     },
     "docs/notices/index.mdx": {
-      "samples": 4,
-      "compiled": 4
+      "samples": 1,
+      "compiled": 1
+    },
+    "docs/notices/plugins.mdx": {
+      "samples": 3,
+      "compiled": 3
     },
     "docs/page-builder/code-and-admin-settings.mdx": {
       "samples": 1,
@@ -281,16 +285,16 @@
       "compiled": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "samples": 38,
-      "compiled": 21
+      "samples": 41,
+      "compiled": 22
     },
     "docs/plugins/ai-tasks.mdx": {
       "samples": 3,
       "compiled": 2
     },
     "docs/plugins/api-reference.mdx": {
-      "samples": 43,
-      "compiled": 9
+      "samples": 46,
+      "compiled": 11
     },
     "docs/plugins/auth.mdx": {
       "samples": 5,
@@ -329,12 +333,16 @@
       "compiled": 6
     },
     "docs/plugins/lifecycle.mdx": {
-      "samples": 7,
-      "compiled": 3
+      "samples": 8,
+      "compiled": 4
     },
-    "docs/plugins/mcp.mdx": {
+    "docs/plugins/mcp/allowed-hosts.mdx": {
       "samples": 1,
       "compiled": 1
+    },
+    "docs/plugins/mcp/index.mdx": {
+      "samples": 3,
+      "compiled": 3
     },
     "docs/plugins/permissions.mdx": {
       "samples": 5,
@@ -377,8 +385,8 @@
       "compiled": 5
     },
     "docs/plugins/testing.mdx": {
-      "samples": 4,
-      "compiled": 4
+      "samples": 5,
+      "compiled": 5
     },
     "docs/preview/index.mdx": {
       "samples": 5,
@@ -537,7 +545,9 @@
     },
     "docs/plugins/lifecycle.mdx": {
       "@04d54dd08057 error TS2304: Cannot find name 'a'.": 1,
-      "@04d54dd08057 error TS2304: Cannot find name 'b'.": 1
+      "@04d54dd08057 error TS2304: Cannot find name 'b'.": 1,
+      "reader-file @e67e1c8a66ca error TS2307: Cannot find module './routes' or its corresponding type declarations.": 1,
+      "reader-file @e67e1c8a66ca error TS2307: Cannot find module './migrations' or its corresponding type declarations.": 1
     },
     "packages/builder/README.md": {
       "@7785b09ed955 error TS2304: Cannot find name 'router'.": 1,
@@ -595,6 +605,21 @@
       "reader-file @2c50217ce558 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file @a18b0e423f6f error TS2307: Cannot find module './analytics' or its corresponding type declarations.": 1,
       "reader-file @755aefb7361e error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
+    },
+    "docs/plugins/api-reference.mdx": {
+      "context @3a13f7ce9667 error TS2304: Cannot find name 'ctx'.": 1,
+      "context @3a13f7ce9667 error TS1108: A 'return' statement can only be used within a function body.": 1,
+      "context @3a13f7ce9667 error TS2552: Cannot find name 'request'. Did you mean 'Request'?": 1,
+      "context @3a13f7ce9667 error TS18004: No value exists in scope for the shorthand property 'connectionId'. Either declare one or provide an initializer.": 2,
+      "context @3a13f7ce9667 error TS18004: No value exists in scope for the shorthand property 'clientId'. Either declare one or provide an initializer.": 3,
+      "context @3a13f7ce9667 error TS18004: No value exists in scope for the shorthand property 'redirectUri'. Either declare one or provide an initializer.": 2,
+      "context @3a13f7ce9667 error TS18004: No value exists in scope for the shorthand property 'codeChallenge'. Either declare one or provide an initializer.": 1,
+      "context @3a13f7ce9667 error TS2304: Cannot find name 'code'.": 1,
+      "context @3a13f7ce9667 error TS18004: No value exists in scope for the shorthand property 'codeVerifier'. Either declare one or provide an initializer.": 1,
+      "context @3a13f7ce9667 error TS2304: Cannot find name 'accessToken'.": 1,
+      "context @3a13f7ce9667 error TS2304: Cannot find name 'refreshToken'.": 1,
+      "context @3a13f7ce9667 error TS2552: Cannot find name 'token'. Did you mean 'tokens'?": 1,
+      "reader-file @8f57f23c7980 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
     },
     "docs/guides/routing-and-seo.mdx": {
       "implicit-any @08091c78a218 error TS7006: Parameter 'entry' implicitly has an 'any' type.": 1,
@@ -708,7 +733,7 @@
       "reader-file @fddb2a0b3a14 error TS2307: Cannot find module './jobs/send-digest' or its corresponding type declarations.": 1
     },
     "docs/notices/index.mdx": {
-      "reader-file @fad1e5e0c182 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file @6984fea3ebc4 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/page-builder/contributed-blocks.mdx": {
       "reader-file @1a1b4221555b error TS2307: Cannot find module './blocks' or its corresponding type declarations.": 1,
@@ -739,15 +764,16 @@
     "docs/plugins/ai-tasks.mdx": {
       "reader-file @0faa8a14fdad error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
-    "docs/plugins/api-reference.mdx": {
-      "reader-file @8f57f23c7980 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
-    },
     "docs/plugins/author-guide.mdx": {
       "reader-file @e0caaecaf2fd error TS2307: Cannot find module '../package.json' or its corresponding type declarations.": 1,
       "reader-file @31c1d4677b5d error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
     },
     "docs/plugins/declaration.mdx": {
       "reader-file @e105f98ea4fa error TS2307: Cannot find module './index' or its corresponding type declarations.": 1
+    },
+    "docs/plugins/mcp/index.mdx": {
+      "reader-file @63a893cc0fd4 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file @407f396022d4 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/proxy.mdx": {
       "reader-file @1f5a4781ae80 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
@@ -762,7 +788,9 @@
     "docs/plugins/testing.mdx": {
       "reader-file @37fb78ae0c97 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
       "reader-file @b7cbdfaa7455 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
-      "reader-file @f25cc0ac17b7 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
+      "reader-file @f25cc0ac17b7 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file @d1ef53c0060c error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file @d1ef53c0060c error TS2307: Cannot find module './race-helpers' or its corresponding type declarations.": 1
     },
     "docs/preview/index.mdx": {
       "reader-file @045ac98a0089 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1

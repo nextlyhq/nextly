@@ -397,6 +397,11 @@ describe.each(getConfiguredTestDialects())(
       );
       // No `status`: held as a working draft on the published page.
       const [held] = await save(t, ANA, PAGES, id, { title: "pending" }, at(5));
+      // Cleo works on the pages; whoever only reads them is told nothing of it.
+      await grantTo(t, CLEO.id, "update", [PAGES]);
+      expect(await team(as(BOSS))).toMatchObject([
+        { id: held!.id, pendingChanges: null },
+      ]);
 
       const pending = await team(as(CLEO));
       expect(pending.map(row => [row.id, row.userId])).toEqual([

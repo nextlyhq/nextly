@@ -21,6 +21,8 @@ The command line signs in only over `https`. A site running on this machine, for
 
 By default, `nextly login` opens the site's sign-in page in your browser. The page shows that a command line is asking to sign in as you, with its machine name, its system, roughly where it asked from, and when. Approve it, and your browser returns to the command line on this machine, which finishes signing in.
 
+Approve answers once the page has been in front of you for a moment, and Deny at once. A press on Approve that comes sooner sends nothing, and the page says to press it again.
+
 Roughly where it asked from is read only from the location headers of the host the site runs behind, which the host sets itself: Vercel's when the site runs on Vercel, and Cloudflare's when the site's configuration says it is behind Cloudflare (`security: { behindCloudflare: true }`). Anywhere else the page says the place is unknown, since a requester can set those headers to anything.
 
 The sign-in can only finish on the machine that started it. The browser is sent back to an address on this machine alone (`127.0.0.1`), and the code it carries is useless without a secret the command line kept to itself.
@@ -35,7 +37,7 @@ Where no browser can be opened, as on a server over SSH, or when you pass `--dev
 nextly login https://example.com --device
 ```
 
-Open the link on any device where you are signed in to the site's admin, check that the page shows the same code as your terminal, and approve. The code works once and lasts ten minutes, and entering codes is limited, so a wrong code entered many times is refused for a while.
+Open the link on any device where you are signed in to the site's admin. The page opens with the code filled in: check that it is the one your terminal shows and choose **Continue**. The page then shows what is asking, with the code again; approve it there, as above. The code works once and lasts ten minutes, and entering codes is limited, so a wrong code entered many times is refused for a while.
 
 Approve only a sign-in you started yourself. Anyone can send you a link to the sign-in page; approving someone else's request signs their command line in as you.
 

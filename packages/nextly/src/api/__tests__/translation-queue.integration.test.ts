@@ -675,6 +675,14 @@ describe("the translation queue, per field", () => {
       `DELETE FROM ${TRANSLATION_PROVENANCE_TABLE} WHERE scope_slug = 'pages' AND entry_id = '${legacyId}'`
     );
 
+    // Somebody who only reads the pages is named the one whose published
+    // source moved, by its record. A stamp also tells of work not published,
+    // so what only the stamp says is not told to them.
+    const reader = await queue("locale=de&state=outOfDate");
+    expect(reader.items.map(d => d.id)).toEqual([toldId]);
+
+    // The same caller, once they may edit the pages, is told of both.
+    await grantTo(t, "u1", "update", ["pages"]);
     const { items } = await queue("locale=de&state=outOfDate");
     expect(items.map(d => d.id).sort()).toEqual([legacyId, toldId].sort());
     const told = items.find(d => d.id === toldId);
@@ -1022,6 +1030,11 @@ describe("the translation queue, per field", () => {
     // the repeater out.
     await entry(id, "de", { title: "Anfang" });
 
+    // To somebody who only reads, what the stamp alone said is not told.
+    const reader = await queue("locale=de&state=outOfDate");
+    expect(reader.items.find(d => d.id === id)).toBeUndefined();
+
+    await grantTo(t, "u1", "update", ["guides"]);
     const { items } = await queue("locale=de&state=outOfDate");
     // The title is current now. The repeater was never looked at: each of its
     // texts is recorded as made from a source that moved, so it stays in the
@@ -1357,6 +1370,17 @@ describe("the translation queue, per field", () => {
     // no held draft can be read from it.
     provenance.absent = true;
 
+    // Somebody who only reads can write over nothing, and is not told that a
+    // change waits: the live German holds neither field, so both are missing.
+    const reader = await queue("locale=de&state=missing");
+    const seen = reader.items.find(d => d.collection === "articles");
+    expect(seen?.fields.map(f => [f.name, f.state])).toEqual([
+      ["title", "missing"],
+      ["summary", "missing"],
+    ]);
+    expect(JSON.stringify(reader)).not.toContain("Entwurf");
+
+    await grantTo(t, "u1", "update", ["articles"]);
     const { items } = await queue("locale=de&state=missing");
     // German holds a change that is not published, and its blank title may
     // stand in that draft. Offered as missing, a translator would write over
@@ -1389,6 +1413,16 @@ describe("the translation queue, per field", () => {
     await single("de", { smallPrint: "Solange der Vorrat reicht" });
     provenance.absent = true;
 
+    // To somebody who only reads, the small print is missing, and nothing says
+    // that a change to it waits.
+    const reader = await queue("locale=de&state=missing");
+    const seen = reader.items.find(d => d.collection === "notice");
+    expect(seen?.fields.map(f => [f.name, f.state])).toEqual([
+      ["smallPrint", "missing"],
+    ]);
+    expect(JSON.stringify(reader)).not.toContain("Solange");
+
+    await grantTo(t, "u1", "update", ["notice"]);
     const { items } = await queue("locale=de&state=missing");
     // Nothing in the Single is missing work.
     expect(items.find(d => d.collection === "notice")).toBeUndefined();

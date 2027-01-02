@@ -51,6 +51,7 @@ import { like, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import { loadedDialect } from "../../../database/dialect-tables";
+import { failureText } from "../../../errors/failure-text";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { AddressKind } from "../../../shared/address-rule";
 import { appDatabaseUrl } from "../../../shared/lib/database-url";
@@ -266,7 +267,7 @@ async function registryWritten(
     );
   } catch (error) {
     logger.warn(
-      `Whether the save of ${entry.record.kind} "${entry.record.slug}" recorded its registry row could not be read (${error instanceof Error ? error.message : String(error)}), so its record that it was in progress stays. ${clearByHand(entry.projectRoot, entry.record)}`
+      `Whether the save of ${entry.record.kind} "${entry.record.slug}" recorded its registry row could not be read (${failureText(error)}), so its record that it was in progress stays. ${clearByHand(entry.projectRoot, entry.record)}`
     );
     return false;
   }
@@ -855,7 +856,7 @@ async function clearRecords(
       await removeMarker(markerPath(projectRoot, record), record);
     } catch (error) {
       logger.warn(
-        `The save of ${record.kind} "${record.slug}" ended, but its record that it was in progress could not be cleared (${error instanceof Error ? error.message : String(error)}). ${clearByHand(projectRoot, record)}`
+        `The save of ${record.kind} "${record.slug}" ended, but its record that it was in progress could not be cleared (${failureText(error)}). ${clearByHand(projectRoot, record)}`
       );
     }
   }

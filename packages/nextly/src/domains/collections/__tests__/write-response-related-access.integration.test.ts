@@ -61,8 +61,9 @@ async function boot(): Promise<{
   });
 
   // The signed-in writer. A code rule only narrows the permission, so it holds
-  // read on authors, which the populated author row is judged by.
-  await userWhoMay(current, "writer-1", "read", ["authors"]);
+  // read on authors, which the populated author row is judged by, and on posts,
+  // whose entry a save answers it with only where it may read it.
+  await userWhoMay(current, "writer-1", "read", ["authors", "posts"]);
   const handler = current.getService<CollectionsHandler>("collectionsHandler");
   const author = await handler.createEntry(
     { collectionName: "authors", overrideAccess: true },
@@ -116,6 +117,31 @@ describe("collection write response — related-row field access (integration)",
     const author = (result.data as { author?: Record<string, unknown> }).author;
     expect(author).toMatchObject({ name: "Ada" });
     expect(author).not.toHaveProperty("suspended");
+  });
+
+  // The route let the update in, which says nothing of what the writer may read.
+  it("answers the id and the version alone to a writer who may not read the entry", async () => {
+    const { handler, authorId } = await boot();
+    if (current) await userWhoMay(current, "writer-2", "read", ["authors"]);
+    const created = await handler.createEntry(
+      { collectionName: "posts", overrideAccess: true },
+      { title: "Hello", author: authorId }
+    );
+    const { id } = created.data as { id: string };
+
+    const result = await handler.updateEntry(
+      {
+        collectionName: "posts",
+        entryId: id,
+        user: { id: "writer-2" },
+        routeAuthorized: true,
+        depth: 1,
+      },
+      { title: "Hello again", _overwrite: true }
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({ id, _rev: expect.any(String) });
   });
 
   // The mirror, and the reason the cases above are not enough on their own:

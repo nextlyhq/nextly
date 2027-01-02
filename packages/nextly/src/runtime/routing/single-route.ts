@@ -55,6 +55,7 @@ import { isMissOrDenied } from "./miss-or-denied";
 import { answerNotFound } from "./not-found";
 import {
   confirmedLanguage,
+  draftLanguage,
   requestLanguage,
   type RequestLanguage,
 } from "./request-language";
@@ -96,10 +97,16 @@ export type NextlySingleReader = Pick<Nextly, "findSingle">;
  * Mirrors `DraftGrant` on the collection route, which carries the same identity
  * beside the entry id it has to name.
  */
-export type SingleDraftGrant = boolean | { readAs: UserContext };
+export type SingleDraftGrant =
+  | boolean
+  | {
+      readAs: UserContext;
+      /** The language the grant was decided in, which the draft is read in. */
+      locale?: string;
+    };
 
 /** A normalized draft decision: `null` refuses, an object grants. */
-type SingleDraftGrantResult = { readAs?: UserContext } | null;
+type SingleDraftGrantResult = { readAs?: UserContext; locale?: string } | null;
 
 /**
  * Read an app-supplied draft decision as RUNTIME INPUT.
@@ -118,7 +125,9 @@ type SingleDraftGrantResult = { readAs?: UserContext } | null;
  * own — every branch here exists for a value the type says cannot arrive.
  */
 export function normalizeSingleDraftGrant(
-  grant: unknown
+  grant: unknown,
+  /** The language the route draws, or undefined where it names none. */
+  routed?: string
 ): SingleDraftGrantResult {
   if (grant === false || grant === undefined || grant === null) return null;
   // The empty grant is reserved for a LITERAL `true`, and that reservation is
@@ -145,7 +154,9 @@ export function normalizeSingleDraftGrant(
   ) {
     return null;
   }
-  return { readAs: readAs as UserContext };
+  // One decided in another language than the one drawn grants nothing.
+  const language = draftLanguage(grant, routed);
+  return language && { readAs: readAs as UserContext, ...language };
 }
 
 export interface SingleDraftRequest {
@@ -563,7 +574,10 @@ function buildSingleRoute<TNode>(
     const decision = config.draft;
     if (decision === undefined || decision === false) return null;
     if (decision === true) return {};
-    return normalizeSingleDraftGrant(await decision({ ...context }));
+    return normalizeSingleDraftGrant(
+      await decision({ ...context }),
+      context.locale
+    );
   }
 
   /**
@@ -583,8 +597,16 @@ function buildSingleRoute<TNode>(
   // above: one is the bound, the other is that bound's identity.
   const trustedKey = [...trustedSet].sort().join(",");
 
+  /** Whose field rules a granted draft is read by, where the grant names one. */
+  function judgedAs(grant: SingleDraftGrantResult) {
+    return grant?.readAs === undefined
+      ? {}
+      : { enforceFieldAccess: true, fieldAccessUser: grant.readAs };
+  }
+
   function readArgs(grant: SingleDraftGrantResult, context: SingleContext) {
     const draft = grant !== null;
+    const locale = grant?.locale ?? context.locale;
     return {
       slug: config.slug,
       // The bound travels WITH the widening. Passed on every read rather than
@@ -615,10 +637,8 @@ function buildSingleRoute<TNode>(
       // and not the caller: every hook goes on seeing the anonymous visitor who
       // is actually asking, and a hook-invented value need not be a declared
       // field, so redaction could not take it back.
-      ...(grant?.readAs === undefined
-        ? {}
-        : { enforceFieldAccess: true, fieldAccessUser: grant.readAs }),
-      ...(context.locale === undefined ? {} : { locale: context.locale }),
+      ...judgedAs(grant),
+      ...(locale === undefined ? {} : { locale }),
       ...(config.depth === undefined ? {} : { depth: config.depth }),
       ...(config.user === undefined ? {} : { user: config.user }),
     };
@@ -678,11 +698,14 @@ function buildSingleRoute<TNode>(
       // cache and the other is served its populated restricted rows, having
       // never run its own bound at all. A cache key has to name every input the
       // cached value depends on, and this is now one of them.
+      //
+      // So is the depth, which decides whether a link is an id or its entry.
       keyParts: [
         "nextly-single",
         config.slug,
         context.locale ?? "",
         trustedKey,
+        String(config.depth ?? ""),
       ],
       revalidate: cacheSeconds,
     });

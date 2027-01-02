@@ -37,7 +37,7 @@
  *
  * @module tests/dashboard-layout-shift.spec
  */
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "./support/test";
 import { gotoAdmin } from "./support/admin";
@@ -237,14 +237,27 @@ async function waitForSettled(page: Page): Promise<void> {
   await expect(shellPending).toHaveCount(0);
 }
 
-/** Follows the link at `href` the way the app does, without it counting as a reader's input. */
+/** Opens the phone's menu drawer, as a reader does. */
+async function openDrawer(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Open the navigation menu" }).click();
+  return page.getByRole("dialog", { name: "Navigation menu" });
+}
+
 /**
- * Follow the first VISIBLE link to `href` with a real click, as a reader would.
- * On a phone the rail's own links sit in the closed drawer, so the first match
- * in document order can be one no reader could press.
+ * To the dashboard the way a reader goes: the menu's Dashboard link, a real
+ * click. On a phone the menu is in the drawer, which opens on the page's own
+ * section, so the reader goes back to the menu first; it closes once the link
+ * is followed.
  */
-async function clickLink(page: Page, href: string): Promise<void> {
-  await page.locator(`a[href="${href}"]:visible`).first().click();
+async function openTheDashboardFromTheMenu(
+  page: Page,
+  wide: boolean
+): Promise<void> {
+  const menu = wide ? page.getByRole("navigation") : await openDrawer(page);
+  if (!wide)
+    await menu.getByRole("button", { name: "Back to the menu" }).click();
+  await menu.getByRole("link", { name: "Dashboard", exact: true }).click();
+  if (!wide) await expect(menu).toBeHidden();
 }
 
 /**
@@ -268,8 +281,7 @@ async function openPostsFromTheContentMenu(
       .click();
     return;
   }
-  await page.getByRole("button", { name: "Open the navigation menu" }).click();
-  const drawer = page.getByRole("dialog", { name: "Navigation menu" });
+  const drawer = await openDrawer(page);
   await drawer.getByRole("button", { name: "Content" }).click();
   await drawer
     .getByTestId("sub-sidebar")
@@ -293,6 +305,7 @@ async function contentLink(page: Page): Promise<string> {
   });
 }
 
+/** Follows the link at `href` the way the app does, without it counting as a reader's input. */
 async function followLink(page: Page, href: string): Promise<void> {
   await page.evaluate(target => {
     const link = document.querySelector<HTMLAnchorElement>(
@@ -438,7 +451,7 @@ for (const size of WIDTHS) {
     await page.waitForTimeout(1_000);
     const open = await mainColumnBox(page);
 
-    await clickLink(page, "/admin");
+    await openTheDashboardFromTheMenu(page, wide);
     await page.waitForURL(/\/admin\/?$/);
     await waitForSettled(page);
     const after = await mainColumnBox(page);

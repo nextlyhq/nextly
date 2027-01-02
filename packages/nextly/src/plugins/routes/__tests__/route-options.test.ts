@@ -428,6 +428,12 @@ describe("rateLimitKey", () => {
     // above while limiting routes that never opted in.
     expect(rateLimitKey(route(), "acme-auth", "1.2.3.4")).toBeNull();
   });
+
+  it("keeps no bucket for a route whose handler counts its callers", () => {
+    expect(
+      rateLimitKey(route({ rateLimit: "handler" }), "acme", "1.2.3.4")
+    ).toBeNull();
+  });
 });
 
 describe("validateRouteOptions: the rate-limit mode", () => {
@@ -442,14 +448,30 @@ describe("validateRouteOptions: the rate-limit mode", () => {
     expect(problem).toContain("authn");
   });
 
-  it.each(["auth", "general"] as const)("accepts %s", mode => {
-    // The control: both declared modes stay declarable.
+  it.each(["auth", "general", "handler"] as const)("accepts %s", mode => {
+    // The control: every declared mode stays declarable.
     expect(validateRouteOptions(route({ rateLimit: mode }))).toBeNull();
   });
 
   it("accepts a route that declares no mode", () => {
     expect(validateRouteOptions(route())).toBeNull();
   });
+
+  it.each([
+    ["public", { public: true }],
+    ["principal", { principal: { kind: "acme:customer" } }],
+  ] as const)(
+    "refuses a handler that counts its callers on a %s route",
+    (option, over) => {
+      // It takes a signed-in session out of the REST limit, and neither route
+      // tells its handler which staff session that was.
+      const problem = validateRouteOptions(
+        route({ rateLimit: "handler", ...over } as Partial<PluginRoute>)
+      );
+      expect(problem).toContain('rateLimit: "handler"');
+      expect(problem).toContain(option);
+    }
+  );
 });
 
 describe("rateLimitKey: reads and writes spend separate counters", () => {
@@ -699,6 +721,14 @@ describe("rateLimitProxyWarning", () => {
 
   it("leaves auth routes out: they are counted per identity, not shared", () => {
     expect(rateLimitProxyWarning([auth], false)).toBeNull();
+  });
+
+  it("leaves out a route whose handler counts its callers: no address is read for it", () => {
+    const handler = {
+      fullPath: "/plugins/acme/door",
+      route: route({ rateLimit: "handler" }),
+    };
+    expect(rateLimitProxyWarning([handler], false)).toBeNull();
   });
 
   it("says nothing when the proxy is trusted", () => {

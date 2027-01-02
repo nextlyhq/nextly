@@ -102,11 +102,25 @@ async function envFileNames(cwd: string): Promise<string[]> {
 }
 
 /**
+ * What an installer started by `npm exec --package=<spec>` or `npm exec -c`
+ * was itself to install or call, as npm hands it on in the environment (in
+ * lower case). The project's own `npx --no nextly …` reads them as its own: a
+ * package it must install, which `--no` refuses, or a command to run in place
+ * of `nextly`, which npm refuses beside one. They describe how the installer
+ * was started, not the project's command.
+ */
+const NPM_EXEC_START = new Set(["npm_config_package", "npm_config_call"]);
+
+/**
  * The environment the project's own CLI runs in: this process's, without the
- * database variables and without anything the project's `.env` sets. The CLI
- * lets the process environment win over `.env`, so a `DATABASE_URL` left in
- * the shell would otherwise send the plugin's tables to another database
- * than the one the installer checked and wrote.
+ * database variables, without anything the project's `.env` sets, and without
+ * the installer's own `npm exec` start (`NPM_EXEC_START`). The CLI lets the
+ * process environment win over `.env`, so a `DATABASE_URL` left in the shell
+ * would otherwise send the plugin's tables to another database than the one
+ * the installer checked and wrote. npm reads its settings from the environment
+ * whatever their letter case, and Windows names them in any, so the start's
+ * names go in any case. Every other npm setting (registry, proxy, cache, auth)
+ * stays, so the project's CLI reaches what the installer reached.
  */
 export async function projectEnvironment(
   cwd: string,
@@ -114,6 +128,8 @@ export async function projectEnvironment(
 ): Promise<NodeJS.ProcessEnv> {
   const owned = new Set([...DATABASE_VARIABLES, ...(await envFileNames(cwd))]);
   return Object.fromEntries(
-    Object.entries(inherited).filter(([name]) => !owned.has(name))
+    Object.entries(inherited).filter(
+      ([name]) => !owned.has(name) && !NPM_EXEC_START.has(name.toLowerCase())
+    )
   );
 }

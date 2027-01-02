@@ -12,6 +12,7 @@ import { NextlyError } from "../errors/nextly-error";
 vi.mock("./route-auth", () => ({
   requireRouteCollectionAccess: vi.fn(),
   requireRouteAnyPermission: vi.fn(),
+  requireRouteAuthentication: vi.fn(),
 }));
 
 const {

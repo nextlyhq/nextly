@@ -11,15 +11,18 @@ Nextly reads a plugin's name in one of three ways:
 
 - a short name for one of Nextly's own plugins, looked up only in the catalogue that ships with each release: `seo`, `forms`, `page-builder`, `mcp`, `ai`;
 - a package name: scoped (`@acme/nextly-seo`) or starting with `nextly-plugin-` (`nextly-plugin-sitemap`);
-- a folder, git or web address, or a packed `.tgz` file, used as given.
+- a folder, by its path, which is what is installed. A git or web address, or a packed `.tgz` file, is added once it is installed: install it with your package manager, then add the plugin by its name with `--skip-install`.
 
 Either name may have a version, a range or a tag after `@` (`seo@1.2.0`, `@acme/nextly-seo@latest`). Anything else is refused rather than passed on, because npm would still read some of these as a package on the registry: an alias such as `seo@npm:other`, or a word with characters a package name can't hold. Nothing is changed.
 
+A folder is refused too where its path holds what package managers read in a way of their own: `~` at its start, `#`, `?`, `%`, a backslash in a name, or a space at a name's end.
+
 ## Fix
 
-- Give the plugin's short name, its package name, or its folder, git or web address.
-- To install from a git or web address, give the address alone (`github:acme/nextly-seo`), not after a name.
+- Give the plugin's short name, its package name, or its folder.
+- For a git or web address, or a packed `.tgz` file, install it with your package manager, then run `nextly plugins add <name> --skip-install` with the name from its package.json.
 - An `npm:` alias isn't read. Give the package's own name instead.
+- Rename a folder whose path is refused.
 
 ## Example
 

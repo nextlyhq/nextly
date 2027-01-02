@@ -34,6 +34,7 @@ import type {
 } from "@nextlyhq/adapter-drizzle/types";
 import { eq } from "drizzle-orm";
 
+import { failureText } from "../../errors/failure-text";
 import { redactCredentialsInText } from "../../observability/mask-emails";
 import {
   PLUGIN_EVENT_DELIVERIES_TABLE,
@@ -182,7 +183,7 @@ async function lockEvent(
  * leased and its attempt uncounted; each is replaced instead.
  */
 function failureOf(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = failureText(error);
   const bounded = redactCredentialsInText(message)
     .replaceAll("\u0000", "\uFFFD")
     .slice(0, MAX_ERROR_LENGTH);

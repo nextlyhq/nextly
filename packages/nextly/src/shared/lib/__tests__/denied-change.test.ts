@@ -19,6 +19,8 @@ import {
 import { NextlyError } from "../../../errors";
 import {
   declaredFieldNames,
+  EVERY_FIELD,
+  fieldsHiddenFrom,
   keepDeniedAtStored,
   namedApart,
   keepPendingWhereDenied,
@@ -26,6 +28,7 @@ import {
   resolvePromotedDocument,
   storedProvenance,
   type ShapeDefinitions,
+  withPathsMoved,
 } from "../denied-change";
 import { idForKind } from "../id-for-kind";
 
@@ -2757,10 +2760,145 @@ describe("one instance, stored in one shape and sent in the other", () => {
   });
 });
 
+describe("fieldsHiddenFrom", () => {
+  type Doc = Record<string, unknown>;
+  const judged = (
+    applyRules: (document: Doc) => void,
+    documents: Record<"stored" | "live" | "sent", Doc>
+  ) =>
+    fieldsHiddenFrom(
+      {
+        stored: documents.stored,
+        openStored: document => document,
+        applyRules: document => Promise.resolve(applyRules(document)),
+      },
+      documents
+    );
+  /** `group.secret`, hidden unless the field beside it says it is shown. */
+  const unlessShown = (document: Doc) => {
+    const group = document.group as Doc | null | undefined;
+    if (group && group.shown !== true) delete group.secret;
+  };
+  const seen = { group: { shown: true, secret: "a" } };
+  const unseen = { group: { shown: false, secret: "b" } };
+
+  it.each(["stored", "live", "sent"] as const)(
+    "names a field the rules take out of one of the documents alone: %s",
+    async which => {
+      const all = { stored: seen, live: seen, sent: seen };
+
+      expect(await judged(unlessShown, all)).toEqual(new Set());
+      expect(await judged(unlessShown, { ...all, [which]: unseen })).toEqual(
+        new Set(["group.secret"])
+      );
+    }
+  );
+
+  it("asks of a value that only the live document, or only the save, holds", async () => {
+    const none = { group: null };
+    const partly = { group: { shown: false } };
+
+    expect(
+      await judged(unlessShown, { stored: none, live: unseen, sent: {} })
+    ).toEqual(new Set(["group.secret"]));
+    expect(
+      await judged(unlessShown, {
+        stored: none,
+        live: partly,
+        sent: { group: { secret: "c" } },
+      })
+    ).toEqual(new Set(["group.secret"]));
+  });
+
+  it("names a list whole where the rules take rows out of it", async () => {
+    const dropRows = (document: Doc) => {
+      document.rows = (document.rows as { mine?: boolean }[]).filter(
+        row => row.mine
+      );
+    };
+    const at = (rows: Doc[]) => ({
+      stored: { rows },
+      live: { rows },
+      sent: {},
+    });
+    const mine = { mine: true, note: "a" };
+
+    expect(await judged(dropRows, at([mine, { note: "b" }]))).toEqual(
+      new Set(["rows"])
+    );
+    expect(await judged(dropRows, at([mine]))).toEqual(new Set());
+  });
+});
+
+describe("withPathsMoved", () => {
+  it("tells one field group from another, by whichever name each side has its type", () => {
+    const hidden = new Set<string>();
+    const typed = (key: string, type: string) => ({
+      box: { [key]: type, a: 1 },
+    });
+    const from = typed("_componentType", "hero");
+
+    expect(
+      withPathsMoved(hidden, ["box"], {
+        from,
+        to: typed("_fieldGroupType", "quote"),
+      })
+    ).toEqual(new Set(["box"]));
+    expect(
+      withPathsMoved(hidden, ["box"], {
+        from,
+        to: typed("_fieldGroupType", "hero"),
+      })
+    ).toBe(hidden);
+  });
+
+  const paths = ["box.a", "box.b"];
+  const from = { box: { a: 1, b: 2 } };
+
+  it("adds a path whose value stands otherwise than it was judged", () => {
+    const hidden = new Set(["title"]);
+
+    expect(
+      withPathsMoved(hidden, paths, { from, to: { box: { a: 1, b: 3 } } })
+    ).toEqual(new Set(["title", "box.b"]));
+    expect(withPathsMoved(hidden, paths, { from, to: from })).toBe(hidden);
+    expect(withPathsMoved(EVERY_FIELD, paths, { from, to: {} })).toBe(
+      EVERY_FIELD
+    );
+  });
+
+  it("takes an instance named by its type on one side alone for the same one", () => {
+    const hidden = new Set<string>();
+    const at = (card: Record<string, unknown>) => ({
+      box: { rows: [{ card }] },
+    });
+    const plain = at({ note: "a" });
+    const marked = at({ _componentType: "card", note: "a" });
+
+    for (const [one, other] of [
+      [plain, marked],
+      [marked, plain],
+    ] as const) {
+      expect(withPathsMoved(hidden, ["box"], { from: one, to: other })).toBe(
+        hidden
+      );
+    }
+    expect(
+      withPathsMoved(hidden, ["box"], {
+        from: marked,
+        to: at({ _componentType: "other", note: "a" }),
+      })
+    ).toEqual(new Set(["box"]));
+  });
+});
+
 describe("keepPendingWhereDenied", () => {
   const live = { note: "live-note", runbook: "live-runbook" };
   const pending = { ops: { note: "live-note", runbook: "author-runbook" } };
-  const run = (sentRunbook: string | undefined) => {
+  const run = (
+    sentRunbook: string | undefined,
+    hidden: ReadonlySet<string> = new Set()
+  ) => {
     const sent: Record<string, unknown> = {
       ops:
         sentRunbook === undefined
@@ -2777,6 +2915,7 @@ describe("keepPendingWhereDenied", () => {
         paths: new Set(["ops.runbook"]),
         values: new Map([["ops.runbook", live.runbook]]),
         sent,
+        hidden,
       },
     });
     return document;
@@ -2809,6 +2948,44 @@ describe("keepPendingWhereDenied", () => {
     ]);
   });
 
+  it.each([
+    ["the field is", new Set(["ops.runbook"])],
+    ["its group is", new Set(["ops"])],
+    ["every field is", EVERY_FIELD],
+  ])(
+    "keeps the pending value where %s among the fields its writer doesn't read",
+    (_name, hidden) => {
+      for (const sentRunbook of ["author-runbook", "editor-runbook"]) {
+        expect(run(sentRunbook, hidden)).toEqual({
+          ops: { note: "editor-note", runbook: "author-runbook" },
+        });
+      }
+    }
+  );
+
+  it("compares a group kept whole by what its writer may see of it", () => {
+    const save = (note: string, secret: string) => {
+      const document = { ops: { note: "live", secret: "live" } };
+      keepPendingWhereDenied({
+        slug: "posts",
+        document,
+        pending: { ops: { note: "pending", secret: "pending" } },
+        kept: {
+          paths: new Set(["ops"]),
+          values: new Map([["ops", { note: "live", secret: "live" }]]),
+          sent: { ops: { note, secret } },
+          hidden: new Set(["ops.secret"]),
+        },
+      });
+      return document;
+    };
+    const pending = { ops: { note: "pending", secret: "pending" } };
+
+    expect(save("pending", "pending")).toEqual(pending);
+    expect(save("pending", "other")).toEqual(pending);
+    expect(() => save("changed", "pending")).toThrow();
+  });
+
   it("leaves a path inside a list, and one the pending change does not hold, at the live value", () => {
     const document = {
       rows: [{ secret: "live" }],
@@ -2825,6 +3002,7 @@ describe("keepPendingWhereDenied", () => {
           ["ops.runbook", "live-runbook"],
         ]),
         sent: {},
+        hidden: new Set(),
       },
     });
     expect(document).toEqual({

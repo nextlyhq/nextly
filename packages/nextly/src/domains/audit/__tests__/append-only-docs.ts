@@ -142,14 +142,16 @@ export function triggerHeldColumns(
 }
 
 /**
- * The database's own delete window for `table` in an optional block, in
- * days: the PostgreSQL delete policy's interval, or the MySQL delete
- * trigger's. Exactly one, or the page changed shape and the reader refuses.
+ * The database's own delete windows for `table` in an optional block, in
+ * days and in the order the statement names them: the PostgreSQL delete
+ * policy's intervals, or the MySQL delete trigger's. The log's own comes
+ * first, then, on the activity log, agents' reads'. Exactly one statement, or
+ * the page changed shape and the reader refuses.
  */
-export function deleteWindowDays(
+export function deleteWindowsDays(
   table: string,
   block: "PostgreSQL, optional" | "MySQL, optional"
-): number {
+): number[] {
   const statements = statementsOf(appendOnlySql(block)).filter(statement =>
     block === "PostgreSQL, optional"
       ? new RegExp(`FOR\\s+DELETE\\b`, "i").test(statement) &&
@@ -159,10 +161,10 @@ export function deleteWindowDays(
   const days = statements.flatMap(statement => [
     ...statement.matchAll(/INTERVAL\s+'?(\d+)\s*DAYS?'?/gi),
   ]);
-  if (statements.length !== 1 || days.length !== 1) {
+  if (statements.length !== 1) {
     throw new Error(
-      `expected one delete window for ${table} in "${block}", found ${days.length} in ${statements.length} statements`
+      `expected one delete rule for ${table} in "${block}", found ${statements.length}`
     );
   }
-  return Number(days[0][1]);
+  return days.map(match => Number(match[1]));
 }

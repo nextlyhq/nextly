@@ -28,13 +28,15 @@ import { randomUUID } from "node:crypto";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
 import { Pool } from "pg";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import {
   grantTo,
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
+import { noteStoredClosedMark } from "../../../auth/access/closed-to-super-admin";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   defineCollection,
@@ -78,6 +80,7 @@ import {
   type ReviewStatesDb,
 } from "../../workflows/review-state-repository";
 import { captureDeletedWith } from "../capture-deleted-with";
+import { writeStoredClosedMark } from "../../meta/closed-to-super-admin-marks";
 import { keepRow } from "../kept-values";
 import { ReleasesRepository } from "../../releases/releases-repository";
 
@@ -503,7 +506,7 @@ describe.each(getConfiguredTestDialects())(
             captureContext(t, tx)
           );
           return members;
-        });
+        }, keptSnapshot(dialect));
         await firstRead.reached;
         // Linked from another request, committed after that snapshot.
         const late = await make(t, BOOKS, { title: "Late", writtenBy: author });
@@ -1890,6 +1893,59 @@ describe.each(getConfiguredTestDialects())(
       expect(trusted).toMatchObject({ deletedWith: 1 });
       expect(trusted).not.toHaveProperty("deletedWithMore");
     });
+
+    it.each(["restore", "empty"] as const)(
+      "refuses a super-admin the %s of a group holding an entry of a collection closed to them, as its delete is",
+      async action => {
+        const t = await boot(dialect);
+        const { author, book } = await authorWithBook(t);
+        const ada = await superAdminUser(t, "trashgrp-closed-to");
+        const asAda = { user: { id: ada }, overrideAccess: false };
+        const mark = async (closed: boolean) => {
+          await writeStoredClosedMark(
+            t.getService("metaService"),
+            undefined,
+            BOOKS,
+            closed
+          );
+          noteStoredClosedMark(BOOKS, closed);
+        };
+        onTestFinished(() => noteStoredClosedMark(BOOKS, false));
+        const act = (describe: boolean) =>
+          action === "restore"
+            ? t.nextly.trash.restore({ id: author, ...asAda, describe })
+            : t.nextly.trash.empty({ ...asAda, describe });
+        const refusalOf = (acting: Promise<unknown>) =>
+          acting.then(() => undefined, publicRefusalOf);
+
+        await mark(true);
+        const undeleted = await refusalOf(
+          t.nextly.delete({ collection: AUTHORS, id: author, ...asAda })
+        );
+        await t.nextly.delete({ collection: AUTHORS, id: author });
+        const described = await refusalOf(act(true));
+        const refused = await refusalOf(act(false));
+
+        for (const refusal of [undeleted, described, refused]) {
+          expect(refusal).toMatchObject({ code: "FORBIDDEN" });
+          expect(JSON.stringify(refusal)).not.toMatch(
+            new RegExp(`${BOOKS}|Notes`)
+          );
+        }
+        expect(
+          (await t.nextly.trash.list({})).items.map(item => item.itemId)
+        ).toEqual([author]);
+        expect(await read(t, BOOKS, book)).toBeUndefined();
+
+        // The same person does it once the collection is open again.
+        await mark(false);
+        await act(false);
+        expect((await t.nextly.trash.list({})).items).toEqual([]);
+        expect((await read(t, BOOKS, book)) !== undefined).toBe(
+          action === "restore"
+        );
+      }
+    );
 
     it("refuses the group's restore, naming no collection, where the restore permission of another collection in it is one the trash did not make", async () => {
       const t = await boot(dialect);

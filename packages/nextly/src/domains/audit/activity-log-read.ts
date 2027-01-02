@@ -109,6 +109,7 @@ import { publishedPluginAuditKindReadings } from "./plugin-audit-kinds";
 import { principalMark } from "./principal-mark";
 import {
   activeAuditRetention,
+  agentReadsMaxAgeMs,
   type ResolvedAuditRetentionConfig,
 } from "./retention-config";
 import { SECURITY_KINDS } from "./security-kinds";
@@ -1436,9 +1437,8 @@ export interface ActivityLogRetention {
   /** Sign-ins and security (`audit_log`). */
   securityMaxAgeMs: number | false;
   /**
-   * Agents' reads. They are content activity rows, pruned with the rest of
-   * `activity_log`, so this is the window that applies to them now, not a
-   * window of their own: none prunes them apart yet.
+   * Agents' reads: rows of `activity_log` with a window of their own, never
+   * longer than the log's (`agentReadsMaxAgeMs`).
    */
   agentReadsMaxAgeMs: number | false;
 }
@@ -1451,11 +1451,10 @@ function retentionOf(
   built: ResolvedAuditRetentionConfig | undefined
 ): ActivityLogRetention {
   const policy = activeAuditRetention(built);
-  const activityMaxAgeMs = policy?.activityMaxAgeMs ?? false;
   return {
-    activityMaxAgeMs,
+    activityMaxAgeMs: policy?.activityMaxAgeMs ?? false,
     securityMaxAgeMs: policy?.authMaxAgeMs ?? false,
-    agentReadsMaxAgeMs: activityMaxAgeMs,
+    agentReadsMaxAgeMs: policy ? agentReadsMaxAgeMs(policy) : false,
   };
 }
 

@@ -14,6 +14,11 @@
  * @module errors/describe-error
  */
 
+import {
+  jsonWithoutQueryValues,
+  messageWithoutQueryValues,
+  withoutQueryValues,
+} from "./failure-text";
 import { NextlyError } from "./nextly-error";
 
 /**
@@ -44,7 +49,7 @@ function stringifyUnknown(value: unknown): string {
   try {
     // JSON.stringify returns undefined for functions and symbols; fall through
     // to the type tag rather than stringifying an object into "[object Object]".
-    const json = JSON.stringify(value);
+    const json = jsonWithoutQueryValues(value);
     if (json !== undefined) return json;
   } catch {
     // Circular or otherwise unserialisable: the type tag still beats nothing.
@@ -68,7 +73,9 @@ function collectCauses(
 ): void {
   if (cause === undefined || cause === null || depth >= MAX_CAUSE_DEPTH) return;
   const message =
-    cause instanceof Error ? cause.message : stringifyUnknown(cause);
+    cause instanceof Error
+      ? messageWithoutQueryValues(cause)
+      : withoutQueryValues(stringifyUnknown(cause));
   if (message && !seen.has(message)) {
     seen.add(message);
     parts.push(`cause: ${message}`);
@@ -134,7 +141,7 @@ export function describeError(
     const ctx = options.context === false ? undefined : error.logContext;
     if (ctx && Object.keys(ctx).length > 0) {
       try {
-        parts.push(`context: ${JSON.stringify(ctx)}`);
+        parts.push(`context: ${jsonWithoutQueryValues(ctx)}`);
       } catch {
         // Drop unprintable context rather than mask the rest of the line.
       }
@@ -143,8 +150,9 @@ export function describeError(
   }
 
   if (error instanceof Error) {
-    const parts: string[] = [error.message];
-    collectCauses(error.cause, parts, 0, new Set([error.message]));
+    const message = messageWithoutQueryValues(error);
+    const parts: string[] = [message];
+    collectCauses(error.cause, parts, 0, new Set([message]));
     return parts.join(" | ");
   }
 

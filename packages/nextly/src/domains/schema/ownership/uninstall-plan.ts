@@ -61,6 +61,11 @@ export interface UninstallInput {
    * their DOWN cannot be read.
    */
   unshipped?: readonly string[];
+  /**
+   * The `nextly.config.ts` line that turns on the optional part of the plugin
+   * that ships them, where they are missing only because that part is off.
+   */
+  unshippedUntil?: string;
   keepData: boolean;
 }
 
@@ -189,7 +194,10 @@ function assertEveryAppliedModuleShipped(input: UninstallInput): void {
   if (unshipped.length === 0) return;
   throw new NextlyError({
     code: "PLUGIN_UNINSTALL_IRREVERSIBLE",
-    publicMessage: `"${input.pluginName}" has applied migrations its configured version no longer ships (${unshipped.join(", ")}), so they cannot be undone. Configure the version that shipped them and uninstall again, or use --keep-data to leave its tables in place.`,
+    publicMessage:
+      input.unshippedUntil === undefined
+        ? `"${input.pluginName}" has applied migrations its configured version no longer ships (${unshipped.join(", ")}), so they cannot be undone. Configure the version that shipped them and uninstall again, or use --keep-data to leave its tables in place.`
+        : `"${input.pluginName}" has applied migrations of a part that is off in this configuration (${unshipped.join(", ")}), so they cannot be undone. Add this line to nextly.config.ts and uninstall again: ${input.unshippedUntil}. Or use --keep-data to leave its tables in place.`,
     logContext: {
       plugin: input.pluginName,
       reason: "module-not-shipped",

@@ -27,6 +27,7 @@
  * @module services/dashboard/continue-widget-source
  */
 
+import { toldOfUnpublishedWork } from "../../auth/access/told-of-unpublished-work";
 import { container } from "../../di/container";
 import type { NextlyServiceConfig } from "../../di/register";
 import { activeAuditRetention } from "../../domains/audit/retention-config";
@@ -445,15 +446,18 @@ function byDocumentScope(rows: readonly ContinueRow[]): ContinueRow[][] {
 
 /**
  * Whether each row of `group` holds changes not yet published, in the
- * language it was saved in, from one read; nothing when the read fails.
+ * language it was saved in, from one read; nothing when the read fails, or for
+ * a reader not told of unpublished work there.
  */
 async function pendingOf(
+  caller: ReadCaller,
   pending: VersionsService,
   group: readonly ContinueRow[]
 ): Promise<[ContinueRow, boolean][]> {
   const [first] = group;
   if (first === undefined) return [];
   try {
+    if (!(await toldOfUnpublishedWork(first.collection, caller))) return [];
     const locales = await pending.pendingChangeLocales(
       first.subjectKind,
       first.collection,
@@ -471,11 +475,13 @@ async function pendingOf(
 
 /**
  * Each row with whether its document holds changes not yet published: one
- * read per collection or Single, all at once. A read that fails leaves its
- * rows saying nothing (`null`), never "no changes"; a pinned Single, which
+ * read per collection or Single, all at once. A read that fails, or that the
+ * reader is not told of, leaves its rows saying nothing (`null`), never "no
+ * changes"; a pinned Single, which
  * names no document id, says nothing either.
  */
 async function withPendingChanges(
+  caller: ReadCaller,
   rows: readonly ContinueRow[]
 ): Promise<ContinueRow[]> {
   const pending = versions();
@@ -483,7 +489,7 @@ async function withPendingChanges(
   const answers = new Map(
     (
       await Promise.all(
-        byDocumentScope(rows).map(group => pendingOf(pending, group))
+        byDocumentScope(rows).map(group => pendingOf(caller, pending, group))
       )
     ).flat()
   );
@@ -503,6 +509,7 @@ async function resolveContinue(
   const limit = effectiveWidgetLimit(query.limit);
   const person = personOf(caller);
   const rows = await withPendingChanges(
+    caller,
     tab === "team"
       ? await teamRows(caller, person, limit)
       : await mineRows(caller, person, limit)

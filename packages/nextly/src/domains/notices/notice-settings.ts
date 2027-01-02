@@ -62,8 +62,6 @@ interface StoredChoice {
 
 /**
  * One row of a person's notification settings, as the section shows it.
- *
- * @experimental
  */
 export interface NoticeSetting {
   /** The kind's key. */
@@ -97,16 +95,12 @@ export interface NoticeSetting {
   /**
    * The plugin the kind comes from, which the section lists it under, or
    * `null` for one of core's.
-   *
-   * @experimental
    */
   source: NoticeSource | null;
 }
 
 /**
  * A change to one kind's switches: either or both.
- *
- * @experimental
  */
 export type NoticeSettingChange = Partial<NoticeChoice>;
 

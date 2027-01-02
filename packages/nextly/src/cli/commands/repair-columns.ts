@@ -57,6 +57,7 @@ import type {
 import { describeKey } from "../../domains/schema/repair-columns/report";
 import type { RepairColumnsDocument } from "../../domains/schema/repair-columns/report-json";
 import type { TableWaits } from "../../domains/schema/repair-columns/table-wait";
+import { storableErrorOf } from "../../errors/failure-text";
 import { getCoreVersion } from "../../plugins/core-version";
 import type { CommandContext, GlobalOptions } from "../context";
 import { databaseEnvError, printCliError, toCliError } from "../errors";
@@ -318,7 +319,9 @@ async function printRun(
   logger: CommandContext["logger"]
 ): Promise<void> {
   if (json) {
-    process.stdout.write(`${JSON.stringify(run.document, null, 2)}\n`);
+    process.stdout.write(
+      `${JSON.stringify(storableErrorOf(run.document), null, 2)}\n`
+    );
     return;
   }
   if (run.document.result === null) {

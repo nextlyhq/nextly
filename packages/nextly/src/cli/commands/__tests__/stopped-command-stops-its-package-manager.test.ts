@@ -17,6 +17,17 @@
  * - one Ctrl+C taken for two, as npx passes on what the terminal sent already;
  * - a manager that ends at once waited for all the same.
  *
+ * The coding tools' setup adds a package before it writes their files, so a stop during the install
+ * must leave them unwritten, also where the manager answers it with success.
+ *
+ * The coding tools' refresh that follows an upgrade or an added plugin is
+ * stopped the same way, run as the project's own `nextly` bin: a stand-in that
+ * writes its process id down and runs until it is stopped. What it says as it
+ * ends is the last thing the person reads, the upgrade's closing line never
+ * coming, so what separates a right one from a wrong one is whether that last
+ * line names everything still to run: the refresh, and after an upgrade the
+ * database step too.
+ *
  * POSIX only: Windows has no process groups and no such signals.
  */
 import { spawn, type ChildProcess } from "node:child_process";
@@ -53,11 +64,13 @@ const LOCKFILE = '{ "lockfileVersion": 3 }\n';
  * The stand-in `npm`. It hangs in the run `$HANG` names, and answers or fails
  * the others: `view` (the registry is asked), `install` (the first install) or
  * `restore` (the second, after the first failed). With `$IGNORE` it and its
- * child take no notice of being asked to end.
+ * child take no notice of being asked to end; with `$ENDS_WELL` it ends when asked and
+ * answers success, as a wrapper that handles the signal itself does.
  */
 const STAND_IN = `#!/bin/sh
 hang() {
   if [ "$IGNORE" = 1 ]; then trap '' TERM INT HUP; fi
+  if [ "$ENDS_WELL" = 1 ]; then trap 'exit 0' TERM INT HUP; fi
   sleep 120 &
   echo "$$ $!" >> "$PIDS"
   wait
@@ -76,6 +89,22 @@ if [ "$HANG" = restore ] && [ $runs -ge 2 ]; then echo changed > package-lock.js
 exit 1
 `;
 
+/**
+ * The stand-in for the project's `nextly` bin, as a refresh starts it: it writes
+ * its process id down and runs until it is stopped, starting nothing of its own.
+ */
+const REFRESH_STAND_IN = `require("node:fs").appendFileSync(process.env.PIDS, process.pid + "\\n");
+setTimeout(() => {}, 120000);
+`;
+
+/** The coding tools' refresh as each command runs it, with the runner they hand it. */
+const refreshAfter = (after: "upgrade" | "plugin", runner: string) => `
+    import { endStoppedAt, nodeRunner, refreshCodingTools } from "./commands/upgrade-coding-tools";
+    await refreshCodingTools(
+      { projectDir: process.argv[2], dryRun: false, after: "${after}" },
+      { runNode: ${runner}, log: line => console.log(line), warn: line => console.error(line) }
+    );`;
+
 /** What each command's process runs: the command's own code, without the program around it. */
 const ENTRIES = {
   upgrade: `
@@ -89,7 +118,38 @@ const ENTRIES = {
     // A stopped install ends as the add does: 130, as a shell reports a stop.
     const run = await runInstall("npm", ["install", "@x/plugin"], process.argv[2]);
     process.exit(run.stopped ? 130 : run.code);`,
+  // The setup's own steps after its question: the package, then the files.
+  "agents-setup": `
+    import { applySetup } from "./agents-setup/apply";
+    import { planSetup } from "./agents-setup/plan";
+    import { mcpInstallFor, runMcpInstall } from "./commands/mcp-package";
+    const projectRoot = process.argv[2];
+    const install = mcpInstallFor(projectRoot, "1.0.0");
+    const plan = planSetup({
+      projectRoot, version: "1.0.0", manager: "npm", noRules: [], rules: true, refresh: false,
+      tools: [{ id: "claude-code", by: "named with --tools" }],
+      sets: { reads: ["jobs list"], siteChanges: [], riskyTools: [] },
+      package: { name: "@nextlyhq/plugin-mcp", version: "1.0.0", state: "missing", install: install.text },
+    });
+    await applySetup(plan, projectRoot, { install: () => runMcpInstall(install, "no file was written.") });`,
+  "refresh-after-upgrade": refreshAfter(
+    "upgrade",
+    'nodeRunner(undefined, endStoppedAt("9.9.9"))'
+  ),
+  "refresh-after-plugin": refreshAfter("plugin", "nodeRunner()"),
 } as const;
+
+/**
+ * How many process ids each command's stand-in writes once it runs: `npm`'s
+ * and its child's, or the refresh's alone.
+ */
+const IDS_WRITTEN: Readonly<Record<keyof typeof ENTRIES, number>> = {
+  upgrade: 2,
+  add: 2,
+  "agents-setup": 2,
+  "refresh-after-upgrade": 1,
+  "refresh-after-plugin": 1,
+};
 
 let bundles: string;
 let folder: string;
@@ -105,7 +165,7 @@ beforeAll(async () => {
       format: "esm",
       outfile: join(bundles, `${name}.mjs`),
       banner: {
-        js: 'import { createRequire as __require } from "node:module"; const require = __require(import.meta.url);',
+        js: 'import { createRequire as requireFrom } from "node:module"; const require = requireFrom(import.meta.url);',
       },
       logLevel: "silent",
     });
@@ -179,11 +239,15 @@ interface Run {
   said: () => string;
 }
 
-/** Starts a command whose manager hangs in `hang`, once the manager is there. */
+/**
+ * Starts a command, once what it started is there: a manager hanging in `hang`,
+ * or a refresh, which runs until it is stopped and reads no `hang`.
+ */
 async function start(
   command: keyof typeof ENTRIES,
-  hang: "view" | "install" | "restore",
-  ignore = false
+  hang?: "view" | "install" | "restore",
+  ignore = false,
+  endsWell = false
 ): Promise<Run> {
   // In a group of its own, as a terminal's foreground job is.
   const child = spawn(
@@ -197,8 +261,9 @@ async function start(
         PATH: `${join(folder, "bin")}:${process.env.PATH ?? ""}`,
         PIDS: join(folder, "pids"),
         COUNT: join(folder, "count"),
-        HANG: hang,
+        HANG: hang ?? "",
         IGNORE: ignore ? "1" : "0",
+        ENDS_WELL: endsWell ? "1" : "0",
       },
     }
   );
@@ -209,8 +274,11 @@ async function start(
   const ended = new Promise<number | string>(resolve => {
     child.on("exit", (code, signal) => resolve(code ?? signal ?? "none"));
   });
-  const there = await until(() => managerPids().length === 2, 20_000);
-  expect(there, `the manager never started: ${said}`).toBe(true);
+  const there = await until(
+    () => managerPids().length === IDS_WRITTEN[command],
+    20_000
+  );
+  expect(there, `what it starts never started: ${said}`).toBe(true);
   await pause(300);
   return { process: child, ended, said: () => said };
 }
@@ -355,3 +423,94 @@ describe.skipIf(process.platform === "win32")("a stopped nextly add", () => {
     expect(managerPids().slice(0, 1).filter(isRunning)).toEqual([]);
   }, 40_000);
 });
+
+describe.skipIf(process.platform === "win32")(
+  "a stopped nextly agents setup",
+  () => {
+    it.each([
+      ["fails", false],
+      ["answers success", true],
+    ] as const)(
+      "exits 130 and writes no coding tool's file, where its manager %s when asked to end",
+      async (_, endsWell) => {
+        const run = await start("agents-setup", "install", false, endsWell);
+
+        send(run, "SIGTERM", "command");
+
+        expect(await run.ended, run.said()).toBe(130);
+        expect(await leftRunning()).toEqual([]);
+        expect(lastLine(run)).toBe("Interrupted: no file was written.");
+        for (const file of [
+          ".mcp.json",
+          ".claude/settings.json",
+          ".nextly-agents.json",
+        ]) {
+          expect(existsSync(join(folder, "project", file)), file).toBe(false);
+        }
+      },
+      40_000
+    );
+  }
+);
+
+/** The project as Nextly set a coding tool up in it, its `nextly` bin the stand-in refresh. */
+function setUpCodingTools(): void {
+  const nextly = join(folder, "project", "node_modules", "nextly");
+  // Nextly's record: a refresh runs only where it is.
+  writeFileSync(join(folder, "project", ".nextly-agents.json"), "{}\n");
+  writeFileSync(
+    join(nextly, "package.json"),
+    '{ "name": "nextly", "version": "9.9.9", "bin": { "nextly": "refresh.cjs" } }'
+  );
+  writeFileSync(join(nextly, "refresh.cjs"), REFRESH_STAND_IN);
+}
+
+/** The last line a run said: what the person reads as it ends. */
+function lastLine(run: Run): string {
+  return run.said().trim().split("\n").at(-1) ?? "";
+}
+
+describe.skipIf(process.platform === "win32")(
+  "a stopped refresh of the coding tools",
+  () => {
+    it.each(SIGNALS)(
+      "after an upgrade, on %s to the %s: exits 130, its last line naming the refresh and the database step",
+      async (signal, to) => {
+        setUpCodingTools();
+        const run = await start("refresh-after-upgrade");
+
+        send(run, signal, to);
+
+        expect(await run.ended, run.said()).toBe(130);
+        expect(await leftRunning()).toEqual([]);
+        const last = lastLine(run);
+        expect(last).toMatch(/^Interrupted: /);
+        // What is done already, then each command still to run, in order.
+        expect(last).toContain("the packages have moved to 9.9.9.");
+        expect(last).toContain("`npx --no nextly agents setup --refresh`");
+        expect(last).toContain("`nextly migrate:create`");
+        expect(last).toContain("then `nextly migrate`");
+        expect(last.indexOf("agents setup --refresh")).toBeLessThan(
+          last.indexOf("nextly migrate:create")
+        );
+      },
+      40_000
+    );
+
+    it("after a plugin is added: exits 130, its last line naming the refresh and no database step", async () => {
+      setUpCodingTools();
+      const run = await start("refresh-after-plugin");
+
+      send(run, "SIGINT", "group");
+
+      expect(await run.ended, run.said()).toBe(130);
+      expect(await leftRunning()).toEqual([]);
+      const last = lastLine(run);
+      expect(last).toMatch(/^Interrupted: /);
+      expect(last).toContain("the plugin is added");
+      expect(last).toContain("`npx --no nextly agents setup --refresh`");
+      // The plugin's own steps were said before its refresh began; it has no database step after.
+      expect(last).not.toContain("migrate");
+    }, 40_000);
+  }
+);

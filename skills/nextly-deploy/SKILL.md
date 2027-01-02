@@ -20,7 +20,7 @@ the local disk on serverless hosts.
 
 Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4 and PostgreSQL 17:
 the steps below were run end to end, from an empty database to a published
-post in a production build. Run `npx nextly --version`; if it prints a newer
+post in a production build. Run `npx --no nextly --version`; if it prints a newer
 version, prefer <https://nextlyhq.com/docs/guides/deployment> where it
 disagrees with this skill.
 
@@ -45,11 +45,11 @@ which this skill does not cover.
 To switch a project from SQLite to PostgreSQL:
 
 Nextly's packages are released together, so install each `@nextlyhq/*`
-package at exactly the version of `nextly` the project runs, which `npx nextly
+package at exactly the version of `nextly` the project runs, which `npx --no nextly
 --version` prints:
 
 ```bash
-npm install "@nextlyhq/adapter-postgres@$(npx nextly --version)" pg   # pnpm add / yarn add / bun add
+npm install "@nextlyhq/adapter-postgres@$(npx --no nextly --version)" pg   # pnpm add / yarn add / bun add
 npm ls nextly @nextlyhq/adapter-postgres     # or pnpm ls / yarn why; both at the same version
 ```
 
@@ -66,7 +66,7 @@ In development, schema changes apply directly. Production only applies
 migration files. Whenever collections change, before deploying:
 
 ```bash
-npx nextly migrate:create <what_changed>
+npx --no nextly migrate:create <what_changed>
 ```
 
 It writes `src/db/migrations/<timestamp>_<name>.sql` and a snapshot in
@@ -91,7 +91,7 @@ database in `DATABASE_URL`. On an empty database this is all that is needed
 before the first start.
 
 With several developers or preview deploys pointing at one database, run
-`npx nextly migrate --mode production` as its own CI step before the deploy
+`npx --no nextly migrate --mode production` as its own CI step before the deploy
 instead, and keep `build` as `next build`.
 
 ## 4. Environment variables
@@ -164,18 +164,18 @@ token. Pick one of these; both refuse once an admin exists.
 
 - **The setup token, after deploying.** Either set your own token before the
   deploy, as `NEXTLY_SETUP_TOKEN` (at least 43 characters with at least 16
-  distinct ones; `npx nextly setup token --generate --reveal` prints one), or let
+  distinct ones; `npx --no nextly setup token --generate --reveal` prints one), or let
   Nextly generate one: the first production start prints a line beginning
   `[nextly] SETUP TOKEN` to the server's output (on Vercel, the runtime logs).
   Then open `/admin/setup` on the live site and enter it. A generated token
-  lasts 24 hours and one setup; `npx nextly setup token --reveal`, run with the
+  lasts 24 hours and one setup; `npx --no nextly setup token --reveal`, run with the
   production environment, replaces a lost one.
 - **The CLI, before or after deploying.** With the production environment
   (`DATABASE_URL`, and every other variable the config reads):
 
   ```bash
   NEXTLY_ADMIN_PASSWORD='<your password>' \
-    npx nextly users:create-admin --email admin@example.com --name "Site Admin"
+    npx --no nextly users:create-admin --email admin@example.com --name "Site Admin"
   ```
 
   Without `NEXTLY_ADMIN_PASSWORD` it prompts for the password at a terminal. The password must be 8 to 128 characters with a lowercase letter, an uppercase letter, a number and a symbol.
@@ -227,7 +227,7 @@ could then pick their own address.
 
 ## 8. Check the live site
 
-- `npx nextly migrate:status`, run against the production `DATABASE_URL`,
+- `npx --no nextly migrate:status`, run against the production `DATABASE_URL`,
   shows nothing pending.
 - `/admin/setup` says setup is already complete, and `/admin` signs in with
   the admin created in step 6.

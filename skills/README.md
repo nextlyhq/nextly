@@ -1,6 +1,6 @@
 # Skills for building with Nextly
 
-Agent skills that teach a coding agent (Claude Code, Codex, Cursor, GitHub
+Agent skills that teach a coding agent (Claude Code, Codex, Grok Build (formerly Cursor), GitHub
 Copilot and others that read `SKILL.md`) how to set up and use Nextly in a
 Next.js app.
 
@@ -30,5 +30,5 @@ working on Nextly itself live in `.agents/skills/`, are marked
 `pnpm check:agent-contract` keeps it that way.
 
 Each skill names the Nextly version it was checked against. When your
-project runs a newer one (`npx nextly --version`), the documentation at
+project runs a newer one (`npx --no nextly --version`), the documentation at
 <https://nextlyhq.com/docs> wins where the two disagree.

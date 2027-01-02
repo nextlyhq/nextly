@@ -40,6 +40,7 @@ import type { SchemaRegistry } from "../database/schema-registry";
 import { emitHeldBuilderWarning } from "../di/builder-problems-at-start";
 import { perLanguageStorageEnabled } from "../domains/i18n/per-language-storage";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
+import type { reconcileCore } from "../domains/schema/migrate/core-reconcile";
 import type {
   PluginMigrationSet,
   pluginMigrationArgs,
@@ -48,6 +49,7 @@ import { NextlyError } from "../errors";
 // The operator view of an error: code, the `logMessage` detail its generic
 // public message leaves out, the cause chain and the log context.
 import { describeError } from "../errors/describe-error";
+import { failureText } from "../errors/failure-text";
 import { consoleLogger, type Logger } from "../shared/types";
 
 import { reloadDynamicTables } from "./reload-dynamic-tables";
@@ -381,7 +383,7 @@ async function settleLeftSavesAtStart(
     };
   } catch (error) {
     consoleLogger.warn(
-      `${label} A Builder save left part-way could not be settled (${error instanceof Error ? error.message : String(error)}). Its record stays, and the next development start tries again.`
+      `${label} A Builder save left part-way could not be settled (${failureText(error)}). Its record stays, and the next development start tries again.`
     );
     return { unsettled: true, pending: [], rowless: [] };
   }
@@ -801,6 +803,8 @@ export interface DevBootMigrateDeps<TLogger> {
     tables?: ReadonlySet<string>;
   };
   allowDestructive: boolean;
+  /** The core reconcile, its wait for a busy table bounded, so the start never hangs on one. */
+  reconcileCoreFn: typeof reconcileCore;
   /** The default language a file's answers are judged against (`MigrateCoreDeps.defaultLanguage`). */
   defaultLanguage: () => Promise<string>;
   /** What the run does with the registry rows (`MigrateCoreDeps.registryRows`). */
@@ -856,6 +860,10 @@ export async function migrateAtDevBoot<
   const { siteDefaultLanguage } = await import(
     "../domains/i18n/migration/transition-recorder"
   );
+  const { startBusyTableBounds, startReconcileCore } = await import(
+    "../domains/schema/migrate/core-in-development"
+  );
+  const warn = (line: string) => consoleLogger.warn(`${label} ${line}`);
   return args.migrateCore({
     extensionSchema: args.extensionSchema,
     ...args.pluginMigrations,
@@ -871,8 +879,11 @@ export async function migrateAtDevBoot<
       junctions: args.junctionsByEntity,
       tables: args.declaredTables,
     },
-    // The development boot lets the core reconcile make destructive changes.
+    // The development boot lets the core reconcile make destructive changes,
+    // but none on a database stamped staging or production, whose rows it
+    // leaves too.
     allowDestructive: true,
+    reconcileCoreFn: startReconcileCore(adapter, startBusyTableBounds(), warn),
     defaultLanguage: () =>
       siteDefaultLanguage(adapter, { localization: args.localization }),
     // Its start keeps the registry rows in step with the code as it is

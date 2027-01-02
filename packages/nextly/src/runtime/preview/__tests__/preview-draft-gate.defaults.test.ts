@@ -31,6 +31,9 @@ vi.mock("../preview-identity", () => ({ resolvePreviewIdentity }));
 // can actually be performed. Here it stands aside so these cases stay about
 // CONFINEMENT — which document a token reaches.
 const assertEntryPreviewable = vi.hoisted(() => vi.fn());
+vi.mock("../preview-translations", () => ({
+  previewAwaitsTranslations: async () => false,
+}));
 vi.mock("../../../api/preview-access", () => ({ assertEntryPreviewable }));
 
 vi.mock("../preview-route-defaults", () => ({

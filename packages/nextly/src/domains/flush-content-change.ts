@@ -15,6 +15,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import { NextlyError } from "../errors/nextly-error";
 import {
   buildCollectionRevalidationIntent,
@@ -26,6 +28,7 @@ import type {
   FlushOutcome,
   RevalidationIntent,
 } from "../revalidation/types";
+import { oncePerCommit } from "../shared/lib/once-per-commit";
 
 import type { LanguageChangeContentCache } from "./i18n/services/language-settings-service";
 import type { JobsRepository } from "./jobs/jobs-repository";
@@ -371,6 +374,11 @@ function grantsExpiryRetry(): GrantsExpiryRetry {
  * longer waiting when the expiry fails (a jobs run took it, or it was withdrawn) is replaced by a
  * fresh one, so a pending row always holds what is still owed. Inside
  * `withGrantsExpiryRequired` a failure is thrown instead.
+ *
+ * For a change made inside a transaction the calling flow holds, the reads are expired now and
+ * once more as it commits, once for all its changes: until then a read is made, and cached, from
+ * the grants as they stood. The expiry owed is the one after the commit, so the row queued ahead
+ * waits for it.
  */
 export async function expireContentAfterGrantsChange(): Promise<void> {
   // Loaded here rather than at the top, for the reason `flushContentChange` gives: the permission
@@ -386,6 +394,43 @@ export async function expireContentAfterGrantsChange(): Promise<void> {
     }
     return;
   }
+  if (await heldUntilCommit({ wroteAhead, chains })) {
+    await expireTwice(languageChangeContentCache);
+    return;
+  }
+  await expireOwed({ wroteAhead, chains });
+}
+
+/** The row queued ahead of a change's write, and the chain it began, that its expiry takes. */
+interface OwedExpiry {
+  wroteAhead: string | undefined;
+  chains: readonly string[];
+}
+
+/** What the changes of one transaction owe, as one expiry: any row, and every chain. */
+const expireOnceCommitted = oncePerCommit<OwedExpiry>(owed =>
+  expireOwed({
+    wroteAhead: owed.find(each => each.wroteAhead !== undefined)?.wroteAhead,
+    chains: owed.flatMap(each => each.chains),
+  })
+);
+
+/**
+ * Whether `owed` now waits for the commit of a transaction the calling flow is inside. Never
+ * where that transaction records the expiry itself (`withGrantsExpiryRequired`).
+ */
+async function heldUntilCommit(owed: OwedExpiry): Promise<boolean> {
+  if (grantsExpiryRequiredScope().getStore() === true) return false;
+  const { container } = await import("../di/container");
+  if (!container.has("adapter")) return false;
+  return expireOnceCommitted(container.get<DrizzleAdapter>("adapter"), owed);
+}
+
+/** Makes the expiry a committed change owes, and withdraws or keeps what was queued for it. */
+async function expireOwed({ wroteAhead, chains }: OwedExpiry): Promise<void> {
+  const { languageChangeContentCache } = await import(
+    "../di/registrations/language-change-content-cache"
+  );
   const job = wroteAhead ?? (await queueGrantsExpiry());
   const failure = await expireTwice(languageChangeContentCache);
   if (failure === undefined) {

@@ -14,6 +14,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { z } from "zod";
 
+import { toldOfUnpublishedWork } from "../auth/access/told-of-unpublished-work";
 import type { AuthenticatedScope } from "../auth/authenticated-scope";
 import { canReadEntity, readAccessCaller } from "../auth/entity-read-access";
 import {
@@ -41,6 +42,7 @@ import { readableAttachedEntities } from "../domains/workflows/readable-attached
 import { workflowFallbacks } from "../domains/workflows/registry";
 import {
   assignMany,
+  NO_REVIEW,
   reviewStateOf,
   stepMany,
   takeableStageCount,
@@ -120,8 +122,8 @@ export interface NamedRefusal {
   message: string;
 }
 
-/** A document as review state keys it, named as a request names it. */
-const namedDocument = (document: ReviewDocument): NamedDocument =>
+/** A document as review state keys it, named as a request names it: a Single by its slug alone. */
+export const namedDocument = (document: ReviewDocument): NamedDocument =>
   document.scopeKind === "single"
     ? { single: document.scopeSlug }
     : { collection: document.scopeSlug, id: document.entryId };
@@ -763,10 +765,22 @@ export const workflowOperations = {
    * A document's review state, part by part, each step marked with whether the caller may take it.
    * With no workflow attached, none and no parts: answered only after the read check, so a missing
    * document, or one the caller may not read, is not found whether or not a workflow is attached.
+   * The same to a caller who is not told of unpublished work (`toldOfUnpublishedWork`).
    */
   async reviewState(asker: WorkflowAsker, input: unknown) {
     const document = await documentOf(parse(DocumentRef, input));
     await assertReadable(asker, document);
+    // Somebody who only reads it is answered as for a document in no
+    // workflow, the answer every screen draws without a review.
+    if (
+      asker !== null &&
+      !(await toldOfUnpublishedWork(document.scopeSlug, {
+        user: asker.user,
+        authenticatedScope: asker.scope,
+      }))
+    ) {
+      return NO_REVIEW;
+    }
     const review = await reviewStateOf(adapter(), document, callerOf(asker));
     if (asker === null || review.workflow === null) return review;
     // Only the parts in a language the caller may read the document in, and the shared part,

@@ -92,6 +92,11 @@ const OPERATION_ENTRY = z.object({
     kind: WORD,
     /** The permission, spelled as stored, where it needs one. */
     name: z.string().optional(),
+    /**
+     * What it does to the collection or Single its input names, where its permission is made from
+     * the two (`entity`): `read` needs `read-posts` for `posts`. @experimental
+     */
+    action: WORD.optional(),
     /** Why it needs none, where it needs none. */
     reason: z.string().optional(),
   }),
@@ -221,7 +226,13 @@ export function operationEntry(op: ListedOperation): CommandEntry {
   const permission =
     op.permission.kind === "permission"
       ? { kind: "permission", name: op.permission.name }
-      : { kind: op.permission.kind, reason: op.permission.reason };
+      : {
+          kind: op.permission.kind,
+          ...(op.permission.kind === "entity"
+            ? { action: op.permission.action }
+            : {}),
+          reason: op.permission.reason,
+        };
   return {
     kind: "operation",
     id: op.id,

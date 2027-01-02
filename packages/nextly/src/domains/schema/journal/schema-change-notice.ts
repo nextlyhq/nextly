@@ -30,6 +30,7 @@ import { and, gte, inArray, sql, type Column, type SQL } from "drizzle-orm";
 import { z } from "zod";
 
 import { container } from "../../../di/container";
+import { failureText } from "../../../errors/failure-text";
 import { schemaEventsTables } from "../../../schemas/schema-events";
 import { isSuperAdmin } from "../../../services/lib/permissions";
 import { userIdMatchFor } from "../../../services/lib/user-id-match";
@@ -634,7 +635,7 @@ export async function recordSchemaChangeNotices(
     return true;
   } catch (error) {
     deps.logger.warn(
-      `The super admins' schema-change item was not recorded: ${error instanceof Error ? error.message : String(error)}. The schema change itself is applied.`
+      `The super admins' schema-change item was not recorded: ${failureText(error)}. The schema change itself is applied.`
     );
     return false;
   }

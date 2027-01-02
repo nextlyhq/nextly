@@ -45,7 +45,7 @@ Global flags inherited from the root `nextly` command: `--config <path>` (custom
 - `nextly migrate:resolve` -- exactly one of `--applied <file>`, `--rolled-back <file>`, `--failed-cleanup <file>`, `--removed <file>` (record an applied migration's file removed on purpose; it stays applied); `--file-missing` (with `--rolled-back`, say the file is gone from the folder, so it is not read); `--skip-verify` (with `--applied`, skip the live-vs-snapshot check; a file with no snapshot is recorded without it when it is marked `-- nextly:no-transaction`, or on MySQL when its newest attempt failed or never finished); `--dry-run` (run the same checks and name the ledger rows it would record, recording none).
 - `nextly migrate:fresh` -- `--accept-data-loss` (skip confirmation; `-f, --force` still works for one release, with a notice, and `--yes` is refused), `--seed` (run seeders after migrations), `--dry-run` (name every table it would drop and each migration it would run again, needing no consent and dropping nothing).
 - `nextly migrate:down` -- `--step <n>` (roll back the last N migrations, going on through the files that move a field between translated and shared when the step would end inside them), `--allow-data-loss` (required when the DOWN drops a table or column), `--yes` (required in production), `--dry-run` (show targets + DOWN SQL without executing), `--plugin <name>` (roll back that plugin's modules instead of the app's files), `--force-unlock`.
-- `nextly upgrade` -- `[version]` (the release to move to; without it, the newest release of the installed release's channel), `--dry-run` (list each package with the version it would move from and to, changing nothing).
+- `nextly upgrade` -- `[version]` (the release to move to; without it, the newest release of the installed release's channel), `--dry-run` (list each package with the version it would move from and to, and the coding tools' refresh where one would run, changing nothing).
 - `nextly i18n:convert-zoned-dates` -- `--backup-confirmed` (your statement that the database is backed up, needed outside a terminal when there is a column to convert; ignored when there is none), `--force-unlock`, `--dry-run` (count the columns it would convert and name what a run would refuse, with no backup question and no lock).
 - `nextly users:clear-plaintext-passwords` -- `--apply` (clear the values and end those accounts' sessions, an access token already issued being refused within about ten seconds; without it the command only counts them), `--confirm-default-hasher` (required with `--apply`: your statement that no stored password was written by a custom `passwordHasher`, now or earlier).
 
@@ -611,7 +611,7 @@ export default defineConfig({
 - **A failed migration** is logged with its reason and the app continues (it does not crash the
   process); resolve with `nextly migrate`. A lock still held after waiting, or a table kept busy,
   refuses the start instead: the app would otherwise serve a schema it cannot account for.
-- Tune lock takeover with `db.migrateLockTtlSeconds` (default **900s**).
+- Tune lock takeover with `db.migrateLockTtlSeconds` (default **120s**).
 
 > **Serverless caveat.** Running migrations on boot adds work to cold starts. On
 > platforms with many short-lived instances (e.g. Vercel), prefer the CI patterns
@@ -750,6 +750,8 @@ its file returns it is never run again and is checked against its recorded check
 `nextly migrate:status` lists it as `applied (file removed)`, as information, where an applied
 migration whose file is gone with no removal recorded shows as `applied (file missing)`. The
 `--json` output carries the same value in `status`.
+A plugin's migration (`--plugin <name>`) that belongs to a part of the plugin your configuration
+leaves off shows as `applied (part off)`: its tables are kept, and nothing is missing.
 
 With [`db.runMigrationsOnBoot`](#pattern-4-run-migrations-on-boot-opt-in), an older build's start
 stops its migrations the same way, before writing anything, but goes on starting: it logs a
@@ -782,6 +784,10 @@ hold, so a run that stopped part-way is finished by the next one:
 
 Once the record exists, the registry rows only ever come from the migrations, never again from
 the configuration: change a declaration, then run `nextly migrate:create` and `nextly migrate`.
+Where something other than a migration has changed or deleted a row, such as a command run from
+other code than the site's, `nextly migrate` brings it in line with the newest applied migration,
+and names it with what differed. In development (`NODE_ENV=development`), where a start keeps the
+rows in step with your code, it only adds rows that are missing.
 A pending migration written by an earlier release's `migrate:create` is refused, naming the file,
 when it comes after one that carries the metadata or after the record, since nothing would
 record the registry after it. Replace it with one written by this release's
@@ -1756,7 +1762,7 @@ A release also declares the Next.js, React and React DOM it runs on, and refuses
 
 With pnpm, a release younger than the project's `minimumReleaseAge` installs only where `pnpm-workspace.yaml` exempts it. Where that wait is not strict (pnpm's default when `minimumReleaseAge` is not set, or `minimumReleaseAgeStrict: false`), pnpm adds the new version to the exemption already naming the package, beside the old one (`nextly@0.0.2-alpha.95 || 0.0.2-alpha.97`). After the install, the upgrade leaves each exemption naming a Nextly package at exact versions with only the versions the new lockfile installs, removes one whose versions are all gone, and prints each change. It edits the list as pnpm writes it, one `- ` item per line. Other packages' exemptions, bare names, wildcards such as `'@nextlyhq/*'`, and the exemption of a Nextly package the lockfile does not install at all are left as written, and so is the file of a workspace whose projects keep lockfiles of their own (`sharedWorkspaceLockfile: false`). If the install fails, `pnpm-workspace.yaml` is put back with `package.json` and the lockfile.
 
-After a move it prints the link to the release's notes and what to run next: `nextly migrate:create`, which captures a migration if the release changes your schema and says so if not, then `nextly migrate`.
+After a move it prints the link to the release's notes and what to run next: `nextly migrate:create`, which captures a migration if the release changes your schema and says so if not, then `nextly migrate`. Where [`nextly agents setup`](/docs/cli/agents-setup) set up your coding tools, it brings their Nextly entries up to date with the new release (`nextly agents setup --refresh`) and prints what changed, after the link and before it says what to run next; `--json` carries that as `codingTools`.
 
 It moves the packages of the `package.json` in the folder it runs in (or `--cwd`). In a workspace, run it in each package that depends on Nextly. It does not rewrite `peerDependencies`: a peer range says which releases a package works with, and stays yours to set. A package the install leaves out on purpose, such as a development dependency under an omit setting, is moved in `package.json` and not expected in `node_modules`. Yarn Plug'n'Play is not supported yet.
 
@@ -2101,9 +2107,10 @@ Each run also records which tables the plugin owns and which columns,
 indexes, keys and checks its modules added to other owners' tables, so an
 install run again after one that stopped part way records whatever that run
 did not.
-`nextly plugins install --all` runs it for every enabled plugin in your config,
-in dependency order, and stops at the first that fails; a disabled plugin is
-skipped and named.
+`nextly plugins install --all` runs it for every plugin in your config, in
+dependency order, and stops at the first that fails. For a disabled plugin,
+`--all` and an install by name apply its migration modules only, so the
+production boot finds its tables.
 
 That makes the build the place to run it, against the database the build
 targets. A project from `create-nextly-app` does so already: its `build`

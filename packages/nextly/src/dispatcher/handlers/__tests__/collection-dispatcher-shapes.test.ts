@@ -423,8 +423,9 @@ describe("dispatchCollections, single-doc reads (respondDoc)", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     // The collection as the collections handler's read gives it (which adds its workflow and
-    // fallback, `schemaReadWorkflow`), with nothing added here.
-    expect(body).toEqual(fakeCollection);
+    // fallback, `schemaReadWorkflow`), and whether the caller is told where entries stand in
+    // review, which nobody signed in is not.
+    expect(body).toEqual({ ...fakeCollection, reviewShown: false });
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("item");
   });

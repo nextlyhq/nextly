@@ -32,7 +32,6 @@ import {
   isWorkflowKey,
   WORKFLOW_KEY_PURPOSE,
   workflowKeyForm,
-  workflowKeyProblem,
 } from "./workflow-filter";
 
 /** One problem with a filter, as `NextlyError.validation` reports it. */
@@ -425,7 +424,10 @@ function logicalProblems(
 
 /**
  * The problems with a reserved key given at the top level, appended to
- * `into`; `false` when the key is not one, so it is judged as a field.
+ * `into`; `false` when the key is not one, so it is judged as a field. A
+ * workflow key's value is judged where the caller is known
+ * (`workflowValueProblems`), since only whoever may filter by a key is told
+ * what it takes.
  */
 function reservedKeyProblems(
   key: string,
@@ -436,12 +438,7 @@ function reservedKeyProblems(
     translatedProblems(value, into);
     return true;
   }
-  if (isWorkflowKey(key)) {
-    const problem = workflowKeyProblem(key, value);
-    if (problem) into.push(problem);
-    return true;
-  }
-  return false;
+  return isWorkflowKey(key);
 }
 
 /**
@@ -449,7 +446,8 @@ function reservedKeyProblems(
  *
  * `allowTranslated` admits the reserved top-level keys: the language filter,
  * and the workflow keys `workflow-filter` reads (`_pendingChange`,
- * `_inRelease`). It is set by a caller that receives the whole filter; the
+ * `_inRelease`), whatever a workflow key's value: `workflowValueProblems`
+ * judges that. It is set by a caller that receives the whole filter; the
  * condition builder receives one with those keys already taken out, so there
  * each is refused wherever it is. The option keeps the name it had when the
  * language filter was the only reserved key, so no caller changes meaning.

@@ -780,7 +780,7 @@ describe.each(getConfiguredTestDialects())(
           "The applied migration `0002_second` has no snapshot in `meta/`.",
         cause:
           "It is newer than `0001_first`, whose snapshot is the newest applied one there is, so what the database last had applied cannot be known.",
-        next: `Restore \`meta/0002_second.snapshot.json\` from version control. For SQL you wrote yourself, which has none, put its file back if it was removed and add the line \`${BLANK.trim()}\` to its header, above \`-- UP\`, then accept the edit with \`nextly migrate:resolve --applied '0002_second' --skip-verify\`. Then run \`nextly repair-columns\` again.`,
+        next: `Restore \`meta/0002_second.snapshot.json\` from version control. For SQL you wrote yourself, which has none, put its file back if it was removed and add the line \`${BLANK.trim()}\` to its header, above \`-- UP\`, then accept the edit with \`nextly migrate:resolve --applied 0002_second --skip-verify\`. Then run \`nextly repair-columns\` again.`,
       });
     });
 

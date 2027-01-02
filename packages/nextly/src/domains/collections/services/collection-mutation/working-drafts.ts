@@ -17,17 +17,28 @@ import type { UserContext } from "../collection-types";
 
 import type { FilteredWriteCheck } from "./write-filter";
 
+/**
+ * The change waiting over an entry as a save found it before its transaction, and the fields of it
+ * its writer may not read: `EVERY_FIELD` where they aren't shown the change.
+ */
+export interface JudgedWaitingChange {
+  readonly document: Record<string, unknown>;
+  readonly hidden: ReadonlySet<string>;
+}
+
 export interface WorkingDraftWriteContext {
   collection: unknown;
   /**
    * What the field rules kept at the live row's value because the writer may not write it: each
    * path, its live value, and the save as sent before the rules ran. A save held over another
-   * writer's pending change keeps that change's value there instead (`keepPendingWhereDenied`).
+   * writer's pending change keeps that change's value there instead (`keepPendingWhereDenied`),
+   * and never says of a field hidden from its writer whether what they sent is that value.
    */
   keptAtStored?: {
     paths: ReadonlySet<string>;
     values: ReadonlyMap<string, unknown>;
     sent: Record<string, unknown>;
+    waiting: JudgedWaitingChange | undefined;
     /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
     putBack: InstancesPutBack;
   };

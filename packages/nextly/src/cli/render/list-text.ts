@@ -11,6 +11,8 @@
  */
 import pc from "picocolors";
 
+import { placeholderNote, shellWord } from "../../shared/lib/shell-word";
+
 import type { ListPage } from "./json-document";
 
 /**
@@ -34,8 +36,8 @@ function cellText(value: unknown): string {
 
 /**
  * The lines of `items` as a table of `columns`, then the count and the next page. `command` is the
- * command as typed again (its words, then the options given but `--after`), so the next-page line
- * can be run as it is.
+ * command as typed again (its words, then the options given but `--after`), each quoted here for
+ * the shell, so the next-page line can be run as it is.
  */
 export function listText(args: {
   items: readonly Readonly<Record<string, unknown>>[];
@@ -55,6 +57,7 @@ export function listText(args: {
       .map((cell, at) => cell.padEnd(widths[at]))
       .join("  ")
       .trimEnd();
+  const again = command.map(word => shellWord(word)).join(" ");
   const lines =
     items.length === 0
       ? []
@@ -70,7 +73,7 @@ export function listText(args: {
   lines.push(
     page.next === null
       ? shown
-      : `${shown} Next page: ${paint.cyan(`nextly ${command.join(" ")} --after ${page.next}`)}`
+      : `${shown} Next page: ${paint.cyan(`nextly ${again} --after ${page.next}`)}${placeholderNote(again)}`
   );
   if (page.truncated) {
     lines.push(

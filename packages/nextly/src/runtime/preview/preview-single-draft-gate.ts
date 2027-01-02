@@ -15,10 +15,6 @@
  *
  * @module runtime/preview/preview-single-draft-gate
  */
-import {
-  everyLanguage,
-  withRuleLanguage,
-} from "../../auth/access/rule-language";
 import type { UserContext } from "../../direct-api/types/shared";
 import {
   singleDocumentEditable,
@@ -28,6 +24,7 @@ import type { SingleDraftRequest } from "../routing/single-route";
 
 import { openPreviewRender } from "./preview-render";
 import type { PreviewScopeReaderConfig } from "./preview-route";
+import { previewAwaitsTranslations } from "./preview-translations";
 
 /** Options for {@link previewSingleDraftGate}. */
 export type PreviewSingleDraftGateConfig = PreviewScopeReaderConfig;
@@ -41,7 +38,9 @@ export type PreviewSingleDraftGateConfig = PreviewScopeReaderConfig;
  */
 export function previewSingleDraftGate(
   config: PreviewSingleDraftGateConfig = {}
-): (request: SingleDraftRequest) => Promise<{ readAs: UserContext } | false> {
+): (
+  request: SingleDraftRequest
+) => Promise<{ readAs: UserContext; locale?: string } | false> {
   return async ({ slug, locale }) => {
     // The link is opened for this Single in the route's language, or not at
     // all: a link to a collection entry, or to another language, never opens
@@ -87,20 +86,19 @@ export function previewSingleDraftGate(
       // coarse access gate for it, and claiming otherwise skips the only part
       // that notices a withdrawn role.
       routeAuthorized: false,
-      // The language the link is to, as at the mint.
+      // The language being drawn, whichever languages the link opens.
       ...(render.locale === undefined ? {} : { locale: render.locale }),
     };
-    // A link naming no language is to the Single in every language, so its
-    // checks are told every language rather than whatever the render set.
-    const asked = async () =>
+    const allowed =
+      !(await previewAwaitsTranslations("single", slug)) &&
       (await singleDocumentEditable(slug, sharer)) &&
       (await singleStoredDocumentReadable(slug, sharer));
-    const allowed =
-      render.locale === undefined
-        ? await withRuleLanguage(everyLanguage(), asked)
-        : await asked();
     if (!allowed) return false;
 
-    return { readAs };
+    // The language judged is the one to read in.
+    return {
+      readAs,
+      ...(render.locale === undefined ? {} : { locale: render.locale }),
+    };
   };
 }

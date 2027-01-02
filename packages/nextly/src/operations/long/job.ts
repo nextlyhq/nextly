@@ -16,6 +16,7 @@ import {
   countsByName,
   type RunCounts,
 } from "../../domains/data/runs/run-kinds";
+import { withoutQueryValues } from "../../errors/failure-text";
 import { NextlyError } from "../../errors/nextly-error";
 import type { DataRunState } from "../../schemas/data-runs/types";
 import type { Door } from "../definition";
@@ -147,7 +148,7 @@ const BACKGROUND_RUN_FAILED_MESSAGE = "The background run failed.";
  */
 function failureMessageOf(run: DataRunView, door: Door): string {
   return door === "local" && run.error !== null
-    ? run.error
+    ? withoutQueryValues(run.error)
     : BACKGROUND_RUN_FAILED_MESSAGE;
 }
 

@@ -26,6 +26,7 @@ import type { ResolvedContext } from "../routing/content-route";
 
 import { openPreviewRender } from "./preview-render";
 import type { PreviewScopeReaderConfig } from "./preview-route";
+import { previewAwaitsTranslations } from "./preview-translations";
 
 /**
  * What a content route hands its `draft` hook for the path being resolved.
@@ -81,6 +82,11 @@ export interface PreviewDraftGrant {
   entryId: string;
   readAs: UserContext;
   /**
+   * The language the sharer was judged in, by the site's own code: read the
+   * draft in this one. Absent on a site without languages.
+   */
+  locale?: string;
+  /**
    * The site-relative path the link's document is served at, its working
    * draft's, as the preview route redirects to it, where this gate can tell.
    * A route that draws other documents too grants the draft only at this
@@ -97,29 +103,37 @@ export interface PreviewDraftGrant {
 }
 
 /**
- * Whether `sharer` may preview a document in `locale`: the question the
- * page's own draft is asked at every render, asked of an embedded one.
+ * Whether the draft of `id` in `collection` may be drawn in `locale` as
+ * `sharer`, asked at every render of the page's own draft and of each one it
+ * embeds. The link is minted by the same check.
  */
-function sharerMayPreview(
+async function sharerMayPreview(
+  collection: string,
+  id: string,
   sharer: UserContext,
   locale: string | undefined
-): EmbeddedDraftsGrant {
-  return {
-    allows: async (collection, id) => {
-      try {
-        await assertEntryPreviewable(collection, id, sharer, {
-          // As for the page: a render ran no route gate.
-          routeAuthorized: false,
-          ...(locale === undefined ? {} : { locale }),
-        });
-        return true;
-      } catch {
-        // Refused, or the document is gone: drawn published, the same as a
-        // link that never asked.
-        return false;
-      }
-    },
-  };
+): Promise<boolean> {
+  try {
+    if (await previewAwaitsTranslations("collection", collection)) return false;
+    await assertEntryPreviewable(collection, id, sharer, {
+      // FALSE, and this is the load-bearing half. A render is an anonymous
+      // public request: nothing ran the coarse RBAC / code-defined access
+      // gate for it, so claiming otherwise would skip the check that notices
+      // a sharer's role was withdrawn, leaving this "re-authorization" able
+      // to catch only a deleted or deactivated account.
+      routeAuthorized: false,
+      // The language being drawn, so the sharer is asked what a save of it
+      // would ask them, whichever languages the link opens.
+      ...(locale === undefined ? {} : { locale }),
+    });
+    return true;
+  } catch {
+    // Refused rather than propagated, or the document is gone. A revoked link
+    // is an ordinary request outcome: the visitor sees the published page or
+    // a 404, the same as an expired one, not a 500 on a page that was working
+    // yesterday.
+    return false;
+  }
 }
 
 /** The route's own default resolver of where a link's document is served. */
@@ -213,21 +227,14 @@ export function previewDraftGate(
     // on the day they are written; the one that drifts is the one nobody runs,
     // and here they would drift into a link that mints and cannot render, or
     // renders and should not.
-    try {
-      await assertEntryPreviewable(collection, scope.entryId, readAs, {
-        // FALSE, and this is the load-bearing half. A render is an anonymous
-        // public request: nothing ran the coarse RBAC / code-defined access
-        // gate for it, so claiming otherwise would skip the check that notices
-        // a sharer's role was withdrawn — leaving this "re-authorization" able
-        // to catch only a deleted or deactivated account.
-        routeAuthorized: false,
-        // The language the link is to, as at the mint.
-        ...(render.locale === undefined ? {} : { locale: render.locale }),
-      });
-    } catch {
-      // Refused rather than propagated. A revoked link is an ordinary request
-      // outcome — the visitor sees the published page or a 404, the same as an
-      // expired one — not a 500 on a page that was working yesterday.
+    if (
+      !(await sharerMayPreview(
+        collection,
+        scope.entryId,
+        readAs,
+        render.locale
+      ))
+    ) {
       return false;
     }
 
@@ -245,9 +252,15 @@ export function previewDraftGate(
     return {
       entryId: scope.entryId,
       readAs,
+      ...(render.locale === undefined ? {} : { locale: render.locale }),
       ...(at === null ? {} : { at }),
       ...(render.embeddedDrafts
-        ? { embeddedDrafts: sharerMayPreview(readAs, render.locale) }
+        ? {
+            embeddedDrafts: {
+              allows: (embedded, id) =>
+                sharerMayPreview(embedded, id, readAs, render.locale),
+            },
+          }
         : {}),
     };
   };

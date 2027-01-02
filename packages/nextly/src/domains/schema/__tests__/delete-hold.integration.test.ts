@@ -1569,7 +1569,7 @@ describe.each(getConfiguredTestDialects())(
         });
         const applying = withStopPoints(
           async point => {
-            if (/: before statement 2$/.test(point)) {
+            if (point.endsWith(": before statement 2")) {
               atSecond();
               await go;
             }
@@ -2066,8 +2066,8 @@ describe.each(getConfiguredTestDialects())(
       60_000
     );
 
-    // MySQL's default isolation answers a transaction's plain reads from the snapshot its first read
-    // fixed. A transaction the caller opened that read anything before the save has the collection's
+    // REPEATABLE READ, named here as a caller may, answers a transaction's plain reads from the
+    // snapshot its first read fixed. One that read anything before the save has the collection's
     // definition as it was, and a write in it is made from that: the hold's own read is of the latest
     // commit, and the write is compared with it, refused naming a field it sets that the save
     // removed.
@@ -2086,23 +2086,26 @@ describe.each(getConfiguredTestDialects())(
         const afterSave = new Promise<void>(resolve => {
           saved = resolve;
         });
-        const writing = t.adapter.transaction(async tx => {
-          // The read that fixes the snapshot, of the collection's row among others.
-          await tx.selectOne("dynamic_collections", {
-            columns: ["id"],
-            where: { and: [{ column: "slug", op: "=", value: SLUG }] },
-          });
-          snapshotTaken();
-          await afterSave;
-          const setsNote = await createInCallersTransaction(t, tx, {
-            label: "set",
-            note: "late",
-          });
-          const keepsNote = await createInCallersTransaction(t, tx, {
-            label: "kept",
-          });
-          return { setsNote, keepsNote };
-        });
+        const writing = t.adapter.transaction(
+          async tx => {
+            // The read that fixes the snapshot, of the collection's row among others.
+            await tx.selectOne("dynamic_collections", {
+              columns: ["id"],
+              where: { and: [{ column: "slug", op: "=", value: SLUG }] },
+            });
+            snapshotTaken();
+            await afterSave;
+            const setsNote = await createInCallersTransaction(t, tx, {
+              label: "set",
+              note: "late",
+            });
+            const keepsNote = await createInCallersTransaction(t, tx, {
+              label: "kept",
+            });
+            return { setsNote, keepsNote };
+          },
+          { isolationLevel: "repeatable read" }
+        );
         await taken;
         // Saved on connections of its own, the caller's transaction still open.
         expect(
@@ -2318,7 +2321,7 @@ describe.each(getConfiguredTestDialects())(
       for (const note of ["a", "b", "c"]) await insert(t, note);
       const outcome = await withStopPoints(
         point => {
-          if (/: before statement 1$/.test(point)) {
+          if (point.endsWith(": before statement 1")) {
             throw new Error("stopped between the count and the delete");
           }
         },
@@ -2452,7 +2455,7 @@ describe.each(getConfiguredTestDialects())(
         const version = await schemaVersion(t);
         const outcome = await withStopPoints(
           point => {
-            if (/: before statement 2$/.test(point)) {
+            if (point.endsWith(": before statement 2")) {
               throw new Error("stopped between the deleting statements");
             }
           },
@@ -2524,7 +2527,7 @@ describe.each(getConfiguredTestDialects())(
         });
         const saving = withStopPoints(
           async point => {
-            if (!/: before statement 2$/.test(point)) return;
+            if (!point.endsWith(": before statement 2")) return;
             between();
             await goes;
           },

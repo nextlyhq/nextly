@@ -53,7 +53,6 @@ import {
 import { refuseBlankConsentText } from "./handlers/consent-text-check";
 import { registerForgettingSends } from "./handlers/forget-sends";
 import { registerFormClosing } from "./handlers/form-closing-hold";
-import { privateFileAttachments } from "./handlers/notification-files";
 import { refuseOneResponseFieldProblem } from "./handlers/one-response-field-check";
 import {
   oneResponseOptions,
@@ -75,7 +74,10 @@ import {
   runRetention,
 } from "./handlers/retention";
 import { registerSendHistory } from "./handlers/send-history";
-import { registerUploadClaims } from "./handlers/upload-claims";
+import {
+  registerFormUploadsRelease,
+  registerUploadClaims,
+} from "./handlers/upload-claims";
 import {
   registerUploadCleanup,
   type UploadCleanupDeps,
@@ -963,20 +965,27 @@ export function formBuilder(
         submissions: submissionSlug,
       });
 
+      // The uploads a submission names, claimed in the transaction storing
+      // it, and released in the one deleting it. After the closing hold, so
+      // the form's row is locked before an upload's.
+      registerUploadClaims(nextly, {
+        forms: formsSlug,
+        submissions: submissionSlug,
+        uploads: uploadsSlug,
+      });
+
       // Each notification queued inside the transaction that stores its
-      // submission, after the closing hold has let the submission in, its
-      // visitors' files attached as private files.
+      // submission, after the closing hold has let the submission in and its
+      // uploads are claimed for it: those files, and no others, go with it.
       const notificationFiles = {
         own: nextly.services.ownCollections,
         filesSlug,
+        uploadsSlug,
       };
       nextly.hooks.onInTransaction(submissionSlug, write =>
         queueSubmissionNotifications(write, resolvedConfig, nextly, {
           formsSlug,
-          attachments: privateFileAttachments(
-            notificationFiles,
-            write.transaction
-          ),
+          files: notificationFiles,
         })
       );
 
@@ -994,15 +1003,14 @@ export function formBuilder(
         resendDeps(nextly, resolvedConfig, notificationFiles)
       );
 
-      // The uploads a submission names, claimed in the transaction storing
-      // it, and released in the one deleting it (or its form). After the
-      // closing hold, so the form's row is locked before an upload's.
-      registerUploadClaims(nextly, {
+      // A deleted form's uploads that no submission claimed, released after its
+      // submissions are deleted with it.
+      registerFormUploadsRelease(nextly, {
         forms: formsSlug,
         submissions: submissionSlug,
         uploads: uploadsSlug,
       });
-      // And their files deleted once that deletion has committed.
+      // The files of released uploads, deleted once that has committed.
       registerUploadCleanup(nextly, uploadCleanup, {
         forms: formsSlug,
         submissions: submissionSlug,

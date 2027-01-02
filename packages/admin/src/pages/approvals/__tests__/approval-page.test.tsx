@@ -57,6 +57,16 @@ vi.mock("@admin/hooks/useDashboardUser", () => ({
   }),
 }));
 
+// These cases are about what a taken press does. Which presses are taken is
+// `approve-press.test.tsx`'s.
+vi.mock("@admin/hooks/usePersonsPress", () => ({
+  usePersonsPress: (_name: string, onPress: () => void) => ({
+    buttonRef: { current: null },
+    onClick: () => onPress(),
+    note: null,
+  }),
+}));
+
 import ApprovalPage from "../[id]";
 
 /** An error as the server's envelope answers it. */

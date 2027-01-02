@@ -58,10 +58,11 @@ const READS = {
   perLanguage: { inPlace: 2, held: 2 },
 };
 /**
- * How often a held save over a held change reads a field group's definition, measured before ids
- * a held change holds were judged against it.
+ * How often a held save over a held change asks for a field group's definition, none of them to
+ * judge the ids the held change holds. One asks whether a password lies in the field group, so
+ * that the data a save is given stays as it was; the transaction answers it from memory.
  */
-const DEFINITION_READS_BEFORE = 7;
+const DEFINITION_READS_BEFORE = 8;
 type Held = { title?: unknown; lines: Row[]; box: { lines: Row[] } };
 
 /** A document with a held change: its own rows, and a field group's placed on it. */

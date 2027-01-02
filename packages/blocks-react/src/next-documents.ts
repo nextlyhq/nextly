@@ -20,6 +20,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import {
   cachedFind,
+  draftLanguage,
   entryIdTag,
   isDraftModeRequest,
   releaseBoundedRevalidate,
@@ -269,7 +270,7 @@ export function componentSource(
           reader,
           collection,
           field,
-          locale,
+          locale: embedded.locale ?? locale,
           budget,
           placements,
           fieldAccessAs: embedded.readAs,
@@ -344,6 +345,8 @@ export type EmbeddedDrafts =
       readonly grant: EmbeddedDraftsGrant;
       /** The person who made the link, whose field rules each draft is read by. */
       readonly readAs: SharerIdentity;
+      /** The language the grant was decided in, which each draft is read in. */
+      readonly locale?: string;
     };
 
 /**
@@ -413,7 +416,7 @@ async function askedDrafts(
     slug: context.slug,
     ...(context.locale === undefined ? {} : { locale: context.locale }),
   });
-  const granted = embeddedGrantOf(answer, entry.id);
+  const granted = embeddedGrantOf(answer, entry.id, context.locale);
   return granted === undefined
     ? PUBLISHED_ONLY
     : { kind: "granted", ...granted };
@@ -426,8 +429,12 @@ async function askedDrafts(
  */
 function embeddedGrantOf(
   answer: unknown,
-  entryId: unknown
-): { grant: EmbeddedDraftsGrant; readAs: SharerIdentity } | undefined {
+  entryId: unknown,
+  /** The language the page is drawn in, or undefined where its route names none. */
+  routed: string | undefined
+):
+  | { grant: EmbeddedDraftsGrant; readAs: SharerIdentity; locale?: string }
+  | undefined {
   if (typeof answer !== "object" || answer === null) return undefined;
   const granted = answer as {
     entryId?: unknown;
@@ -443,6 +450,10 @@ function embeddedGrantOf(
   // every field, whatever the person who made the link may see.
   const readAs = granted.readAs;
   if (typeof readAs !== "object" || readAs === null) return undefined;
+  // Decided in another language than the page's: what it embeds is drawn
+  // published, as the page is.
+  const language = draftLanguage(answer, routed);
+  if (language === null) return undefined;
   const embedded = granted.embeddedDrafts;
   if (typeof embedded !== "object" || embedded === null) return undefined;
   const allows = (embedded as { allows?: unknown }).allows;
@@ -450,6 +461,7 @@ function embeddedGrantOf(
     ? {
         grant: embedded as EmbeddedDraftsGrant,
         readAs: readAs as SharerIdentity,
+        ...language,
       }
     : undefined;
 }
@@ -550,7 +562,7 @@ function regionRowReader(
     const drafted = await readDraftRows(allowed, {
       reader,
       collection,
-      locale,
+      locale: embedded.locale ?? locale,
       budget,
       depth: 0,
       fieldAccessAs: embedded.readAs,

@@ -20,6 +20,7 @@ import {
   extractWorkflowFilter,
   IN_RELEASE_KEY,
   PENDING_CHANGE_KEY,
+  workflowValueProblems,
 } from "../workflow-filter";
 
 /** The problems a call refused with, or a failure when it did not refuse. */
@@ -142,8 +143,10 @@ describe("the workflow keys at the top level of a REST filter", () => {
       { _inRelease: { scheduled_before: "2026-10-28T09:00:00Z" } },
       IN_RELEASE_KEY,
     ],
-  ])("refuses %s as malformed", (_name, where, key) => {
-    expect(refusal(fromJson(where))).toEqual([
+  ])("finds %s malformed, once the caller is known", (_name, where, key) => {
+    // Read as it is written: what the key takes is told to whoever may filter by it alone.
+    expect(parseWhereParam(JSON.stringify(where))).toEqual(where);
+    expect(workflowValueProblems(where)).toEqual([
       expect.objectContaining({
         code: "FILTER_INVALID_OPERAND",
         path: `where.${key}`,
@@ -151,9 +154,9 @@ describe("the workflow keys at the top level of a REST filter", () => {
     ]);
   });
 
-  it("refuses a bracket bound with no zone, as the JSON form is refused", () => {
+  it("finds a bracket bound with no zone malformed, as the JSON form is", () => {
     expect(
-      refusal(() =>
+      workflowValueProblems(
         parseWhereParam(
           undefined,
           "where[_inRelease][scheduledBefore]=2026-10-28T09:00:00"
@@ -201,12 +204,15 @@ describe("every reserved top-level key", () => {
 });
 
 describe("_strandedStage", () => {
-  it("is read from JSON as true, and refuses false as an invalid operand", () => {
+  it("is read from JSON as true, and false is an invalid operand", () => {
     expect(parseWhereParam(JSON.stringify({ _strandedStage: true }))).toEqual({
       _strandedStage: true,
     });
     expect(
-      refusal(fromJson({ _strandedStage: false })).map(p => [p.code, p.path])
+      workflowValueProblems({ _strandedStage: false }).map(p => [
+        p.code,
+        p.path,
+      ])
     ).toEqual([["FILTER_INVALID_OPERAND", "where._strandedStage"]]);
   });
 

@@ -315,7 +315,10 @@ export class CollectionEntryService extends BaseService {
       this.accessService,
       this.hookService,
       fieldGroupDataService,
-      localizationSource
+      localizationSource,
+      // A save's answer where its caller's read is limited: that read, asked
+      // through this service so its rules are told the languages it involves.
+      read => this.getEntry(read)
     );
     this.bulkService = new CollectionBulkService(
       adapter,
@@ -1411,8 +1414,14 @@ export class CollectionEntryService extends BaseService {
    * Rebuild the record of which media items every entry of a collection uses,
    * for `nextly media reindex-usage`. Returns how many entries it read.
    */
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
-    return this.mutationService.rebuildMediaUsage(collectionName);
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
+    return this.mutationService.rebuildMediaUsage(
+      collectionName,
+      heldLanguages
+    );
   }
 
   /**

@@ -27,6 +27,13 @@ vi.mock("../../../domains/widgets/reader-content", async importOriginal => ({
   readableCollectionSlugs: () => Promise.resolve(["broken", "posts"]),
   queryableSlugs: (_kind: string, readable: readonly string[]) => [...readable],
 }));
+// Who is told of unpublished work is its own suite's; here the reader is told of all but `untold`.
+const untold = new Set<string>();
+vi.mock("../../../auth/access/told-of-unpublished-work", () => ({
+  toldOfUnpublishedWork: (slug: string) => Promise.resolve(!untold.has(slug)),
+  toldOfWorkIn: (slugs: readonly string[]) =>
+    Promise.resolve(slugs.filter(slug => !untold.has(slug))),
+}));
 // A reader of no releases and no Single: only the unpublished kind's
 // collection parts are in the answer.
 vi.mock("../../../domains/releases/releases-widget-source", () => ({
@@ -72,6 +79,7 @@ async function buckets() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  untold.clear();
   setNextlyLogger({
     error: () => {},
     warn,
@@ -134,5 +142,23 @@ describe("a collection Needs attention cannot count", () => {
 
     // Not absent, which would read as "All clear" over a list never read.
     expect(await buckets()).toEqual({ unpublished: "0+" });
+  });
+
+  it("is never asked for a reader not told of its unpublished work, who sees the card without it and with no floor", async () => {
+    countEntriesUpTo.mockResolvedValue({
+      success: true,
+      data: { count: 1, atLeast: false },
+    });
+    untold.add("broken");
+    expect(await buckets()).toEqual({
+      unpublished: "1",
+      [attentionPartKey("unpublished", "collection", "posts")]: "1",
+    });
+
+    untold.add("posts");
+    countEntriesUpTo.mockClear();
+    expect(await buckets()).toEqual({});
+    expect(countEntriesUpTo).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
   });
 });

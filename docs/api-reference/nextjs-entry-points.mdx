@@ -3,7 +3,7 @@ title: Next.js entry points
 description: Every export of Nextly's Next.js entry points, by subpath, what each is for and where a new app uses it, and the recommended next.config.
 ---
 
-Nextly's Next.js code lives behind its own subpaths, so the `nextly` root and `nextly/config` load in any Node.js process, with no Next.js at all. This page names every export of those subpaths: `nextly/next`, `nextly/runtime`, `nextly/cache-handler`, `nextly/cache-handlers`, `nextly/actions`, and the `/next` subpaths of `@nextlyhq/blocks-react`, `@nextlyhq/plugin-accounts` and `@nextlyhq/plugin-seo`. For each it says what the export is for and where a new app uses it. Many are marked `@experimental` in their own documentation: their shape may still change before a stable release.
+Nextly's Next.js code lives behind its own subpaths, so the `nextly` root and `nextly/config` load in any Node.js process, with no Next.js at all. This page names every export of those subpaths: `nextly/next`, `nextly/runtime`, `nextly/cache-handler`, `nextly/cache-handlers`, `nextly/actions`, and the `/next` subpaths of `@nextlyhq/blocks-react`, `@nextlyhq/plugin-accounts`, `@nextlyhq/plugin-mcp` and `@nextlyhq/plugin-seo`. For each it says what the export is for and where a new app uses it. Many are marked `@experimental` in their own documentation: their shape may still change before a stable release.
 
 A check in the repository reads these subpaths' exports and fails when this page leaves one out, so the list here is complete.
 
@@ -255,6 +255,7 @@ What a Next.js app's routes and server code use: the API route, caching, metadat
 | --------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
 | `deferToRequest`            | Waits for the request; does nothing outside one or without Next.js                     | data code on the server                   |
 | `isDraftModeRequest`        | Whether this is a Next.js draft mode request                                           | pages that show drafts                    |
+| `draftLanguage`             | The language to read a granted draft in, or `null` where it was granted in another     | plugins and Nextly itself; rarely an app  |
 | `openNamedQueryFrame`       | Opens the frame a page builder named query runs in                                     | plugins and Nextly itself; rarely an app  |
 | `NamedQueryFrame`           | A named query's frame: `run` runs inside it, and `read` is its only way to read        | plugins and Nextly itself; rarely an app  |
 | `readPublicSiteSettings`    | Reads the site's public settings                                                       | a layout or page that shows site settings |
@@ -440,6 +441,18 @@ Visitor accounts in a Next.js app: who is signed in, the server actions behind t
 | `linkPageToken`                 | What an email-link page's form sends as its token: empty when the cookie holds it, else the link's token or a message | the email-link pages                     |
 | `LinkPageToken`                 | A link page's token, or no token with a message                                                                       | the email-link pages                     |
 | `LinkPage`                      | Which email-link page: verify, not me, reset, confirm or cancel an address change, accept an invitation               | the email-link pages                     |
+
+## `@nextlyhq/plugin-mcp/next`
+
+The two route files through which AI apps find out how to sign in. They answer 404 while the plugin serves no sign-in. See [MCP](/docs/plugins/mcp#the-two-route-files-experimental).
+
+| Export                     | What it is for                                                                 | Where a new app uses it                                       |
+| -------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `authorizationServerRoute` | The authorization server's metadata, passed on from the MCP plugin             | `app/.well-known/oauth-authorization-server/route.ts`         |
+| `protectedResourceRoute`   | The MCP endpoint's metadata, passed on from the MCP plugin                     | `app/.well-known/oauth-protected-resource/[...path]/route.ts` |
+| `NextlyHandlers`           | The part of `createDynamicHandlers()`'s result both take                       | the two route files                                           |
+| `WellKnownRouteOptions`    | `apiRoute` and `path`, for a site that serves Nextly or the endpoint elsewhere | the two route files                                           |
+| `WellKnownRoute`           | What each gives back: the file's `GET` and `OPTIONS`                           | the two route files                                           |
 
 ## `@nextlyhq/plugin-seo/next`
 

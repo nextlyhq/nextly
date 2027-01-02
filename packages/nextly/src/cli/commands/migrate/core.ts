@@ -39,6 +39,7 @@ import {
   writeRegistryRows,
 } from "../../../domains/schema/schema-version";
 import { NextlyError } from "../../../errors";
+import { failureText } from "../../../errors/failure-text";
 import type { SupportedDialect } from "../../utils/adapter";
 
 import {
@@ -237,9 +238,9 @@ export async function migrateCore(
         unreadable: ["collection", "single", "field group"],
       };
       deps.logger.warn(
-        `Migration metadata was not recorded: ${
-          error instanceof Error ? error.message : String(error)
-        }. The tables are in place; run \`nextly migrate\` again to record it.`
+        `Migration metadata was not recorded: ${failureText(
+          error
+        )}. The tables are in place; run \`nextly migrate\` again to record it.`
       );
     }
   };

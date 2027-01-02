@@ -220,7 +220,10 @@ describe.each(getConfiguredTestDialects())(
       // Letters are read in every language but Spanish: a row read by Sam names no Spanish part,
       // whatever stage it stands in.
       t = await bootSteps(dialect);
-      await person(t, "sam", [["read", "letters"]]);
+      await person(t, "sam", [
+        ["read", "letters"],
+        ["update", "letters"],
+      ]);
       const id = await entry(t, "letters");
       await seedState(t, partOf("letters", id, "es"), "legal", {
         definitionHash: HASH,
@@ -239,12 +242,46 @@ describe.each(getConfiguredTestDialects())(
       expect(parts.length).toBeGreaterThan(0);
     });
 
+    it("gives somebody who only reads the collection no review key, whatever stage a row stands in", async () => {
+      t = await bootSteps(dialect);
+      await person(t, "sam", [
+        ["read", "pages"],
+        ["update", "pages"],
+      ]);
+      await person(t, "ori", [["read", "pages"]]);
+      const system: WorkflowCaller = { kind: "system" };
+      const sent = await entry(t, "pages");
+      await take(t, "pages", sent, "send", system);
+      await entry(t, "pages");
+
+      const rowsOf = async (id: string) =>
+        (
+          await t!.nextly.find({
+            collection: "pages",
+            status: "all",
+            overrideAccess: false,
+            user: { id },
+            reviewState: true,
+          } as never)
+        ).items as Doc[];
+      const told = await rowsOf("ori");
+      expect(told).toHaveLength(2);
+      for (const row of told) expect(row).not.toHaveProperty("_review");
+      // The control: whoever works on the collection is given it for the same rows.
+      const worked = await rowsOf("sam");
+      expect(worked).toHaveLength(2);
+      for (const row of worked) expect(row).toHaveProperty("_review");
+    });
+
     it("gives a visitor's rows, and a read that does not ask, no review key at all", async () => {
       t = await bootSteps(dialect, undefined, {
         collections: [notices],
         seedPublic: true,
       });
-      await person(t, "sam", [["read", "notices"]]);
+      await person(t, "sam", [
+        ["read", "notices"],
+        ["update", "notices"],
+      ]);
       const id = await entry(t, "notices");
       await (
         t.getService("collectionsHandler") as CollectionsHandler
@@ -372,7 +409,10 @@ describe.each(getConfiguredTestDialects())(
 
     it("reads a page's last moves in the same statements for one row as for fifty", async () => {
       t = await bootSteps(dialect);
-      await person(t, "sam", [["read", "pages"]]);
+      await person(t, "sam", [
+        ["read", "pages"],
+        ["update", "pages"],
+      ]);
       const system: WorkflowCaller = { kind: "system" };
       const ids: string[] = [];
       for (let at = 0; at < 50; at += 1) {
@@ -430,7 +470,9 @@ describe.each(getConfiguredTestDialects())(
       t = await bootSteps(dialect, undefined, { collections: [circulars] });
       await person(t, "sam", [
         ["read", "circulars"],
+        ["update", "circulars"],
         ["read", "letters"],
+        ["update", "letters"],
       ]);
       const system: WorkflowCaller = { kind: "system" };
       const created = async (team: string) =>

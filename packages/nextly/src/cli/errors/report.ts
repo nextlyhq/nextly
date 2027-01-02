@@ -10,6 +10,7 @@
 
 import pc from "picocolors";
 
+import { storableErrorOf } from "../../errors/failure-text";
 import { debugSwitchOn } from "../../shared/lib/debug-switch";
 import { runConsentRefusal } from "../local-owner/setup-only";
 import { recordRunErrorCode } from "../usage-data/run-error";
@@ -182,6 +183,6 @@ export function exitWithJsonError(document: unknown, error?: unknown): never {
   if (cause !== undefined) recordRunErrorCode(toCliError(cause).code);
   // Before the write, so the document arrives whole even on a pipe.
   finishWritesBeforeExit(process.stdout);
-  console.log(JSON.stringify(document, null, 2));
+  console.log(JSON.stringify(storableErrorOf(document), null, 2));
   return process.exit(refused === undefined ? 1 : refusalStatus());
 }

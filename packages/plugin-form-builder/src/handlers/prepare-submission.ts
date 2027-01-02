@@ -33,6 +33,7 @@ import {
   generateZodSchema,
   getValidationErrors,
   getValidationIssues,
+  keepsLineBreaks,
   type ValidationIssue,
   transformFormData,
 } from "../utils/generate-schema";
@@ -56,10 +57,20 @@ const TEXT_FORM_FIELDS = new Set([
 ]);
 
 /**
+ * Whether the server cleans a field type's answer of markup before keeping
+ * or judging it (`sanitizeSubmissionData`). The plugin's page script is told
+ * the same of each answer it reads (`answerTypesOf`).
+ */
+export function isSanitizedFieldType(type: string): boolean {
+  return TEXT_FORM_FIELDS.has(type);
+}
+
+/**
  * Sanitize form submission data by stripping HTML tags from free-text fields.
  *
  * Iterates over the form's field definitions and applies `stripHtmlTags()`
- * to values whose field type is in `TEXT_FORM_FIELDS`. Non-string values
+ * to values whose field type is in `TEXT_FORM_FIELDS`; a textarea's answer
+ * keeps its line breaks (`keepsLineBreaks`). Non-string values
  * and constrained fields (select, radio, checkbox, etc.) are left unchanged.
  *
  * Mutates the data object in place for efficiency.
@@ -73,12 +84,14 @@ export function sanitizeSubmissionData(
 ): void {
   for (const field of fields) {
     // Plugin field types are not in TEXT_FORM_FIELDS, so they skip naturally.
-    if (!TEXT_FORM_FIELDS.has(field.type)) continue;
+    if (!isSanitizedFieldType(field.type)) continue;
 
     const value = data[field.name];
     if (typeof value !== "string") continue;
 
-    data[field.name] = stripHtmlTags(value);
+    data[field.name] = stripHtmlTags(value, {
+      keepLineBreaks: keepsLineBreaks(field.type),
+    });
   }
 }
 

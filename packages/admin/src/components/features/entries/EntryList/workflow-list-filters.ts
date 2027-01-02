@@ -24,18 +24,42 @@ export function choosesReviewFilter(param: string): boolean {
   return name === STAGE_FILTER || name === REVIEW_FILTER;
 }
 
+/** Whether the choice a `pf` value makes is one of `offered`. */
+export const isOffered = (
+  param: string,
+  offered: readonly ListFilter[]
+): boolean =>
+  offered.some(filter =>
+    filter.options.some(option => param === `${filter.name}:${option.value}`)
+  );
+
+/**
+ * `collection` as this reader's list draws it: without its workflow where they are not told how its
+ * entries stand in review, so the list has no Review column and no bulk move.
+ */
+export function forReader<
+  T extends { workflow?: unknown; reviewShown?: boolean },
+>(collection: T | undefined): T | undefined {
+  return collection?.reviewShown === false && collection.workflow
+    ? { ...collection, workflow: null }
+    : collection;
+}
+
 /**
  * The review filters a collection's list offers: none where no workflow holds it; the stage
- * filter only where its stages are known.
+ * filter only where its stages are known. A reader who is not told how its entries stand in review
+ * (`reviewShown: false`) is offered what is given to them alone: "Assigned to me" and "Waiting for
+ * my review", which the server answers to whoever may read the collection.
  */
 export function workflowListFilters(
   workflow:
     | { stages?: readonly { name: string; label: string }[] }
     | null
-    | undefined
+    | undefined,
+  reviewShown = true
 ): ListFilter[] {
   if (!workflow) return [];
-  const stages = workflow.stages ?? [];
+  const stages = reviewShown ? (workflow.stages ?? []) : [];
   return [
     ...(stages.length > 0
       ? [
@@ -64,11 +88,15 @@ export function workflowListFilters(
           label: "Waiting for my review",
           where: { _waitingForMe: true },
         },
-        {
-          value: "changed",
-          label: "Changed since approved",
-          where: { _changedSinceApproved: true },
-        },
+        ...(reviewShown
+          ? [
+              {
+                value: "changed",
+                label: "Changed since approved",
+                where: { _changedSinceApproved: true },
+              },
+            ]
+          : []),
       ],
     },
   ];

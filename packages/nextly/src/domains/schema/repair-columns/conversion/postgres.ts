@@ -15,6 +15,7 @@
 
 import { sql, TransactionRollbackError, type SQL } from "drizzle-orm";
 
+import { failureText } from "../../../../errors/failure-text";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { querySqlRows } from "../../pipeline/classifier/count-helpers";
 import type { PgCollation } from "../../pipeline/live-table-facts";
@@ -765,7 +766,7 @@ function messageOf(error: unknown): string {
     error instanceof Error && error.cause instanceof Error
       ? error.cause
       : error;
-  return cause instanceof Error ? cause.message : String(cause);
+  return failureText(cause);
 }
 
 /**

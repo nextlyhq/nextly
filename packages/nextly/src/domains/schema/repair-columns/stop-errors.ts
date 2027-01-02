@@ -9,7 +9,8 @@
  * @module domains/schema/repair-columns/stop-errors
  */
 import { NextlyError } from "../../../errors";
-import { shellQuote } from "../migrate/drift-error";
+import { failureText } from "../../../errors/failure-text";
+import { shellWord } from "../../../shared/lib/shell-word";
 import { BLANK_FILE_LINE } from "../migrate/history-line-names";
 import { describeHolder, type SchemaLockHolder } from "../pipeline/schema-lock";
 
@@ -214,7 +215,7 @@ export function appliedSnapshotsMissingError(
     {
       what: `The applied ${one ? "migration" : "migrations"} ${listed(migrations.map(name => `\`${name}\``))} ${one ? "has" : "have"} no snapshot in \`meta/\`.`,
       why: `${one ? "It is" : "They are"} newer than \`${newest}\`, whose snapshot is the newest applied one there is, ${UNKNOWN_APPLIED}`,
-      next: `Restore ${snapshots} from version control. For SQL you wrote yourself, which has none, put its file back if it was removed and add the line \`${BLANK_FILE_LINE}\` to its header, above \`-- UP\`, then accept the edit with \`nextly migrate:resolve --applied ${one ? shellQuote(migrations[0]) : "<migration>"} --skip-verify\`. Then run \`nextly repair-columns\` again.`,
+      next: `Restore ${snapshots} from version control. For SQL you wrote yourself, which has none, put its file back if it was removed and add the line \`${BLANK_FILE_LINE}\` to its header, above \`-- UP\`, then accept the edit with \`nextly migrate:resolve --applied ${one ? shellWord(migrations[0], "migration") : "<migration>"} --skip-verify\`. Then run \`nextly repair-columns\` again.`,
     },
     { migrations, newest }
   );
@@ -260,8 +261,7 @@ export function snapshotWithoutEntitiesError(
 }
 
 /** The system's own words for a read that failed. */
-const readFailure = (cause: unknown) =>
-  cause instanceof Error ? cause.message : String(cause);
+const readFailure = (cause: unknown) => failureText(cause);
 
 /** Whether the system refused a read for want of permission. */
 const isPermission = (cause: unknown) =>

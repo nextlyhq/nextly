@@ -3,8 +3,9 @@
 /**
  * `/admin/cli-sign-in/code`: where a person approves a phone sign-in
  * (@experimental). `nextly login --device` shows a short code and this
- * page's link, with the code in it; opened without one, the page asks for
- * the code.
+ * page's link, with the code in it. The page opens on the code, filled in
+ * from the link or to be typed, and looks up the sign-in waiting for it once
+ * the person continues.
  *
  * A signed-in page: a signed-out visitor is asked to sign in and comes back
  * here with the same code. The page shows the code again beside what is
@@ -13,7 +14,7 @@
  */
 import { Button, Input } from "@nextlyhq/ui";
 import type { FormEvent, JSX } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { AuthStatusCard } from "@admin/components/shared/auth/AuthStatusCard";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
@@ -38,13 +39,16 @@ type PageState = { kind: "entering"; problem?: string } | CliSignInPageState;
 const NOT_FOUND =
   "No sign-in is waiting for that code. Check the code in your terminal; it lasts ten minutes.";
 
-/** Where the person types the code their terminal shows. */
+/** Where the person checks the link's code, or types their terminal's. */
 function CodeEntryCard({
+  isFromLink,
   code,
   problem,
   onChange,
   onSubmit,
 }: {
+  /** Whether the page's link filled the code in. */
+  isFromLink: boolean;
   code: string;
   problem?: string;
   onChange: (code: string) => void;
@@ -57,7 +61,11 @@ function CodeEntryCard({
   return (
     <AuthStatusCard
       title="Sign in a command line"
-      description="Enter the code your terminal shows. You will see what is asking before you approve."
+      description={`${
+        isFromLink
+          ? "Check that this is the code your terminal shows, then continue."
+          : "Enter the code your terminal shows."
+      } You will see what is asking before you approve.`}
     >
       <form onSubmit={submit} className="flex flex-col gap-4">
         <label
@@ -100,13 +108,18 @@ export default function CliSignInCodePage({
 }: CliSignInCodePageProps): JSX.Element {
   const fromLink =
     typeof searchParams?.code === "string" ? searchParams.code : "";
+  // Another link's code begins the page again: nothing of the sign-in it
+  // showed, or was looking up, is kept.
+  return <CodeSignIn key={fromLink} fromLink={fromLink} />;
+}
+
+/** The page for one link: its code, then the sign-in waiting for it. */
+function CodeSignIn({ fromLink }: { fromLink: string }): JSX.Element {
   const [code, setCode] = useState(fromLink);
-  const [state, setState] = useState<PageState>(
-    fromLink ? { kind: "loading" } : { kind: "entering" }
-  );
+  const [state, setState] = useState<PageState>({ kind: "entering" });
   const [busy, setBusy] = useState<"approve" | "deny" | null>(null);
   // The code whose sign-in is on screen: Approve and Deny send this one,
-  // never a code typed or linked since.
+  // never a code typed since.
   const [shownCode, setShownCode] = useState<string | null>(null);
   // Which lookup is the latest: an earlier one that answers late is
   // dropped, so it never replaces the sign-in a later one found.
@@ -130,11 +143,6 @@ export default function CliSignInCodePage({
       });
     }
   }
-
-  // The code the link carried is looked up once, as the page opens.
-  useEffect(() => {
-    if (fromLink) void find(fromLink);
-  }, [fromLink]);
 
   async function decide(choice: "approve" | "deny"): Promise<void> {
     if (shownCode === null) return;
@@ -160,6 +168,7 @@ export default function CliSignInCodePage({
     return (
       <CliSignInFrame>
         <CodeEntryCard
+          isFromLink={fromLink !== ""}
           code={code}
           problem={state.problem}
           onChange={setCode}

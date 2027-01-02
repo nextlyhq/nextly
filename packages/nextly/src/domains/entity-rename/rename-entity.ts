@@ -20,6 +20,10 @@ import { container } from "../../di";
 import { collectionTag, singleTag } from "../../revalidation/compute-tags";
 import type { CacheRevalidator } from "../../revalidation/types";
 import { writingPermissions } from "../../services/lib/permissions";
+import {
+  assertNoOpenTransaction,
+  type OpenTransactionProbe,
+} from "../../shared/lib/open-transaction";
 import type { Logger } from "../../shared/types";
 import { clearRegistryRowCache } from "../dynamic-collections/services/collection-row-cache";
 import { countRegistryWriteOn } from "../schema/schema-version";
@@ -74,10 +78,12 @@ import {
  * registry rows as it left them and the judgement published, as after a Schema
  * Builder save (`refreshAfterBuilderSave`), so the workflow a renamed entity
  * names governs it under its new slug in this process at once rather than at
- * the next start. Still holding the schema lock where the rename is not nested
- * in an enclosing transaction, so no later save's judgement is published under
- * this one's; where it is nested, once that transaction commits. Nothing is
- * judged for an entity no workflow bears on.
+ * the next start. Still holding the schema lock, so no later save's judgement
+ * is published under this one's. Nothing is judged for an entity no workflow
+ * bears on.
+ *
+ * Refused inside a transaction the calling flow has open, before the lock and
+ * any write (`assertRenameOnItsOwn`).
  */
 export async function renameEntity<T>(
   adapter: DrizzleAdapter,
@@ -94,6 +100,7 @@ export async function renameEntity<T>(
   }
 ): Promise<T | null> {
   const { dialect, move, writeRegistry, judgeTarget, logger } = input;
+  assertRenameOnItsOwn(adapter, move);
   const written = await withSchemaChangeExcluded(
     {
       adapter,
@@ -127,16 +134,13 @@ export async function renameEntity<T>(
             return row;
           })
       );
-      // Judged from the committed rows: run now where the rename's transaction was its own, held
-      // until the enclosing one commits where it was nested, and dropped if that rolls back. The
-      // row cache is cleared first, once the rename is durable: a read of the old slug made while
-      // the rename was uncommitted could have kept the old row after the clear inside it, and
-      // must not be served once the judgement no longer names that slug.
+      // Judged from the committed rows. The row cache is cleared first, once the rename is
+      // durable: a read of the old slug made while the rename was uncommitted could have kept
+      // the old row after the clear inside it, and must not be served once the judgement no
+      // longer names that slug.
       if (row !== null) {
-        await adapter.afterCommit(() => {
-          clearRegistryRowCache();
-          return workflowsFollowRename(move);
-        });
+        clearRegistryRowCache();
+        await workflowsFollowRename(move);
       }
       return row;
     }
@@ -151,6 +155,22 @@ export async function renameEntity<T>(
   }
   if (written !== null) await flushCachedContent(move);
   return written;
+}
+
+/**
+ * Refuse a rename inside a transaction the calling flow has open: what follows
+ * its commit (the judgement, the caches, the read of the row under its new
+ * slug) would run before that transaction has ended. `renameEntity` asks it;
+ * a caller that reads for the rename first asks it before that read.
+ */
+export function assertRenameOnItsOwn(
+  adapter: OpenTransactionProbe,
+  move: EntitySlugMove
+): void {
+  assertNoOpenTransaction(
+    adapter,
+    `Renaming ${move.kind} "${move.from}" to "${move.to}"`
+  );
 }
 
 /**

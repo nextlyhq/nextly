@@ -16,7 +16,9 @@ const LABELS: Readonly<Record<string, string>> = {
   claude: "Claude Code",
   codex: "Codex",
   cowork: "Claude Cowork",
-  cursor: "Cursor",
+  // Its name since 30 November 2026. A pass asked for before keeps "Cursor".
+  cursor: "Grok Build",
+  // Its maker names a new terminal tool, and says of this one only that it keeps working.
   "cursor-cli": "Cursor CLI",
   devin: "Devin",
   gemini: "Gemini CLI",

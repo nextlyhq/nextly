@@ -80,9 +80,9 @@ export interface FindSingleArgs<TSlug extends SingleSlug = SingleSlug>
    * to the same service option, so a Single and a collection entry are read the
    * same way rather than through two spellings of one idea.
    *
-   * Gated by trust in the service: a caller who cannot edit the document still
-   * gets the published values, so this never exposes a draft to a read-only
-   * caller.
+   * Trusted code is always shown it; any other caller only where they may save
+   * the language read or put it live, so this never exposes a draft to a
+   * read-only caller, who gets the published values.
    *
    * @default false
    */

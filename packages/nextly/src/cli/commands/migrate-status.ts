@@ -88,7 +88,9 @@ import {
   type SchemaLockReading,
 } from "../../domains/schema/pipeline/schema-lock";
 import { reportedSchemaVersion } from "../../domains/schema/schema-version";
+import { storableErrorOf } from "../../errors/failure-text";
 import { describeError, NextlyError } from "../../errors/index";
+import { leftOutModulesOf } from "../../plugins/part-states";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import type {
   MigrationErrorJson,
@@ -456,7 +458,8 @@ export async function runMigrateStatus(
 
     const migrationStatuses = buildMigrationStatuses(
       migrationFiles,
-      appliedMigrations
+      appliedMigrations,
+      leftOutModuleNames(configResult.config.plugins ?? [], options.plugin)
     );
 
     const failedRollbacks = failedRollbacksSinceApply(
@@ -650,7 +653,8 @@ function summaryOf(
       "applied",
       "applied (modified)",
       "applied (file missing)",
-      "applied (file removed)"
+      "applied (file removed)",
+      "applied (part off)"
     ),
     pending: count("pending"),
     failed: count("failed"),
@@ -663,7 +667,8 @@ function summaryOf(
  * The migrations `--check` finds out of step, read from the statuses the listing shows: one in
  * the folder not applied here, one whose run failed or stopped with no outcome, one applied here
  * whose file the folder lacks, and one whose file changed since it ran. A file removed on purpose
- * (`migrate:resolve --removed`) is in step, as `nextly migrate` takes it.
+ * (`migrate:resolve --removed`) is in step, as `nextly migrate` takes it, and so is a plugin's
+ * migration that belongs to an optional part the configuration leaves off.
  *
  * Two more, read beside the statuses: an applied migration whose newest rollback failed or stopped
  * part-way (`possiblyPartial`), since part of its DOWN may have committed and the schema may no
@@ -679,6 +684,7 @@ function outOfStepMigrations(
     {
       applied: null,
       "applied (file removed)": null,
+      "applied (part off)": null,
       pending: "not applied here",
       failed: "failed",
       unfinished: "failed: its last attempt recorded no outcome",
@@ -1177,9 +1183,29 @@ function configuredPlugin(
   return plugins.find(p => p.name === name);
 }
 
-/** An applied record whose file the folder lacks: removed on purpose when recorded so, else missing. */
-function missingFileStatus(record: MigrationRecord): MigrationStatus["status"] {
+/**
+ * The ledger filenames of the modules `plugin`'s left-out parts bring (`leftOutModulesOf`): the
+ * plugin ships them still, so an applied one is not missing.
+ */
+function leftOutModuleNames(
+  plugins: readonly PluginDefinition[],
+  plugin: string | undefined
+): ReadonlySet<string> {
+  if (plugin === undefined) return new Set();
+  const modules = leftOutModulesOf(plugins).get(plugin) ?? [];
+  return new Set(modules.map(name => qualifiedFilename(plugin, name)));
+}
+
+/**
+ * An applied record whose file the folder lacks: removed on purpose when recorded so, of a part
+ * that is off when `leftOut` names it, else missing.
+ */
+function missingFileStatus(
+  record: MigrationRecord,
+  leftOut: ReadonlySet<string>
+): MigrationStatus["status"] {
   if (record.status !== "applied") return record.status;
+  if (leftOut.has(record.filename)) return "applied (part off)";
   return record.removed === true
     ? "applied (file removed)"
     : "applied (file missing)";
@@ -1187,7 +1213,8 @@ function missingFileStatus(record: MigrationRecord): MigrationStatus["status"] {
 
 export function buildMigrationStatuses(
   files: readonly MigrationEntry[],
-  applied: MigrationRecord[]
+  applied: MigrationRecord[],
+  leftOut: ReadonlySet<string> = new Set()
 ): MigrationStatus[] {
   const stripSql = (f: string): string => f.replace(/\.sql$/i, "");
   const appliedMap = new Map(applied.map(m => [stripSql(m.filename), m]));
@@ -1220,7 +1247,7 @@ export function buildMigrationStatuses(
         status,
         appliedAt: record.appliedAt,
         durationMs: record.durationMs,
-        errorJson: record.errorJson,
+        errorJson: storableErrorOf(record.errorJson),
         checksumMismatch,
         ...marked,
       });
@@ -1242,10 +1269,10 @@ export function buildMigrationStatuses(
   for (const [filename, record] of appliedMap) {
     statuses.push({
       filename,
-      status: missingFileStatus(record),
+      status: missingFileStatus(record, leftOut),
       appliedAt: record.appliedAt,
       durationMs: record.durationMs,
-      errorJson: record.errorJson,
+      errorJson: storableErrorOf(record.errorJson),
       checksumMismatch: false,
     });
   }

@@ -3,17 +3,19 @@
 /**
  * The approval page's screen (@experimental): a page of its own, apart from
  * the admin's frame, since it is opened from a link on a phone or in a
- * browser to answer one request. A bar with the site's mark, its name and who
- * is signed in, and one card: the request (the site it would run on, who
- * asks and what, its detail, who it is for, whether it can be undone, and
- * its full list one tap away), then either the two answers or how it stands.
+ * browser to answer one request. Drawn inside `ApprovalFrame`, a bar and one
+ * card, which holds the request (the site it would run on, who asks and what,
+ * its detail, who it is for, whether it can be undone, and its full list one
+ * tap away), then either the two answers or how it stands.
  *
  * "Don't allow" comes before "Approve" in the reading order, and neither is
  * focused when the page opens. No answer is offered until the request's
- * words are on screen. While an answer is sent both are disabled, and once
- * it is answered focus moves to the box that says how the request stands.
+ * words are on screen. "Approve" and "Start it now" take a press only from a
+ * person with the page in front of them (`usePersonsPress`); "Don't allow"
+ * answers at once. While an answer is sent both are disabled, and once it is
+ * answered focus moves to the box that says how the request stands.
  */
-import { Avatar, AvatarFallback, Button, Skeleton } from "@nextlyhq/ui";
+import { Button, Skeleton } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -31,9 +33,10 @@ import {
   User,
   XCircle,
 } from "@admin/components/icons";
-import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
+import { PressNoteLine } from "@admin/components/shared/PressNoteLine";
 import { ROUTES } from "@admin/constants/routes";
 import { UI } from "@admin/constants/ui";
+import { usePersonsPress } from "@admin/hooks/usePersonsPress";
 import { cn } from "@admin/lib/utils";
 import type { ApprovalPageView } from "@admin/services/approvalsApi";
 
@@ -51,82 +54,6 @@ import {
   type RanRow,
 } from "./approval-words";
 import type { ApprovalChoice, ApprovalPageState } from "./useApprovalRequest";
-
-/** A person's initials, for their avatar: "Sara Malik" → "SM". */
-function initialsOf(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map(word => word.charAt(0).toUpperCase())
-    .join("");
-}
-
-/** The page's own bar: the site's mark, its name, and who is signed in. */
-function ApprovalBar({
-  site,
-  signedInAs,
-}: {
-  site: string;
-  signedInAs: string | null;
-}): JSX.Element {
-  return (
-    <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-border bg-background px-5">
-      {/* The way back to the admin, since this page draws none of its
-          navigation. */}
-      <a
-        href={ROUTES.DASHBOARD}
-        className="rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-      >
-        <ThemeAwareLogo
-          boxed
-          alt="Go to the admin"
-          className="size-[26px] rounded-[5px]"
-        />
-      </a>
-      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">
-        {site}
-      </span>
-      {signedInAs === null ? null : (
-        <Avatar
-          size="sm"
-          className="text-foreground"
-          role="img"
-          aria-label={`Signed in as ${signedInAs}`}
-        >
-          <AvatarFallback
-            className="bg-transparent text-xs font-semibold"
-            aria-hidden="true"
-          >
-            {initialsOf(signedInAs)}
-          </AvatarFallback>
-        </Avatar>
-      )}
-    </header>
-  );
-}
-
-/** The page's frame: its bar, and one card centred under it. */
-export function ApprovalFrame({
-  site,
-  signedInAs,
-  children,
-}: {
-  site: string;
-  signedInAs: string | null;
-  children: ReactNode;
-}): JSX.Element {
-  return (
-    <div className="admin-page-container flex min-h-full flex-col">
-      <ApprovalBar site={site} signedInAs={signedInAs} />
-      <main className="flex flex-1 items-start justify-center px-4 pt-5 pb-8 sm:pt-10 sm:pb-12">
-        <div className="grid w-full max-w-[460px] content-start gap-4 rounded-xl border border-border bg-card p-5 text-card-foreground sm:p-6">
-          {children}
-        </div>
-      </main>
-    </div>
-  );
-}
 
 const HEADING =
   "text-xl leading-[27px] font-semibold tracking-[-0.02em] text-balance text-foreground focus:outline-none";
@@ -437,33 +364,66 @@ function Answers({
   busy: ApprovalChoice | null;
   onDecide: (choice: ApprovalChoice) => void;
 }): JSX.Element {
+  const approve = usePersonsPress("Approve", () => onDecide("approve"));
   const spinner = (
     <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
   );
   return (
-    <div className="grid grid-cols-2 gap-2.5">
-      <Button
-        type="button"
-        variant="outline"
-        className="h-11 justify-center px-3"
-        disabled={busy !== null}
-        onClick={() => onDecide("refuse")}
-      >
-        {busy === "refuse" ? spinner : null}
-        Don’t allow
-      </Button>
-      {canApprove ? (
+    <>
+      <div className="grid grid-cols-2 gap-2.5">
         <Button
           type="button"
+          variant="outline"
           className="h-11 justify-center px-3"
           disabled={busy !== null}
-          onClick={() => onDecide("approve")}
+          onClick={() => onDecide("refuse")}
         >
-          {busy === "approve" ? spinner : null}
-          Approve
+          {busy === "refuse" ? spinner : null}
+          Don’t allow
         </Button>
-      ) : null}
-    </div>
+        {canApprove ? (
+          <Button
+            ref={approve.buttonRef}
+            type="button"
+            className="h-11 justify-center px-3"
+            disabled={busy !== null}
+            onClick={approve.onClick}
+          >
+            {busy === "approve" ? spinner : null}
+            Approve
+          </Button>
+        ) : null}
+      </div>
+      <PressNoteLine note={approve.note} />
+    </>
+  );
+}
+
+/** "Start it now", for an approved request whose run was never taken up. */
+function StartNow({
+  busy,
+  onStart,
+}: {
+  busy: ApprovalChoice | null;
+  onStart: () => void;
+}): JSX.Element {
+  const start = usePersonsPress("Start it now", onStart);
+  return (
+    <>
+      <Button
+        ref={start.buttonRef}
+        type="button"
+        className="h-11 justify-center px-3"
+        disabled={busy !== null}
+        onClick={start.onClick}
+      >
+        {busy === "approve" ? (
+          <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+        ) : null}
+        Start it now
+      </Button>
+      <PressNoteLine note={start.note} />
+    </>
   );
 }
 
@@ -668,20 +628,7 @@ function OwnRequest({
               It may not have started. Check your connection, then try again.
             </p>
           ) : null}
-          <Button
-            type="button"
-            className="h-11 justify-center px-3"
-            disabled={busy !== null}
-            onClick={() => onDecide("approve")}
-          >
-            {busy === "approve" ? (
-              <Loader2
-                className="size-4 motion-safe:animate-spin"
-                aria-hidden
-              />
-            ) : null}
-            Start it now
-          </Button>
+          <StartNow busy={busy} onStart={() => onDecide("approve")} />
         </>
       ) : null}
       {view.state === "waiting" ? (

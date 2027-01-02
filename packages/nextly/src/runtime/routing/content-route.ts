@@ -50,6 +50,7 @@ import { isDraftModeRequest } from "./draft-mode";
 import { answerNotFound, triggerPermanentRedirect } from "./not-found";
 import {
   confirmedLanguage,
+  draftLanguage,
   requestLanguage,
   servedAddress,
   type RequestLanguage,
@@ -475,6 +476,12 @@ export type DraftGrant =
        */
       readAs?: UserContext;
       /**
+       * The language the grant was decided in, where it says so: the draft is
+       * read in this one, by the site's own code, in place of the route's
+       * spelling of it or of a default that may have changed since.
+       */
+      locale?: string;
+      /**
        * The site-relative path the granted document's working draft is served
        * at, when the grant knows it: where its preview link sends its holder.
        *
@@ -486,6 +493,49 @@ export type DraftGrant =
        */
       at?: string;
     };
+
+/** What a draft decision grants the read of one path. */
+interface GrantedRead {
+  readonly draft: boolean;
+  /** The one entry granted, read by its id; undefined where the grant names none. */
+  readonly entryId?: string;
+  /** Whose field rules the draft is read by. */
+  readonly readAs?: UserContext;
+  /** The language to read in. */
+  readonly readIn: string | undefined;
+}
+
+/**
+ * What `grant` lets a route drawing `locale` read.
+ *
+ * A grant that NAMES an entry is resolved by that id rather than by slug, so a
+ * duplicate slug cannot decide which document a preview opens. A bare `true`
+ * names nothing and keeps the ordinary lookup.
+ *
+ * An object grant carrying no usable id authorizes NOTHING. The decision is
+ * app-supplied code and the type is not a runtime guarantee, so a `{}` reaching
+ * here would otherwise widen the lifecycle scope while naming no entry to bound
+ * it, which is the one combination that must not exist. Nor does one decided in
+ * another language than the one drawn: the published row is then read as the
+ * route names its language.
+ */
+function grantedRead(grant: unknown, locale: string | undefined): GrantedRead {
+  if (grant === true) return { draft: true, readIn: locale };
+  const language = draftLanguage(grant, locale);
+  // Both read as runtime input: a value that is no identity would otherwise be
+  // forwarded into the read as one, and judged as one.
+  const { entryId, readAs } = (
+    typeof grant === "object" && grant !== null ? grant : {}
+  ) as { entryId?: unknown; readAs?: unknown };
+  const judged =
+    typeof readAs === "object" && readAs !== null
+      ? { readAs: readAs as UserContext }
+      : {};
+  if (language === null || typeof entryId !== "string" || entryId === "") {
+    return { draft: false, readIn: locale, ...judged };
+  }
+  return { draft: true, entryId, readIn: language.locale, ...judged };
+}
 
 /**
  * The route's params: the optional catch-all's `slug`, and `locale` where the
@@ -760,44 +810,17 @@ function buildRoute<TNode>(
       // document, and the same slug can name a different document in each
       // configured collection.
       const grant = await draftForThisPath(context);
-      // A grant that NAMES an entry is resolved by that id rather than by slug,
-      // so a duplicate slug cannot decide which document a preview opens. A
-      // bare `true` names nothing and keeps the ordinary lookup.
-      //
-      // An object grant carrying no usable id authorizes NOTHING. The decision
-      // is app-supplied code and the type is not a runtime guarantee, so a
-      // `{}` reaching here would otherwise widen the lifecycle scope while
-      // naming no entry to bound it, which is the one combination that must not
-      // exist.
-      const grantedEntryId =
-        typeof grant === "object" &&
-        grant !== null &&
-        typeof grant.entryId === "string" &&
-        grant.entryId !== ""
-          ? grant.entryId
-          : undefined;
-      const draft = grant === true || grantedEntryId !== undefined;
-      // Read as runtime input for the same reason `entryId` is above: the
-      // `draft` decision is app-supplied code and its declared type is not a
-      // guarantee. A non-object here would otherwise be forwarded into the read
-      // as an identity and judged as one.
-      const readAs =
-        typeof grant === "object" &&
-        grant !== null &&
-        typeof grant.readAs === "object" &&
-        grant.readAs !== null
-          ? grant.readAs
-          : undefined;
+      const { draft, entryId, readAs, readIn } = grantedRead(grant, locale);
       const entry = await resolveContent(collection, slug, {
         nextly: config.nextly,
         slugField,
-        ...(locale ? { locale } : {}),
+        ...(readIn ? { locale: readIn } : {}),
         // `status` is left to widen itself when a draft is asked for, so a
         // route cannot end up previewing with only one of the two draft layers
         // switched on.
         ...(config.status ? { status: config.status } : {}),
         draft,
-        ...(grantedEntryId === undefined ? {} : { entryId: grantedEntryId }),
+        ...(entryId === undefined ? {} : { entryId }),
         depth,
         tags: config.tags,
         revalidate: config.revalidate,

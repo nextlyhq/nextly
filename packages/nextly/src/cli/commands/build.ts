@@ -39,8 +39,10 @@ import { declaredNamesOf } from "../../domains/schema/migrate/resolved-schema";
 import { describeError } from "../../errors/index";
 import type { FieldGroupConfig } from "../../field-groups/config/types";
 import { assertValidFieldGroupConfig } from "../../field-groups/config/validate-field-group";
+import { getCoreVersion } from "../../plugins/core-version";
 import type { SingleConfig } from "../../singles/config/types";
 import { assertValidSingleConfig } from "../../singles/config/validate-single";
+import { warnOfCodingToolsDrift } from "../agents-setup/drift";
 import { createContext, type CommandContext } from "../context";
 import { projectPath, reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError, type CliError } from "../errors";
@@ -242,6 +244,12 @@ export async function runBuild(
   const startTime = Date.now();
 
   logger.header("Nextly Build");
+
+  // The coding tools' servers, where a package upgrade made outside `nextly upgrade` left their
+  // entries on another version: said, never a build warning, so `--strict` doesn't fail on it.
+  warnOfCodingToolsDrift(context.cwd, getCoreVersion(), line =>
+    logger.warn(line)
+  );
 
   const result: BuildResult = {
     success: true,

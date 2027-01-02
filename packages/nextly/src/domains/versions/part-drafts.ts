@@ -69,6 +69,7 @@ import {
   splitSharedStructure,
   type SharedStructureShape,
   type StructuredField,
+  writesWhereNoGroupIs,
 } from "../i18n/shared-structure";
 import {
   translatedAsStored,
@@ -458,8 +459,11 @@ function structuredSharesChanged(
     // No instance reads as an empty list and is sent as nothing: the same, where one is held.
     const held = (structure: unknown) =>
       shape.kind === "group" ? instanceHeld(structure) : structure;
-    // A structure coming to be, or going, is a change of the shared part (`sameStructure`).
-    shared ||= !sameStructure(held(before.structure), held(after.structure));
+    // A structure coming to be, or going, is a change of the shared part (`sameStructure`), and so
+    // is text written in a group inside that nothing was held of, which it is laid on.
+    shared ||=
+      !sameStructure(held(before.structure), held(after.structure)) ||
+      writesWhereNoGroupIs(before.structure, after.overlay, shape);
     language ||= !sameShare(before.overlay ?? {}, after.overlay ?? {});
   }
   return { shared, language };

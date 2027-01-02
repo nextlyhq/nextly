@@ -3,7 +3,11 @@ import type {
   ResolvedLocale,
   SanitizedLocalizationConfig,
 } from "./config/types";
-import { EVERY_TRANSLATION, NO_FALLBACK } from "./locale-selector";
+import {
+  EVERY_TRANSLATION,
+  isLocaleSelector,
+  NO_FALLBACK,
+} from "./locale-selector";
 
 /** The application's default locale code. */
 export function getDefaultLocale(cfg: SanitizedLocalizationConfig): string {
@@ -66,6 +70,23 @@ export function resolveRequestedLocale(
   return (
     (requested === undefined ? undefined : configuredLocale(cfg, requested)) ??
     cfg.defaultLocale
+  );
+}
+
+/**
+ * Whether `requested` names a language the site does not have, such as one removed since: neither
+ * configured, nor an older spelling of one that is, nor a selector of every language. A read
+ * resolves it to the default language, so what is kept under that name is no language's own.
+ */
+export function namesNoLanguageOf(
+  cfg: SanitizedLocalizationConfig | undefined,
+  requested: string | null | undefined
+): boolean {
+  return (
+    cfg !== undefined &&
+    Boolean(requested) &&
+    !isLocaleSelector(requested as string) &&
+    configuredLocale(cfg, requested as string) === undefined
   );
 }
 

@@ -71,6 +71,7 @@ import type { RetentionRunner } from "../domains/retention/runner";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import { recordMutationEvent } from "../domains/webhooks/record-mutation-event";
 import { NEXTLY_ERROR_STATUS } from "../errors/error-codes";
+import { failureText } from "../errors/failure-text";
 import { keysToSnakeCase } from "../lib/case-conversion";
 import { withoutStoredSizes } from "../lib/media-variant";
 import { inPluginTransaction } from "../shared/lib/plugin-transaction-scope";
@@ -145,6 +146,25 @@ type StoredMediaRow = Media & { sizes?: unknown; sha256?: unknown };
  */
 function handedBack(row: StoredMediaRow): Media {
   return withoutFingerprint(withoutStoredSizes(row));
+}
+
+/** What one file of a bulk upload or delete failed with. */
+const failedWith = (error: unknown): string =>
+  error instanceof Error ? failureText(error) : "Unknown error";
+
+/** What a bulk upload or delete of `totalFiles` came to, from each file's own result. */
+function outcomeOf<T extends { success: boolean }>(
+  totalFiles: number,
+  results: T[]
+) {
+  const successCount = results.filter(r => r.success).length;
+  return {
+    success: successCount > 0,
+    totalFiles,
+    successCount,
+    failureCount: results.length - successCount,
+    results,
+  };
 }
 
 export class MediaService extends BaseService {
@@ -603,6 +623,8 @@ export class MediaService extends BaseService {
         uploadedBy,
         folderId,
         altText,
+        caption,
+        tags,
         contentDisposition,
       } = input;
 
@@ -718,8 +740,9 @@ export class MediaService extends BaseService {
         // The upload's own alt text: writing `null` here dropped what every
         // caller gave.
         altText: altText ?? null,
-        caption: null,
-        tags: null,
+        // The upload's own caption and tags, as the alt text above.
+        caption: caption ?? null,
+        tags: tags ?? null,
         focalX: null,
         focalY: null,
         // No `sizes`: an upload stores the original and its thumbnail only.
@@ -1274,7 +1297,7 @@ export class MediaService extends BaseService {
           return {
             filename: input.filename,
             success: false,
-            error: error instanceof Error ? error.message : "Unknown error",
+            error: failedWith(error),
             statusCode: 500,
             code: "INTERNAL_ERROR",
           };
@@ -1285,16 +1308,7 @@ export class MediaService extends BaseService {
       results.push(...chunkResults);
     }
 
-    const successCount = results.filter(r => r.success).length;
-    const failureCount = results.length - successCount;
-
-    return {
-      success: successCount > 0,
-      totalFiles: inputs.length,
-      successCount,
-      failureCount,
-      results,
-    };
+    return outcomeOf(inputs.length, results);
   }
 
   /**
@@ -1344,7 +1358,7 @@ export class MediaService extends BaseService {
           return {
             mediaId,
             success: false,
-            error: error instanceof Error ? error.message : "Unknown error",
+            error: failedWith(error),
           };
         }
       });
@@ -1353,16 +1367,7 @@ export class MediaService extends BaseService {
       results.push(...chunkResults);
     }
 
-    const successCount = results.filter(r => r.success).length;
-    const failureCount = results.length - successCount;
-
-    return {
-      success: successCount > 0,
-      totalFiles: mediaIds.length,
-      successCount,
-      failureCount,
-      results,
-    };
+    return outcomeOf(mediaIds.length, results);
   }
 
   /**

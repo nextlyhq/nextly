@@ -18,6 +18,7 @@
  * Everything else is written by `formatExportValue`, the one place a stored
  * answer becomes text, so an email and an export never disagree about it.
  */
+import type { SentFiles } from "../handlers/notification-files";
 import type { AnyFormField, ConditionalLogic } from "../types";
 import { evaluateConditions } from "../utils/evaluate-conditions";
 import { formatExportValue } from "../utils/export-formats";
@@ -48,10 +49,15 @@ function choiceLabels(field: AnyFormField, value: unknown): unknown {
 }
 
 /** A file answer: how many, and whether they come with the email. */
-function fileAnswer(field: AnyFormField, value: unknown): string {
+function fileAnswer(
+  field: AnyFormField,
+  value: unknown,
+  going: readonly string[]
+): string {
   const count = Array.isArray(value) ? value.length : 1;
   const files = count === 1 ? "1 file" : `${count} files`;
-  return (field as { attachToEmail?: boolean }).attachToEmail
+  return (field as { attachToEmail?: boolean }).attachToEmail &&
+    going.length === count
     ? `${files}, attached`
     : `${files}, uploaded`;
 }
@@ -63,10 +69,14 @@ function wasShown(field: AnyFormField, data: Record<string, unknown>): boolean {
   return evaluateConditions(logic, data);
 }
 
-/** The answers in a submission, for a notification's `_submission.answers`. */
+/**
+ * The answers in a submission, for a notification's `_submission.answers`,
+ * with the files that go with its emails (`files`) by field.
+ */
 export function submissionAnswers(
   fields: readonly AnyFormField[],
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  files: SentFiles = {}
 ): EmailAnswer[] {
   const answers: EmailAnswer[] = [];
   for (const field of fields) {
@@ -76,7 +86,7 @@ export function submissionAnswers(
     if (field.type === "file") {
       answers.push({
         label: field.label || field.name,
-        value: fileAnswer(field, value),
+        value: fileAnswer(field, value, files[field.name] ?? []),
       });
       continue;
     }

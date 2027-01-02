@@ -22,7 +22,10 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { holdsPermissionAnswer } from "../../auth/access/route-gate-adapters";
+import {
+  callerMayPerform,
+  holdsPermissionAnswer,
+} from "../../auth/access/route-gate-adapters";
 import {
   apiKeyScopeFrom,
   scopeHoldsSuperAdmin,
@@ -33,16 +36,21 @@ import {
   getRBACService,
   readAccessCaller,
 } from "../../auth/entity-read-access";
+import { buildUserContext } from "../../auth/user-context";
 import { getService } from "../../di/service-access";
 import { Nextly } from "../../direct-api/nextly";
 import {
   AGENT_KEY_AGENT,
   apiKeyCallerKind,
 } from "../../domains/agent-access/caller/agent-key";
+import type { UserContext } from "../../domains/collections/services/collection-types";
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
-import type { RunPerson } from "../../operations/definition";
+import type {
+  EntityPermissionAction,
+  RunPerson,
+} from "../../operations/definition";
 import {
   assembleOperationList,
   type OperationList,
@@ -54,8 +62,13 @@ import {
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginOperationSources } from "../../plugins/plugin-operations";
-import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import {
+  isSuperAdminOrRefuse,
+  listRoleSlugsForUser,
+} from "../../services/lib/permissions";
+import { findSlugOwner } from "../../services/lib/resource-slug-guard";
 
+import { claimsOfAccount } from "./account-claims";
 import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
 import type { CommandDoorActor } from "./run";
@@ -122,13 +135,14 @@ function actingOf(caller: CommandDoorCaller): Acting {
 }
 
 /**
- * The person `userId` is, as a refusal names them: their name, or their
- * email where the account has none, or their id where it has neither.
+ * The person `userId` is: their account's name and email, and how a refusal
+ * names them: their name, or their email where the account has none, or their
+ * id where it has neither.
  */
 async function personOf(
   adapter: Pick<DrizzleAdapter, "select">,
   userId: string
-): Promise<RunPerson> {
+): Promise<{ person: RunPerson; account: { name?: string; email?: string } }> {
   const [row] = await adapter.select<{ name: unknown; email: unknown }>(
     "users",
     {
@@ -137,13 +151,34 @@ async function personOf(
       limit: 1,
     }
   );
-  const name =
-    typeof row?.name === "string" && row.name.trim() !== ""
-      ? row.name
-      : typeof row?.email === "string" && row.email !== ""
-        ? row.email
-        : userId;
-  return { id: userId, name };
+  const name = typeof row?.name === "string" ? row.name : undefined;
+  const email = typeof row?.email === "string" ? row.email : undefined;
+  const called = [name, email].find(each => (each ?? "").trim() !== "");
+  return {
+    person: { id: userId, name: called ?? userId },
+    account: { name, email },
+  };
+}
+
+/**
+ * The user a rule in the site's code is asked about, as the REST API makes the
+ * same caller: a person by their account, the site's own user fields and the
+ * roles they hold now; a key by the roles it was resolved with, which for a
+ * read-only and a full-access key are its maker's, and never by its maker's
+ * name, email or fields. Refuses where a person's can't be told.
+ */
+async function userOf(
+  { userId, scope, roles }: Acting,
+  account: { name?: string; email?: string }
+): Promise<UserContext> {
+  const isPerson = scope === undefined;
+  const held = isPerson ? await listRoleSlugsForUser(userId) : (roles ?? []);
+  return buildUserContext({
+    id: userId,
+    ...(isPerson ? { ...account, claims: await claimsOfAccount(userId) } : {}),
+    // None at all, as a request that carries no role has it.
+    roles: held.length > 0 ? [...held] : undefined,
+  });
 }
 
 /**
@@ -178,12 +213,64 @@ export function personHolds(
   return holdsAs({ userId });
 }
 
+/**
+ * Whether the user `acting` names may take an action on a collection or Single,
+ * by its slug: its own gate's answer for a person and a key alike, a key on its
+ * own scope. The mark that closes a collection to super-admins and the entity's
+ * code rules are asked, so a caller the entity refuses is refused here. A read
+ * rule that answers with a filter is a yes, for the handle applies it to every
+ * read; a write's is a no, as it names no entry here.
+ */
+function mayPerformAs(
+  acting: Pick<Acting, "userId" | "roles" | "scope">
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return (action, slug) =>
+    callerMayPerform(acting.scope, action, slug, {
+      id: acting.userId,
+      ...(acting.roles === undefined ? {} : { roles: acting.roles }),
+    });
+}
+
+/**
+ * Whether the person `userId` may take an action on a collection or Single
+ * now: the question a run of their command-line sign-in or agent pass is asked
+ * (`mayOnEntity` on its caller), for the approval page.
+ *
+ * @experimental
+ */
+export function personMayPerform(
+  userId: string
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return mayPerformAs({ userId });
+}
+
+/** The Direct API asked as `user`, and for a key on the key's own scope. */
+function siteAs(user: UserContext, scope?: AuthenticatedScope): Nextly {
+  return new Nextly({ user, ...(scope === undefined ? {} : { actor: scope }) });
+}
+
+/**
+ * The site's data for a caller whose user can't be told: `refusal` at the
+ * first thing asked of it. An operation that reads none of the site's data
+ * runs all the same, so one that mends the site is never refused with it.
+ */
+function siteRefusing(refusal: unknown): Nextly {
+  return new Proxy(Object.create(null) as Nextly, {
+    get(_blank, key) {
+      // How the language itself looks a value over, `then` for an awaited one.
+      if (typeof key !== "string" || key === "then") return undefined;
+      throw refusal;
+    },
+  });
+}
+
 /** The run path's caller for `acting`, asked of the site's access decision. */
 function runCallerOf(
-  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  adapter: Pick<DrizzleAdapter, "getDrizzle" | "selectOne">,
   acting: Acting,
   person: RunPerson
 ): RunCaller {
+  const mayPerform = mayPerformAs(acting);
   return {
     kind: "person",
     person,
@@ -194,15 +281,25 @@ function runCallerOf(
       acting.scope === undefined
         ? isSuperAdminOrRefuse(acting.userId, adapter.getDrizzle())
         : Promise.resolve(scopeHoldsSuperAdmin(acting.scope)),
+    // The permission first: someone without it is answered before the name is
+    // looked up, so neither the answer nor its time tells which names exist.
+    mayOnEntity: async (action, { kind, slug }) => {
+      if (!(await mayPerform(action, slug))) {
+        return { kind: "lacks-permission" };
+      }
+      // A started site holds every collection and Single it serves in its database.
+      const found = (await findSlugOwner(adapter, slug))?.resourceType ?? null;
+      return found === kind ? { kind: "may" } : { kind: "not-found", found };
+    },
   };
 }
 
 /**
- * The handle to the site's data for `acting`: the Direct API checked as the
- * person, and for a key on the key's own scope. The run path gives this door
- * no other access: maintenance and project work run only elsewhere.
+ * The door's handle to the site's data, as `nextlyOf` makes it: the Direct API
+ * checked as the caller. The run path gives this door no other access:
+ * maintenance and project work run only elsewhere.
  */
-function siteFor(acting: Acting): SiteHandles {
+function siteFor(nextlyOf: () => Nextly): SiteHandles {
   return Object.freeze<SiteHandles>({
     forAccess(access) {
       if (access.kind !== "person") {
@@ -210,12 +307,7 @@ function siteFor(acting: Acting): SiteHandles {
           logContext: { reason: "command-door-access", access: access.kind },
         });
       }
-      return {
-        nextly: new Nextly({
-          user: { id: access.person.id },
-          ...(acting.scope === undefined ? {} : { actor: acting.scope }),
-        }),
-      };
+      return { nextly: nextlyOf() };
     },
   });
 }
@@ -228,14 +320,20 @@ function siteFor(acting: Acting): SiteHandles {
  * @experimental
  */
 export function siteActorFor(
-  adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
+  adapter: Pick<DrizzleAdapter, "select" | "selectOne" | "getDrizzle">
 ): (
   caller: CommandDoorCaller,
   approval?: OperationRunCredential["approval"]
 ) => Promise<CommandDoorActor> {
   return async (caller, approval) => {
     const acting = actingOf(caller);
-    const maker = await personOf(adapter, acting.userId);
+    const { person: maker, account } = await personOf(adapter, acting.userId);
+    // Told once, so every read of the call is judged as one caller; where it
+    // can't be told, only what reads the site's data is refused.
+    const nextlyOf = await userOf(acting, account).then(
+      user => () => siteAs(user, acting.scope),
+      (refusal: unknown) => () => siteRefusing(refusal)
+    );
     // A key's refusal names the key, which holds its own grants, not its
     // maker, who may hold more.
     const person =
@@ -245,7 +343,7 @@ export function siteActorFor(
     return {
       credential: acting.kind,
       caller: runCallerOf(adapter, acting, person),
-      site: siteFor(acting),
+      site: siteFor(nextlyOf),
       activity: siteActivityLogFor(
         approval === undefined
           ? acting.credential

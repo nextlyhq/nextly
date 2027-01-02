@@ -41,6 +41,7 @@ import {
 
 import { type RecordedSend, recordSend } from "./forget-sends";
 import { formIdOf } from "./form-closing-hold";
+import type { SentFiles } from "./notification-files";
 import { configuredRecipients, notificationSendDetails } from "./send-record";
 import {
   everyPage,
@@ -67,8 +68,16 @@ export interface ResendDeps {
   build: (
     form: Record<string, unknown>,
     submission: Record<string, unknown>,
-    notification: FormNotification
+    notification: FormNotification,
+    /** The files that go with it; absent where only its recipients are asked. */
+    files?: SentFiles
   ) => FormEmailNotification | undefined;
+  /** The files the submission's emails may attach, with its form as it is now. */
+  files: (
+    transaction: InTransactionContext["transaction"],
+    form: Record<string, unknown>,
+    submission: Record<string, unknown>
+  ) => Promise<SentFiles>;
   /** The emails as the `form-builder.beforeEmail` filters leave them. */
   filter: (
     emails: FormEmailNotification[],
@@ -419,7 +428,12 @@ async function resendInTransaction(
   )) as unknown as Record<string, unknown>;
   const notification = notificationOf(form, request.notification);
   const email = notification
-    ? deps.build(form, submission, notification)
+    ? deps.build(
+        form,
+        submission,
+        notification,
+        await deps.files(write.transaction, form, submission)
+      )
     : undefined;
   if (!notification || !email) {
     throw NextlyError.notFound({

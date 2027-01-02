@@ -6,6 +6,7 @@
  *
  * @module cli/errors/areas/plugins-update
  */
+import { placeholderNote } from "../../../shared/lib/shell-word";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 
@@ -83,7 +84,7 @@ export function pluginUpdateNeedsApproval(
         ? "With `--json` the command asks nothing."
         : "There is no terminal to ask at."
     } Updating a plugin installs new code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
-    next: `Read the plan, then run \`${command}\` to apply it.`,
+    next: `Read the plan, then run \`${command}\` to apply it.${placeholderNote(command)}`,
   });
 }
 

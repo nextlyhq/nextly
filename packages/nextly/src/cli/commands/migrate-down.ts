@@ -126,8 +126,10 @@ import {
   storeSchemaVersion,
   newestAppliedAppMigration,
 } from "../../domains/schema/schema-version";
+import { failureText } from "../../errors/failure-text";
 import { describeError } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
+import { lineOfLeftOut } from "../../plugins/part-states";
 import { busyTableNotices } from "../busy-table-options";
 import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
@@ -1627,9 +1629,9 @@ export async function downDatabaseDeps(args: {
         logger,
       }).catch((error: unknown) => {
         logger.warn(
-          `${unit.source} is rolled back; the deletion events of what it dropped were not recorded (${
-            error instanceof Error ? error.message : String(error)
-          }). The next \`nextly migrate\` records them.`
+          `${unit.source} is rolled back; the deletion events of what it dropped were not recorded (${failureText(
+            error
+          )}). The next \`nextly migrate\` records them.`
         );
       });
       return ran;
@@ -1850,6 +1852,12 @@ export async function runMigrateDown(
           filename,
           recordedSha: await recordedSha(filename),
           dialect,
+          until:
+            definition === undefined
+              ? undefined
+              : lineOfLeftOut(definition, [
+                  filename.slice(filename.lastIndexOf("/") + 1),
+                ]),
         });
       }
       const name = filename.endsWith(".sql") ? filename : `${filename}.sql`;

@@ -292,6 +292,15 @@ describe("fieldShapesOf", () => {
     expect(shapes.map(shape => shape.name)).toEqual(["title"]);
   });
 
+  it("gives no shape for a relation whose options are no list of choices", async () => {
+    const stored = {
+      name: "tags",
+      type: "relationship",
+      options: { relationType: "manyToMany", target: "tags" },
+    };
+    expect(await fieldShapesOf([stored], everyone)).toEqual([]);
+  });
+
   it("leaves out a stored definition it cannot read", async () => {
     const shapes = await fieldShapesOf(
       [{ type: "text" }, "title", { name: "title", type: "text" }],

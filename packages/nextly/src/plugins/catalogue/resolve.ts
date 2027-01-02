@@ -13,6 +13,7 @@
  */
 import { nearestNames } from "../../cli/render/nearest-names";
 import { PACKAGE_NAME } from "../declaration/format";
+import { isValidRange } from "../semver-range";
 
 import { PLUGIN_CATALOGUE, type PluginCatalogueEntry } from "./catalogue";
 
@@ -37,17 +38,17 @@ const TARBALL = /\.(?:tgz|tar\.gz|tar)$/i;
 const LOCATION =
   /^(?:\.{1,2}(?:[\\/]|$)|~[\\/]|\/|[A-Za-z]:[\\/]|file:|[a-z][a-z0-9+.-]*:\/\/|(?:github|gitlab|bitbucket|gist):|git@|[A-Za-z0-9][\w.-]*\/[^/])/;
 
+/** A dist-tag (`latest`, `alpha`), as a registry names a release beside its version. */
+const TAG = /^\w[\w.-]*$/;
+
 /**
- * What may follow a name's `@` and still be read as its version: a version,
+ * Whether what follows a name's `@`, if anything, is its version: a version,
  * a range (`^1.2.0`, `>=1 <2`, `1.x || 2.x`) or a tag (`latest`). An alias
  * (`npm:other`), an address or a path is not one: it would install another
  * package under the name.
  */
-const VERSION = /^[\w.^~<>=|*+ -]+$/;
-
-/** Whether what follows a name's `@`, if anything, is a version, range or tag. */
 const readsAsVersion = (version: string | undefined): boolean =>
-  version === undefined || VERSION.test(version);
+  version === undefined || isValidRange(version) || TAG.test(version);
 
 /**
  * @experimental A name given for a plugin, read: a short name, a package on
