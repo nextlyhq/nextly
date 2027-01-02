@@ -59,7 +59,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.5.0",
+    "@modelcontextprotocol/server": "2.6.0",
     "tldts": "^7.6.10",
     "zod": "^4.6.7"
   },
@@ -81,7 +81,7 @@
     }
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.5.0",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@nextlyhq/admin": "workspace:*",
     "@nextlyhq/plugin-sdk": "workspace:*",
@@ -89,14 +89,14 @@
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "jsdom": "^27.1.0",
     "nextly": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "tsdown": "^0.23.1",
-    "typescript": "7.0.2",
+    "tsdown": "^0.23.13",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "engines": {

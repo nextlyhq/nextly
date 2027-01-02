@@ -31,8 +31,8 @@
   },
   "devDependencies": {
     "eslint": "^10.17.0",
-    "oxc-parser": "^0.155.0",
-    "oxlint": "1.97.0",
+    "oxc-parser": "^0.165.1",
+    "oxlint": "1.100.0",
     "vitest": "^5.1.2"
   },
   "engines": {
