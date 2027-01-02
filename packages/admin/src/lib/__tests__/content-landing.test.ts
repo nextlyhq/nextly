@@ -121,9 +121,31 @@ describe("where a click on Content lands", () => {
       kind: "open",
       href: "/admin/collections/pages",
     });
-    expect(land("view:drafts", { reviewsOffered: true })).toEqual({
+    expect(land("view:scheduled", { scheduledOffered: false })).toEqual({
       kind: "open",
       href: "/admin/collections/pages",
+    });
+    expect(land("view:archive", { reviewsOffered: true })).toEqual({
+      kind: "open",
+      href: "/admin/collections/pages",
+    });
+  });
+
+  it("opens Recently edited or Drafts when either was last, for every reader", () => {
+    expect(land("view:recent")).toEqual({
+      kind: "open",
+      href: "/admin/content/recent",
+    });
+    expect(land("view:drafts")).toEqual({
+      kind: "open",
+      href: "/admin/content/drafts",
+    });
+  });
+
+  it("opens Scheduled when it was last, for a reader of releases", () => {
+    expect(land("view:scheduled", { scheduledOffered: true })).toEqual({
+      kind: "open",
+      href: "/admin/content/scheduled",
     });
   });
 

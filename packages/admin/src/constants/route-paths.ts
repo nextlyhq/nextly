@@ -82,6 +82,11 @@ export const CONTENT = "/admin/content";
 // What waits for the reader's review across every collection and Single a workflow holds: the
 // Content panel's first link where a workflow holds any content.
 export const CONTENT_WAITING = "/admin/content/waiting";
+// The Content panel's other Views, each across every collection and Single the reader may read:
+// each document's latest save by anyone, the drafts, and what scheduled releases will still do.
+export const CONTENT_RECENT = "/admin/content/recent";
+export const CONTENT_DRAFTS = "/admin/content/drafts";
+export const CONTENT_SCHEDULED = "/admin/content/scheduled";
 
 // ============================================================
 // Section landing pages.

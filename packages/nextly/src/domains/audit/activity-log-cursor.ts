@@ -24,22 +24,12 @@
  * @module domains/audit/activity-log-cursor
  * @experimental
  */
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash,
-  hkdfSync,
-  randomBytes,
-} from "node:crypto";
+import { createHash } from "node:crypto";
 
 import { z } from "zod";
 
 import { NextlyError } from "../../errors/nextly-error";
-import { env } from "../../shared/lib/env";
-import {
-  generationsCurrentFirst,
-  type SecretGeneration,
-} from "../../shared/lib/secret-generations";
+import { openText, sealText } from "../../shared/lib/sealed-text";
 
 /** Which of the two records a row is on, in the order ties are broken. */
 export type ActivityRecord = "security" | "activity";
@@ -60,28 +50,12 @@ export interface CursorBinding {
   filters: string;
 }
 
-/** What this use of the install's secret is called. */
+/**
+ * What this use of the install's secret is called: the name its key is
+ * derived under (`sealed-text`), so a cursor opens for this use alone.
+ */
 const CURSOR_KEY_INFO = "nextly activity log cursor";
 const VERSION = "c1";
-const IV_BYTES = 12;
-const TAG_BYTES = 16;
-
-/** Derived once per generation and kept: an HKDF per page is wasted work. */
-const keys = new Map<SecretGeneration, Buffer>();
-
-function keyFor(secret: SecretGeneration): Buffer {
-  const known = keys.get(secret);
-  if (known) return known;
-  const key = Buffer.from(
-    hkdfSync("sha256", secret ?? "", "", CURSOR_KEY_INFO, 32)
-  );
-  keys.set(secret, key);
-  return key;
-}
-
-function generations(): SecretGeneration[] {
-  return generationsCurrentFirst(env.NEXTLY_SECRET, env.NEXTLY_SECRET_PREVIOUS);
-}
 
 /** The binding as it is sealed: short digests, so the cursor stays short. */
 function bound(binding: CursorBinding): string {
@@ -103,30 +77,8 @@ export function sealActivityCursor(
   position: ActivityLogPosition,
   binding: CursorBinding
 ): string {
-  const [current] = generations();
-  const iv = randomBytes(IV_BYTES);
-  const cipher = createCipheriv("aes-256-gcm", keyFor(current), iv);
   const plain = JSON.stringify({ ...position, bound: bound(binding) });
-  const sealed = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
-  return `${VERSION}.${Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString("base64url")}`;
-}
-
-/** The plain text `body` opens to under `secret`, or undefined. */
-function openWith(body: Buffer, secret: SecretGeneration): string | undefined {
-  try {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      keyFor(secret),
-      body.subarray(0, IV_BYTES)
-    );
-    decipher.setAuthTag(body.subarray(IV_BYTES, IV_BYTES + TAG_BYTES));
-    return Buffer.concat([
-      decipher.update(body.subarray(IV_BYTES + TAG_BYTES)),
-      decipher.final(),
-    ]).toString("utf8");
-  } catch {
-    return undefined;
-  }
+  return `${VERSION}.${sealText(CURSOR_KEY_INFO, plain)}`;
 }
 
 function expired(): NextlyError {
@@ -154,23 +106,18 @@ export function openActivityCursor(
 ): ActivityLogPosition {
   const [version, encoded] = cursor.split(".");
   if (version !== VERSION || !encoded) throw expired();
-  const body = Buffer.from(encoded, "base64url");
-  if (body.length <= IV_BYTES + TAG_BYTES) throw expired();
-  for (const secret of generations()) {
-    const plain = openWith(body, secret);
-    if (plain === undefined) continue;
-    let value: unknown;
-    try {
-      value = JSON.parse(plain);
-    } catch {
-      throw expired();
-    }
-    const parsed = SEALED.safeParse(value);
-    if (!parsed.success || parsed.data.bound !== bound(binding)) {
-      throw expired();
-    }
-    const { at, record, id } = parsed.data;
-    return { at, record, id };
+  const plain = openText(CURSOR_KEY_INFO, encoded);
+  if (plain === undefined) throw expired();
+  let value: unknown;
+  try {
+    value = JSON.parse(plain);
+  } catch {
+    throw expired();
   }
-  throw expired();
+  const parsed = SEALED.safeParse(value);
+  if (!parsed.success || parsed.data.bound !== bound(binding)) {
+    throw expired();
+  }
+  const { at, record, id } = parsed.data;
+  return { at, record, id };
 }

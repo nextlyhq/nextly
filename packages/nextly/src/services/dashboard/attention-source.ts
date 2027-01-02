@@ -61,6 +61,7 @@
 
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
+import type { WhereFilter } from "../../domains/collections/query/query-operators";
 import type { WorkflowFilter } from "../../domains/collections/query/workflow-filter";
 import {
   callerMayReadReleases,
@@ -206,13 +207,10 @@ async function countedCollections(
 
 /**
  * Each counted collection's entries under `filter`, up to the cap, as the
- * caller reads them: through the entry list's own door, a few at a time, and
- * stopping when the slot's signal says nobody is waiting any more.
- *
- * A collection that could not be counted costs only its own part: it is left
- * out and logged, and the kind's total becomes a floor (`more`), as it does
- * for collections past the bound, so the card never reads "All clear" over a
- * list it could not read and every other part is still answered.
+ * caller reads them, through {@link boundedCollectionCounts}. A collection
+ * that could not be counted, or one past the bound, makes the kind's total a
+ * floor (`more`), so the card never reads "All clear" over a list it could
+ * not read and every other part is still answered.
  */
 async function collectionParts(
   caller: ReadCaller,
@@ -220,12 +218,87 @@ async function collectionParts(
   context: AttentionContext
 ): Promise<{ parts: AttentionPart[]; more: boolean; any: boolean }> {
   const { slugs, more } = await countedCollections(caller);
-  const parts: AttentionPart[] = [];
+  const counted = await boundedCollectionCounts(
+    caller,
+    slugs,
+    { workflowFilter: filter },
+    {
+      now: context.now,
+      source: ATTENTION_SOURCE_ID,
+      ...(context.opts?.signal ? { signal: context.opts.signal } : {}),
+    }
+  );
+  return {
+    parts: counted.parts.map(part => ({
+      contentKind: "collection" as const,
+      ...part,
+    })),
+    more: more || counted.more,
+    any: slugs.length > 0,
+  };
+}
+
+/**
+ * What a bounded count asks of every collection it reads: the entry list's
+ * own filters, a `where` as the list's toolbar builds one, or a workflow
+ * condition as a list link carries it.
+ *
+ * @experimental
+ */
+export interface BoundedCountFilter {
+  where?: WhereFilter;
+  workflowFilter?: WorkflowFilter;
+}
+
+/**
+ * One collection's share of a bounded count: up to {@link ATTENTION_COUNT_CAP},
+ * and `atLeast` past it.
+ *
+ * @experimental
+ */
+export interface BoundedCollectionCount {
+  slug: string;
+  count: number;
+  atLeast: boolean;
+}
+
+/**
+ * How many entries match `filter` in each of `slugs`, up to the cap each, as
+ * the caller reads them: through the entry list's own door
+ * (`countEntriesUpTo`), so the collection's read gate, its read rule and its
+ * field rules decide the rows exactly as the list they link to does, and a
+ * count can never include an entry the caller could not open.
+ *
+ * Bounded however many collections there are: at most
+ * {@link ATTENTION_MAX_COLLECTIONS} are counted, in the order given, a few at
+ * a time, each read stopping one row past the cap. Past the bound the answer
+ * says so (`more`), and so does a collection that could not be counted, which
+ * is left out and logged rather than failing the rest.
+ *
+ * The one bounded count across collections: the dashboard's Needs attention
+ * card and the Content panel's numbers both read through it.
+ *
+ * @experimental
+ */
+export async function boundedCollectionCounts(
+  caller: ReadCaller,
+  slugs: readonly string[],
+  filter: BoundedCountFilter,
+  options: {
+    /** One instant for the whole count, as the list resolves releases against. */
+    now: Date;
+    /** Who asks, for the log line a collection that could not be counted leaves. */
+    source: string;
+    signal?: AbortSignal;
+  }
+): Promise<{ parts: BoundedCollectionCount[]; more: boolean }> {
+  const counted = slugs.slice(0, ATTENTION_MAX_COLLECTIONS);
+  const parts: BoundedCollectionCount[] = [];
   let unread = false;
-  for (const group of authorizationGroups(slugs)) {
-    context.opts?.signal?.throwIfAborted();
+  for (const group of authorizationGroups([...counted])) {
+    options.signal?.throwIfAborted();
     const settled = await Promise.allSettled(
-      group.map(slug => collectionPart(caller, slug, filter, context))
+      group.map(slug => collectionCount(caller, slug, filter, options))
     );
     settled.forEach((result, index) => {
       if (result.status === "fulfilled") {
@@ -235,7 +308,7 @@ async function collectionParts(
       unread = true;
       getNextlyLogger().warn({
         kind: "attention-part-failed",
-        source: ATTENTION_SOURCE_ID,
+        source: options.source,
         collection: group[index],
         ...(result.reason instanceof Error
           ? { error: result.reason.message }
@@ -243,20 +316,20 @@ async function collectionParts(
       });
     });
   }
-  return { parts, more: more || unread, any: slugs.length > 0 };
+  return { parts, more: slugs.length > counted.length || unread };
 }
 
 /**
  * One collection's entries under `filter`, up to the cap, as the caller reads
  * them. Rejects when the collection could not be counted, for
- * {@link collectionParts} to leave its part out.
+ * {@link boundedCollectionCounts} to leave its part out.
  */
-async function collectionPart(
+async function collectionCount(
   caller: ReadCaller,
   slug: string,
-  filter: WorkflowFilter,
-  context: AttentionContext
-): Promise<AttentionPart> {
+  filter: BoundedCountFilter,
+  options: { now: Date; source: string }
+): Promise<BoundedCollectionCount> {
   const result = await collections().countEntriesUpTo({
     collectionName: slug,
     overrideAccess: false,
@@ -265,24 +338,21 @@ async function collectionPart(
       ? { authenticatedScope: caller.authenticatedScope }
       : {}),
     // Every lifecycle state, as the entry list asks by default: the entries a
-    // workflow condition keeps may be drafts.
+    // workflow condition keeps may be drafts, and a `where` on the status is
+    // the list's own Draft filter.
     status: "all",
-    workflowFilter: filter,
-    releaseNow: context.now,
+    ...(filter.where ? { where: filter.where } : {}),
+    ...(filter.workflowFilter ? { workflowFilter: filter.workflowFilter } : {}),
+    releaseNow: options.now,
     cap: ATTENTION_COUNT_CAP,
   });
   if (!result.success || !result.data) {
     throw errorFromServiceEnvelope(result, {
-      source: ATTENTION_SOURCE_ID,
+      source: options.source,
       collectionName: slug,
     });
   }
-  return {
-    contentKind: "collection",
-    slug,
-    count: result.data.count,
-    atLeast: result.data.atLeast,
-  };
+  return { slug, count: result.data.count, atLeast: result.data.atLeast };
 }
 
 const readUnpublished: AttentionKindReader = async (caller, context) => {

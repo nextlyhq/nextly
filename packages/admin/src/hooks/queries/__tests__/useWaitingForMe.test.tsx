@@ -24,7 +24,11 @@ vi.mock("@admin/hooks/queries/useSingles", () => ({
   useEverySingle: () => ({ data: [] }),
 }));
 
-import { useWaitingForMe, waitingKeys } from "../useWaitingForMe";
+import {
+  useWaitingCount,
+  useWaitingForMe,
+  waitingKeys,
+} from "../useWaitingForMe";
 
 function wrapper({ children }: { children: ReactNode }) {
   const client = new QueryClient({
@@ -246,5 +250,42 @@ describe("useWaitingForMe", () => {
     total = 990;
     await client.invalidateQueries({ queryKey: waitingKeys.all() });
     await waitFor(() => expect(result.current.total).toBe(990));
+  });
+});
+
+describe("useWaitingCount", () => {
+  it("counts what waits by the waiting list's own total, read from a first page of one row", async () => {
+    api.fetchWaitingForMe.mockReset();
+    api.fetchWaitingForMe.mockResolvedValue({
+      items: [item(null)],
+      meta: {
+        total: 1000,
+        page: 1,
+        limit: 1,
+        totalPages: 1000,
+        hasNext: true,
+        hasPrev: false,
+        totalCapped: true,
+      },
+    });
+    const { result } = renderHook(() => useWaitingCount({ enabled: true }), {
+      wrapper,
+    });
+
+    await waitFor(() =>
+      expect(result.current).toEqual({ count: 1000, atLeast: true })
+    );
+    expect(api.fetchWaitingForMe).toHaveBeenCalledWith({ page: 1, limit: 1 });
+  });
+
+  it("asks nothing where nothing can wait for the reader, and draws no number", async () => {
+    api.fetchWaitingForMe.mockReset();
+    const { result } = renderHook(() => useWaitingCount({ enabled: false }), {
+      wrapper,
+    });
+
+    await new Promise(done => setTimeout(done, 0));
+    expect(result.current).toEqual({ count: null, atLeast: false });
+    expect(api.fetchWaitingForMe).not.toHaveBeenCalled();
   });
 });

@@ -65,6 +65,8 @@ vi.mock("@admin/hooks/queries/useSingles", async importOriginal => ({
 }));
 vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
   useWaitingScope: () => ({ data: { reviews: false, stages: 0 } }),
+  // Nothing can wait for the reader here, so the Views ask for no count.
+  useWaitingCount: () => ({ count: null, atLeast: false }),
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({}),

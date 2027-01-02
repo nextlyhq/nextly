@@ -171,8 +171,14 @@ function settledOrAsking(
   const permissionsError = permissionList.retrying
     ? null
     : permissionList.error;
-  // The pins are read just after the first render: waited for, never failed.
-  if (landing.on === "pins" || permissionsError === null) {
+  // The pins are read just after the first render, and a kept Scheduled View
+  // is asked about only while the permission read has not failed: waited
+  // for, never failed.
+  if (
+    landing.on === "pins" ||
+    landing.on === "scheduled" ||
+    permissionsError === null
+  ) {
     return { status: "pending" };
   }
   return {
@@ -215,6 +221,33 @@ function keptLastList(
   return preferences.data.contentLastList ?? null;
 }
 
+/**
+ * Whether it is known if the reader may open Scheduled: once the permission
+ * list has given an answer, or its read has failed and is not being asked
+ * again. A kept Scheduled View then falls back as for a reader of no
+ * releases, rather than waiting for ever.
+ */
+function scheduledAnswerKnown(permissions: {
+  hasAnswer: boolean;
+  error: unknown;
+  retrying: boolean;
+}): boolean {
+  return (
+    permissions.hasAnswer ||
+    (permissions.error !== null && !permissions.retrying)
+  );
+}
+
+/**
+ * The Content menu's headings as read, or none when the read failed: a failed
+ * menu read is not waited on, so the landing is then decided with no headings.
+ */
+function menuGroupsOf(
+  groups: ReturnType<typeof useContentMenuGroups>
+): NonNullable<ReturnType<typeof useContentMenuGroups>["data"]> {
+  return groups.data ?? [];
+}
+
 /** Where a Single opens, by the rule its link in the panel is drawn with. */
 function singleAddress(
   addressOf: ReturnType<typeof useDocumentAddress>,
@@ -234,11 +267,14 @@ function singleAddress(
  * admin, by their links in the panel's order. A link outside it (an absolute
  * or protocol-relative URL) is left out: a click on Content never takes the
  * reader off the admin, and its forward would read such a link as an admin path.
+ * The branding is read here, so a site whose branding has not loaded counts
+ * as one with no plugin items.
  */
 function pluginMenuHrefs(
-  plugins: Parameters<typeof resolveVisibleMenuItems>[0],
+  branding: ReturnType<typeof useBranding>,
   hasPermission: Parameters<typeof resolveVisibleMenuItems>[1]
 ): string[] {
+  const plugins = branding?.plugins;
   const items = [
     ...resolveVisibleMenuItems(plugins, hasPermission, "collections"),
     ...resolveVisibleMenuItems(plugins, hasPermission, "singles"),
@@ -269,6 +305,7 @@ export function useContentLanding({
   });
   const {
     content,
+    capabilities,
     retry,
     hasPermission,
     hasAnswer: permissionsAnswered,
@@ -302,15 +339,22 @@ export function useContentLanding({
     contentLanding({
       // Read only from an answer the server gave for this session.
       lastList: keptLastList(preferences, answerDrawn),
-      groups: groups.data ?? [],
+      groups: menuGroupsOf(groups),
       lists: { collections: collections.items, singles: singles.items },
       // The lists are already narrowed to what the reader may read.
       available: { collections: true, singles: true },
       reviewsOffered: reviewsOfferedIn(waiting),
+      // The admin's one releases capability, as the panel offers Scheduled by it.
+      scheduledOffered: capabilities.canViewReleases,
+      scheduledKnown: scheduledAnswerKnown({
+        hasAnswer: permissionsAnswered,
+        error,
+        retrying,
+      }),
       pinned,
       leaving,
       singleHref: singleAddress(addressOf, singles),
-      pluginItemHrefs: pluginMenuHrefs(branding?.plugins, hasPermission),
+      pluginItemHrefs: pluginMenuHrefs(branding, hasPermission),
       pluginItemsKnown: permissionsAnswered,
       pinsKnown: pinsRead(collectionPins, singles),
       staysInContent: menus.staysInContent,

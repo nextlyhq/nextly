@@ -253,9 +253,10 @@ export type ContentLanding =
   | { kind: "choose" }
   | { kind: "nothing-to-open" }
   // The landing reached a step whose answer is not in yet: the reader's pins
-  // (`pinsKnown`), or which plugin items they may open (`pluginItemsKnown`).
+  // (`pinsKnown`), which plugin items they may open (`pluginItemsKnown`), or
+  // whether a kept Scheduled View is theirs to open (`scheduledKnown`).
   // The caller waits, or, where that read failed, says it cannot tell.
-  | { kind: "unknown"; on: "pins" | "plugin-items" };
+  | { kind: "unknown"; on: "pins" | "plugin-items" | "scheduled" };
 
 /**
  * The Single a person is leaving, as its back link names it on Content's own
@@ -271,7 +272,7 @@ export function singleLeftFrom(value: unknown): string | null {
 /** The address a kept last list names, or null for one this admin has no page for. */
 function lastListHref(
   lastList: string,
-  reviewsOffered: boolean,
+  offered: { reviews: boolean; scheduled: boolean },
   singleHref: (slug: string) => string
 ): string | null {
   const at = lastList.indexOf(":");
@@ -281,11 +282,31 @@ function lastListHref(
     return buildRoute(ROUTES.COLLECTION_ENTRIES, { slug });
   }
   if (kind === "single") return singleHref(slug);
-  // The one View the panel offers today, while reviews can wait for the reader.
-  if (kind === "view" && slug === "waiting" && reviewsOffered) {
-    return ROUTES.CONTENT_WAITING;
-  }
+  if (kind === "view") return viewHref(slug, offered);
   return null;
+}
+
+/**
+ * The page of one of the panel's Views, while the panel offers it to the
+ * reader: Recently edited and Drafts to everyone, Scheduled to a reader of
+ * releases, and Waiting for my review while reviews can wait for them.
+ */
+function viewHref(
+  name: string,
+  offered: { reviews: boolean; scheduled: boolean }
+): string | null {
+  switch (name) {
+    case "recent":
+      return ROUTES.CONTENT_RECENT;
+    case "drafts":
+      return ROUTES.CONTENT_DRAFTS;
+    case "scheduled":
+      return offered.scheduled ? ROUTES.CONTENT_SCHEDULED : null;
+    case "waiting":
+      return offered.reviews ? ROUTES.CONTENT_WAITING : null;
+    default:
+      return null;
+  }
 }
 
 /** A Content menu item's own page: a collection's list or a Single, where it opens. */
@@ -439,6 +460,8 @@ export function contentLanding({
   lists,
   available,
   reviewsOffered,
+  scheduledOffered = false,
+  scheduledKnown = true,
   pinned = [],
   leaving = null,
   pluginItemHrefs = [],
@@ -457,6 +480,14 @@ export function contentLanding({
   available: ContentKinds<boolean>;
   /** Whether "Waiting for my review" is offered to this reader. */
   reviewsOffered: boolean;
+  /** Whether the Scheduled View is offered to this reader: a reader of releases. */
+  scheduledOffered?: boolean;
+  /**
+   * Whether `scheduledOffered` is an answer: it is judged by the permission
+   * list, a read of its own. A kept Scheduled View waits for it, so a
+   * permission still on its way never reads as one refused.
+   */
+  scheduledKnown?: boolean;
   /**
    * The reader's pins, oldest first, as the panel draws them under Pinned
    * (`usePinnedItems`), above every heading and not again in their group.
@@ -502,7 +533,14 @@ export function contentLanding({
     lastList !== left &&
     keptListReadable(lastList, lists, available)
   ) {
-    const href = lastListHref(lastList, reviewsOffered, singleHref);
+    if (lastList === "view:scheduled" && !scheduledKnown) {
+      return { kind: "unknown", on: "scheduled" };
+    }
+    const href = lastListHref(
+      lastList,
+      { reviews: reviewsOffered, scheduled: scheduledOffered },
+      singleHref
+    );
     if (href !== null && opensHere(href)) return { kind: "open", href };
   }
   // The panel draws a pinned row first: the first item waits for the pins.

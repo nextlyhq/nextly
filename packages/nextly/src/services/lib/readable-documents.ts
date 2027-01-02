@@ -159,9 +159,9 @@ async function idsReturnedBy(
  * when the read returns none. A refused read throws, as the Singles read path
  * does.
  *
- * Asked only for a Single already known to exist: the Singles read path
- * creates a missing Single, so asking it about one that might not exist would
- * make reading a label perform a write. The same identity as every read here.
+ * Never a write: a Single nobody has stored yet answers `null`, as one the
+ * read returns none of, so reading a label, a status or a field never creates
+ * a Single. The same identity as every read here.
  */
 export async function readableSingleColumns(
   slug: string,
@@ -176,6 +176,11 @@ export async function readableSingleColumns(
     // published document alone, so a draft Single would read as missing and
     // its row lose its label. Access is still the caller's.
     status: "all",
+    // Read without creating: the Singles read path stores a missing Single's
+    // defaults otherwise, and a read made to show a heading must not write.
+    // Nor is a default built in its place: it would carry the time of this
+    // read as its last edit, and a status no one saved.
+    createIfMissing: false,
     ...identityOptions(locale, { overrideAccess: false, caller }),
   });
 }

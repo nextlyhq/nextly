@@ -67,6 +67,9 @@ export type ServiceType =
   // The signed-in person's own recent items, read and recorded; its handler
   // owns its auth and reads its own body.
   | "meRecent"
+  // The Content panel's Views, their pages and numbers; its handler owns its
+  // auth (@experimental).
+  | "contentViews"
   // Whether scheduled work is running, answered by who asks; its handler owns
   // its auth (@experimental).
   | "scheduledWork"

@@ -62,6 +62,7 @@ import {
   activityMetadataOf,
   isContentSave,
   isSettingsChange,
+  isTranslationReview,
   type ActivityEvent,
 } from "./activity-changes";
 import {
@@ -503,6 +504,40 @@ function oneSubjectConditions(
 }
 
 /**
+ * The rows of `among`'s types, as {@link oneSubjectConditions} reads one: a
+ * collection's by its slug and a kind that is not a Single's, a Single's by
+ * its slug and its kind. `null` when both lists are empty, which no row is of.
+ */
+function amongConditions(
+  among: RecentEditsOptions["among"]
+): NonNullable<WhereClause["and"]> | null {
+  if (among === undefined) return [];
+  const kinds: WhereClause[] = [];
+  if (among.collections.length > 0) {
+    kinds.push({
+      and: [
+        { column: "collection", op: "IN", value: [...among.collections] },
+        {
+          or: [
+            { column: "subjectKind", op: "IS NULL" },
+            { column: "subjectKind", op: "=", value: "collection" },
+          ],
+        },
+      ],
+    });
+  }
+  if (among.singles.length > 0) {
+    kinds.push({
+      and: [
+        { column: "collection", op: "IN", value: [...among.singles] },
+        { column: "subjectKind", op: "=", value: "single" },
+      ],
+    });
+  }
+  return kinds.length === 0 ? null : [{ or: kinds }];
+}
+
+/**
  * The rows a person acted on themselves: their id as the actor, and the actor
  * a user, as a row written before the kind was recorded is. An API key's row
  * is never a person's, whatever its id. The one statement of "a person's
@@ -571,6 +606,16 @@ export interface RecentEditsOptions {
    */
   single?: string;
   /**
+   * Only saves of these collections' entries and these Singles: a reader's
+   * own types, asked of the database, so a page of `limit` documents is one
+   * of these and never comes back short for the types left out. Both empty,
+   * no save is of either.
+   */
+  among?: {
+    collections: readonly string[];
+    singles: readonly string[];
+  };
+  /**
    * Only saves this person made. A PERSON's id: a row whose actor is an API
    * key never matches it, though a key's id and a person's could be equal.
    */
@@ -589,6 +634,12 @@ export interface RecentEditsOptions {
    * when, which a status change does.
    */
   statusChanges?: boolean;
+  /**
+   * The previous page's `next`: the documents whose latest save comes after
+   * it, newest first. A document already shown above it, whose earlier saves
+   * lie past it, is never shown again. Omitted, the list starts at the newest.
+   */
+  before?: ActivityPosition;
 }
 
 /**
@@ -603,6 +654,21 @@ export interface RecentEdits {
   edits: RecentEdit[];
   /** Whether another document lies past them, read and authorized like the rest. */
   hasMore: boolean;
+  /**
+   * Where the next page starts, as `before`: the last document's latest save.
+   * Present only when there is more.
+   */
+  next?: ActivityPosition;
+}
+
+/** What one read of recent edits found, and how far it read. */
+interface EditsRead {
+  /** Each document met, at its latest save the reader may see. */
+  saves: Record<string, unknown>[];
+  /** The read reached the table's end. */
+  end: boolean;
+  /** The last row the read looked at, shown or not. */
+  lastRead?: Record<string, unknown>;
 }
 
 /** Options for counting recent activity; see `countRecentActivity`. */
@@ -818,6 +884,120 @@ function olderThan(cursor: ActivityCursor): WhereClause {
   };
 }
 
+/**
+ * At or above `cursor` in `createdAt DESC, id DESC` order: the complement of
+ * {@link olderThan}, so the two split the trail at the cursor with nothing in
+ * both and nothing in neither.
+ */
+function atOrAbove(cursor: ActivityCursor): WhereClause {
+  return {
+    or: [
+      { and: [{ column: "createdAt", op: ">", value: cursor.createdAt }] },
+      {
+        and: [
+          { column: "createdAt", op: "=", value: cursor.createdAt },
+          { column: "id", op: ">=", value: cursor.id },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * A document whose latest change {@link ActivityLogService.latestChangesOf} is
+ * asked for: an entry of a collection, or a Single, whose own id is not asked
+ * since a Single is one document.
+ *
+ * @experimental
+ */
+export interface SavedDocument {
+  kind: "collection" | "single";
+  slug: string;
+  entryId: string;
+}
+
+/**
+ * The key {@link ActivityLogService.latestChangesOf} answers a document under.
+ *
+ * @experimental
+ */
+export function savedDocumentKeyOf(document: SavedDocument): string {
+  return JSON.stringify(
+    document.kind === "single"
+      ? ["single", document.slug]
+      : ["collection", document.slug, document.entryId]
+  );
+}
+
+/** The most trail rows one {@link ActivityLogService.latestChangesOf} reads. */
+const LATEST_SAVES_READ = 1_000;
+
+/**
+ * How many walks a later page of recent edits makes past documents an
+ * earlier page showed, before answering short. Each walk is itself bounded
+ * (`MAX_REFILL_ROUNDS`), so this bounds the page.
+ */
+const MAX_CURSOR_WALKS = 3;
+
+/**
+ * The document a trail row names: its kind, slug and id together, since a
+ * Single and a collection may share a slug. A row that states no kind is a
+ * collection's, as the feed reads it.
+ */
+function documentKeyOf(row: Record<string, unknown>): string {
+  return JSON.stringify([
+    row.subjectKind ?? "collection",
+    row.collection,
+    row.entryId,
+  ]);
+}
+
+/** What a read of recent edits found, its last row read kept only where there is one. */
+function editsReadOf(
+  saves: Record<string, unknown>[],
+  end: boolean,
+  lastRead: Record<string, unknown> | undefined
+): EditsRead {
+  return { saves, end, ...(lastRead ? { lastRead } : {}) };
+}
+
+/**
+ * The documents a later page's walk met, each marked `seen` so a later walk
+ * passes it over, kept where it was not shown on an earlier page.
+ */
+function settle(
+  met: readonly Record<string, unknown>[],
+  shownAbove: ReadonlySet<string>,
+  seen: Set<string>
+): Record<string, unknown>[] {
+  return met.filter(row => {
+    const key = documentKeyOf(row);
+    seen.add(key);
+    return !shownAbove.has(key);
+  });
+}
+
+/**
+ * A recent-edits position as a caller hands it back, parsed as the feed
+ * parses its own: an instant and an id, nothing else believed.
+ */
+function recentEditsCursor(position: ActivityPosition): ActivityCursor {
+  const parsed = positionSchema.safeParse(position);
+  const cursor = parsed.success ? cursorOf(parsed.data) : undefined;
+  if (!cursor) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "before",
+          code: "invalid",
+          message: "Not a position this list wrote.",
+        },
+      ],
+    });
+  }
+  return cursor;
+}
+
 /** `where`, narrowed to rows strictly after `cursor`. */
 function withCursor(
   where: WhereClause | undefined,
@@ -1006,11 +1186,7 @@ function latestSaves(
   for (const row of rows) {
     if (typeof row.entryId !== "string" || row.entryId.length === 0) continue;
     if (!statusChanges && !isContentSave(row.action, row.metadata)) continue;
-    const document = JSON.stringify([
-      row.subjectKind ?? "collection",
-      row.collection,
-      row.entryId,
-    ]);
+    const document = documentKeyOf(row);
     if (seen.has(document)) continue;
     seen.add(document);
     latest.push(row);
@@ -1416,10 +1592,14 @@ export class ActivityLogService extends BaseService {
       options.singles,
       options.keptOffCollections
     );
-    if (starting === null) return { edits: [], hasMore: false };
+    const among = amongConditions(options.among);
+    if (starting === null || among === null) {
+      return { edits: [], hasMore: false };
+    }
     const where: WhereClause = {
       and: [
         ...starting,
+        ...among,
         // Deletions are never a save; filtered by the database, not the walk.
         { column: "action", op: "IN", value: ["create", "update"] },
         { column: "entryId", op: "IS NOT NULL" },
@@ -1438,26 +1618,36 @@ export class ActivityLogService extends BaseService {
         ...saverConditions(options),
       ],
     };
+    // Parsed before the read, so a position this list never wrote is refused
+    // as the caller's mistake rather than reported as the database's.
+    const before =
+      options.before === undefined
+        ? undefined
+        : recentEditsCursor(options.before);
     try {
-      // Read until one document PAST the card is in hand, which is what makes
-      // `hasMore` an observation rather than a guess.
-      const visible = await this.visibleActivity(
-        where,
-        0,
-        options.caller,
-        rows => latestSaves(rows, options.statusChanges).length > limit
-      );
-      const saves = latestSaves(visible.rows, options.statusChanges);
+      const read =
+        before === undefined
+          ? await this.firstEdits(where, limit, options)
+          : await this.editsBefore(where, limit, options, before);
+      const shown = read.saves.slice(0, limit);
+      const last = shown[shown.length - 1];
+      // A walk that stopped at its bound before the table's end has not seen
+      // what lies past it, so older documents may still exist: "more" then,
+      // as the feed's own paging says, rather than a claim that the list
+      // ended.
+      const hasMore = read.saves.length > limit || !read.end;
+      // Past the last document shown; where the read showed none and the
+      // table goes on, past the last row it read, as the feed's own paging
+      // continues, or the next page would read the same rows and stop again.
+      const resumeFrom = last ?? (hasMore ? read.lastRead : undefined);
+      const next = hasMore && resumeFrom ? positionOf(resumeFrom) : undefined;
       return {
-        edits: saves.slice(0, limit).map(row => ({
+        edits: shown.map(row => ({
           ...this.mapRow(row, options.singles?.labels),
           locale: toNullableString(row.locale),
         })),
-        // A walk that stopped at its bound before the table's end has not seen
-        // what lies past it, so older documents may still exist: "more" then,
-        // as the feed's own paging says, rather than a claim that the list
-        // ended.
-        hasMore: saves.length > limit || !visible.end,
+        hasMore,
+        ...(next ? { next } : {}),
       };
     } catch (error) {
       this.logger.error("Failed to query recent edits", {
@@ -1465,6 +1655,261 @@ export class ActivityLogService extends BaseService {
       });
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
+  }
+
+  /**
+   * Each of `documents`' latest change in the trail, as the feed maps a row,
+   * keyed by {@link savedDocumentKeyOf}: who changed it last and when, for a
+   * list that already read the documents as its reader and names who changed
+   * each, beside the time of its last change.
+   *
+   * A change is every create or update, a publish or an unpublish on its own
+   * included, as the feed counts them, since each moves the document's last
+   * change; a review of a translation that wrote no text is not one. Only a
+   * document's newest change answers for it, and only where the reader may be
+   * told of that row, admitted by {@link authorizedRows} as the feed and
+   * Recently edited admit theirs. A newest change the reader may not be told
+   * of answers nothing: an older one they may see would name someone with a
+   * time that is not theirs. One read of at most {@link LATEST_SAVES_READ}
+   * rows, newest first; a document whose newest change lies past them, behind
+   * that many newer changes, is answered without one, as a document changed
+   * before the trail was kept is.
+   *
+   * @experimental
+   */
+  // Called through `getService("activityLogService")`, which the dead-code
+  // gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async latestChangesOf(
+    documents: readonly SavedDocument[],
+    caller: ReadCaller
+  ): Promise<Map<string, RecentEdit>> {
+    const answered = new Map<string, RecentEdit>();
+    if (documents.length === 0) return answered;
+    const asked = new Set(documents.map(savedDocumentKeyOf));
+    // Each collection's entries by their ids within that collection, so an
+    // equal id in another collection never takes a place in the bounded read.
+    const idsByCollection = new Map<string, Set<string>>();
+    for (const document of documents) {
+      if (document.kind === "single") continue;
+      const held = idsByCollection.get(document.slug);
+      if (held === undefined) {
+        idsByCollection.set(document.slug, new Set([document.entryId]));
+      } else {
+        held.add(document.entryId);
+      }
+    }
+    const singles = [
+      ...new Set(
+        documents.flatMap(document =>
+          document.kind === "single" ? [document.slug] : []
+        )
+      ),
+    ];
+    // An entry by its collection and id, a Single by its slug: a branch only
+    // for what is asked, since an empty `IN ()` is a syntax error on some
+    // dialects.
+    const named: WhereClause[] = [];
+    for (const [collection, ids] of idsByCollection) {
+      named.push({
+        and: [
+          { column: "collection", op: "=", value: collection },
+          { column: "entryId", op: "IN", value: [...ids] },
+          {
+            or: [
+              { column: "subjectKind", op: "IS NULL" },
+              { column: "subjectKind", op: "=", value: "collection" },
+            ],
+          },
+        ],
+      });
+    }
+    if (singles.length > 0) {
+      named.push({
+        and: [
+          { column: "subjectKind", op: "=", value: "single" },
+          { column: "collection", op: "IN", value: singles },
+        ],
+      });
+    }
+    const rows = await this.adapter.select<Record<string, unknown>>(TABLE, {
+      where: {
+        and: [
+          { column: "action", op: "IN", value: ["create", "update"] },
+          { or: named },
+        ],
+      },
+      orderBy: [
+        { column: "createdAt", direction: "desc" },
+        { column: "id", direction: "desc" },
+      ],
+      limit: LATEST_SAVES_READ,
+    });
+    // Each asked document's newest change, chosen before the reader's
+    // rights are asked, so a change hidden from them is never passed over
+    // for an older one. The rows come newest first: a Single changed under
+    // two ids keeps its latest.
+    const newest = new Map<string, Record<string, unknown>>();
+    for (const row of rows) {
+      if (typeof row.entryId !== "string" || row.entryId.length === 0) continue;
+      if (isTranslationReview(row.metadata)) continue;
+      const key = savedDocumentKeyOf({
+        kind: row.subjectKind === "single" ? "single" : "collection",
+        slug: String(row.collection),
+        entryId: row.entryId,
+      });
+      if (asked.has(key) && !newest.has(key)) newest.set(key, row);
+    }
+    const admitted = new Set(
+      await this.authorizedRows(
+        [...newest.values()],
+        await this.readableScope(),
+        caller
+      )
+    );
+    for (const [key, row] of newest) {
+      if (!admitted.has(row)) continue;
+      answered.set(key, {
+        ...this.mapRow(row),
+        locale: toNullableString(row.locale),
+      });
+    }
+    return answered;
+  }
+
+  /**
+   * The first page of recent edits: the walk from the newest row, read until
+   * one document PAST the page is in hand, which is what makes `hasMore` an
+   * observation rather than a guess.
+   */
+  private async firstEdits(
+    where: WhereClause,
+    limit: number,
+    options: RecentEditsOptions
+  ): Promise<EditsRead> {
+    const visible = await this.visibleActivity(
+      where,
+      0,
+      options.caller,
+      rows => latestSaves(rows, options.statusChanges).length > limit
+    );
+    return editsReadOf(
+      latestSaves(visible.rows, options.statusChanges),
+      visible.end,
+      visible.lastRead
+    );
+  }
+
+  /**
+   * A later page: the documents whose latest save comes after `before`.
+   *
+   * The walk starts past `before`, so every document it meets has a save
+   * there, but some were shown on an earlier page: their latest save is at or
+   * above `before`, and what the walk met is an older one. Those are asked of
+   * the trail once per walk ({@link savedAtOrAbove}) and passed over, so no
+   * document is shown twice. A walk whose documents were all shown already
+   * continues from where it stopped, up to {@link MAX_CURSOR_WALKS} times,
+   * and past that answers short with `end` false, as a walk at its bound does.
+   */
+  private async editsBefore(
+    where: WhereClause,
+    limit: number,
+    options: RecentEditsOptions,
+    before: ActivityCursor
+  ): Promise<EditsRead> {
+    const seen = new Set<string>();
+    const saves: Record<string, unknown>[] = [];
+    let start: ActivityCursor = before;
+    let lastRead: Record<string, unknown> | undefined;
+    for (let walk = 0; walk < MAX_CURSOR_WALKS; walk++) {
+      const unseen = (rows: readonly Record<string, unknown>[]) =>
+        latestSaves(rows, options.statusChanges).filter(
+          row => !seen.has(documentKeyOf(row))
+        );
+      const visible = await this.visibleActivity(
+        where,
+        start,
+        options.caller,
+        rows => saves.length + unseen(rows).length > limit
+      );
+      lastRead = visible.lastRead ?? lastRead;
+      const met = unseen(visible.rows);
+      const shownAbove = await this.savedAtOrAbove(met, before, where, options);
+      saves.push(...settle(met, shownAbove, seen));
+      if (saves.length > limit || visible.end) {
+        return editsReadOf(saves, visible.end, lastRead);
+      }
+      const after = cursorOf(visible.lastRead);
+      if (!after) break;
+      start = after;
+    }
+    return editsReadOf(saves, false, lastRead);
+  }
+
+  /**
+   * Of the documents `rows` name, those with a save at or above `before`:
+   * shown on an earlier page, whose latest save is not the one met below it.
+   *
+   * A save counts only where the page itself would show it: under the page's
+   * own `where`, and admitted for this reader by {@link authorizedRows}, as the
+   * walk admits the rows it shows. A newer save the reader may not see, such
+   * as one in a language they cannot read, was never shown above, so it
+   * cannot hide an older save they can see.
+   *
+   * Bounded as the walk is: the saves above `before` are read newest first,
+   * {@link ACTIVITY_PAGE_SIZE} at a time and at most {@link MAX_REFILL_ROUNDS}
+   * times, each read asking only of the documents not yet settled, and it
+   * stops once every document is. A document still unsettled when the reads
+   * run out, behind that many newer saves the reader may not see, is answered
+   * as not shown: listed again at worst, never lost from the list.
+   */
+  private async savedAtOrAbove(
+    rows: readonly Record<string, unknown>[],
+    before: ActivityCursor,
+    where: WhereClause,
+    options: RecentEditsOptions
+  ): Promise<Set<string>> {
+    const caller = options.caller;
+    const shown = new Set<string>();
+    if (rows.length === 0 || !caller) return shown;
+    const unsettled = new Map(rows.map(row => [documentKeyOf(row), row]));
+    const scope = await this.readableScope();
+    let after: ActivityCursor | undefined;
+    for (let round = 0; round < MAX_REFILL_ROUNDS; round++) {
+      const ids = [
+        ...new Set([...unsettled.values()].map(row => String(row.entryId))),
+      ];
+      const above: WhereClause = {
+        and: [
+          where,
+          { column: "entryId", op: "IN", value: ids },
+          atOrAbove(before),
+        ],
+      };
+      const page = await this.adapter.select<Record<string, unknown>>(TABLE, {
+        where: after ? withCursor(above, after) : above,
+        orderBy: [
+          { column: "createdAt", direction: "desc" },
+          { column: "id", direction: "desc" },
+        ],
+        limit: ACTIVITY_PAGE_SIZE,
+      });
+      const candidates = page.filter(
+        row =>
+          unsettled.has(documentKeyOf(row)) &&
+          (options.statusChanges || isContentSave(row.action, row.metadata))
+      );
+      for (const row of await this.authorizedRows(candidates, scope, caller)) {
+        const key = documentKeyOf(row);
+        shown.add(key);
+        unsettled.delete(key);
+      }
+      if (unsettled.size === 0 || page.length < ACTIVITY_PAGE_SIZE) break;
+      const next = cursorOf(page[page.length - 1]);
+      if (!next) break;
+      after = next;
+    }
+    return shown;
   }
 
   /**
@@ -1558,6 +2003,15 @@ export class ActivityLogService extends BaseService {
     // so a read per page lets a transient failure drop one page's rows while
     // its neighbours keep theirs -- and the paging then reports a short feed as
     // though it were the whole answer.
+    const scope = await this.readableScope();
+    return this.refill(where, start, caller, scope, enough);
+  }
+
+  /**
+   * The registries and locales every visibility decision of this service
+   * reads, resolved once by the caller for all the rows it judges.
+   */
+  private async readableScope(): Promise<DocumentVisibilityScope> {
     const scope = await resolveDocumentVisibilityScope();
     if (scope.degraded) {
       // 🔴 REFUSE rather than answer, and this direction is the whole point of
@@ -1576,7 +2030,7 @@ export class ActivityLogService extends BaseService {
         logContext: { reason: "content-registry-unreachable" },
       });
     }
-    return this.refill(where, start, caller, scope, enough);
+    return scope;
   }
 
   /**

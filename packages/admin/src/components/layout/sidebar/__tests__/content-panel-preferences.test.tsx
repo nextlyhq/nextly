@@ -85,6 +85,8 @@ vi.mock("@admin/hooks/queries/useWaitingForMe", () => ({
     data: { reviews: false, stages: 0 },
     isPending: false,
   }),
+  // Nothing can wait for the reader here, so the Views ask for no count.
+  useWaitingCount: () => ({ count: null, atLeast: false }),
 }));
 vi.mock("@admin/context/providers/BrandingProvider", () => ({
   useBranding: () => ({}),
@@ -98,6 +100,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async () => {
     useCurrentUserPermissions: () => ({
       hasPermission: () => true,
       canAccessCollection: () => true,
+      capabilities: { canViewReleases: false },
     }),
   };
 });
@@ -365,11 +368,12 @@ describe("the Content panel's Recent, before its answers", () => {
     await act(async () => read.resolve(preferences()));
     await waitFor(() => expect(heading("Collections")).toBeInTheDocument());
     expect(places()).toBe(1);
+    // The one row held, then Show all, which ends Recent whatever it lists.
     expect(
-      within(screen.getByRole("navigation", { name: "Recent" })).getByRole(
-        "link"
-      )
-    ).toHaveTextContent("Homepage");
+      within(screen.getByRole("navigation", { name: "Recent" }))
+        .getAllByRole("link")
+        .map(link => link.textContent)
+    ).toEqual(["Homepage", "Show all"]);
   });
 
   it("holds nothing on a device that has drawn none", () => {

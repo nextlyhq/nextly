@@ -46,6 +46,8 @@ const state = vi.hoisted(() => ({
   }>,
   /** Permissions the reader does not hold. */
   refused: [] as string[],
+  /** Whether the reader may read releases, by the admin's one releases capability. */
+  readsReleases: false,
   /** The site's plugins, and the sidebar's own read of every collection. */
   plugins: [] as PluginMetadata[],
   sidebarCollections: undefined as ApiCollection[] | undefined,
@@ -157,7 +159,10 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     retry: () => {},
     hasPermission: (slug: string) =>
       state.permissionList.hasAnswer && !state.refused.includes(slug),
-    capabilities: { collections: { pages: { canRead: true } } },
+    capabilities: {
+      collections: { pages: { canRead: true } },
+      canViewReleases: state.readsReleases,
+    },
     hasAnswer: state.permissionList.hasAnswer,
     retrying: state.permissionList.retrying,
     error: state.permissionList.error,
@@ -240,6 +245,7 @@ beforeEach(() => {
   state.pluginCollectionItems = [];
   state.plugins = [];
   state.refused = [];
+  state.readsReleases = false;
   state.sidebarCollections = state.readableCollections;
   state.sidebarCollectionsLoading = false;
   state.permissionList = { hasAnswer: true, retrying: false, error: null };
@@ -254,6 +260,46 @@ describe("where a click on Content lands, as the page has it", () => {
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/posts" },
+    });
+  });
+
+  it("opens a kept Scheduled View for a reader of releases, and the first item for anyone else", () => {
+    state.preferences.data.contentLastList = "view:scheduled";
+    state.readsReleases = true;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/content/scheduled" },
+    });
+    state.readsReleases = false;
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
+    });
+  });
+
+  it("waits for the permission list before turning away a kept Scheduled View, and falls back only once it answers no or its read fails", () => {
+    state.preferences.data.contentLastList = "view:scheduled";
+    // Releases not readable yet only because the list is still on its way:
+    // settling now would open the first item instead of Scheduled.
+    state.readsReleases = false;
+    state.permissionList = { hasAnswer: false, retrying: false, error: null };
+    expect(landing()).toEqual({ status: "pending" });
+    state.readsReleases = true;
+    state.permissionList = { hasAnswer: true, retrying: false, error: null };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/content/scheduled" },
+    });
+    // A read that failed, and is not asked again, is the end of the wait.
+    state.readsReleases = false;
+    state.permissionList = {
+      hasAnswer: false,
+      retrying: false,
+      error: new Error("offline"),
+    };
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: { kind: "open", href: "/admin/collections/pages" },
     });
   });
 

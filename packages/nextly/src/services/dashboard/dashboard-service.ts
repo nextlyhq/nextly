@@ -54,6 +54,7 @@ import type {
   RecentEdit,
 } from "./activity-log-service";
 import type { AdminCount, ApiKeyCountScope } from "./admin-counts";
+import { LIST_DRAFT_FILTER } from "./list-draft-filter";
 import {
   filterByResource,
   someResources,
@@ -187,22 +188,6 @@ export interface ContentTable {
   /** How `total` divides into collections and Singles, from the same registry reads. */
   byKind: { collection: number; single: number };
 }
-
-/**
- * The collection list's Draft filter, as the admin's entry list asks it: every
- * entry (`status: "all"`), narrowed by `where` to those whose `status` is
- * `draft` (the list's `buildEntryWhereFilter`). The dashboard counts its drafts
- * by it, so a Drafts figure and the list its link opens are the same read.
- *
- * Not `status: "draft"`, which is every state the workflow does not publish
- * and, on a localized collection, is also applied to each language's own
- * status: the two can disagree, and the link would then open a list holding
- * another number.
- */
-const LIST_DRAFT_FILTER = {
-  status: "all",
-  where: { status: { equals: "draft" } },
-} as const satisfies Pick<CountArgs<string>, "status" | "where">;
 
 /** Which entries of a collection a count reads. */
 type EntryCount = "all" | "published" | "draft";

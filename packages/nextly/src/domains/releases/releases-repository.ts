@@ -221,6 +221,69 @@ export interface ReleasesTxApi
 }
 
 /**
+ * Rows created after `after` in created order: a later instant, or the same
+ * instant and a later id. Members and releases both carry these two columns.
+ * Written with the port's own operators, which have no "greater than": at or
+ * after, and not the same.
+ */
+function addedAfter(after: { createdAt: Date; id: string }): ReleasesWhere {
+  return {
+    or: [
+      {
+        and: [
+          { column: "createdAt", op: ">=", value: after.createdAt },
+          { column: "createdAt", op: "!=", value: after.createdAt },
+        ],
+      },
+      {
+        and: [
+          { column: "createdAt", op: "=", value: after.createdAt },
+          { column: "id", op: ">=", value: after.id },
+          { column: "id", op: "!=", value: after.id },
+        ],
+      },
+    ],
+  };
+}
+
+/**
+ * Releases after `after` in the soonest order (`scheduleOrderQuery`): a later
+ * scheduled instant, with none after every instant, then by {@link addedAfter}
+ * among releases sharing the instant. The same values the order sorts by, so a
+ * read resuming here passes over no release a removal earlier in the order
+ * would otherwise shift past it.
+ */
+function soonestAfter(after: {
+  scheduledAt: Date | null;
+  createdAt: Date;
+  id: string;
+}): ReleasesWhere {
+  const sameInstantAfter = addedAfter(after);
+  if (after.scheduledAt === null) {
+    return {
+      and: [{ column: "scheduledAt", op: "IS NULL" }, sameInstantAfter],
+    };
+  }
+  return {
+    or: [
+      {
+        and: [
+          { column: "scheduledAt", op: ">=", value: after.scheduledAt },
+          { column: "scheduledAt", op: "!=", value: after.scheduledAt },
+        ],
+      },
+      { column: "scheduledAt", op: "IS NULL" },
+      {
+        and: [
+          { column: "scheduledAt", op: "=", value: after.scheduledAt },
+          sameInstantAfter,
+        ],
+      },
+    ],
+  };
+}
+
+/**
  * The rows a release holds: the one selection every read of membership uses,
  * so a list, a count and the limit judged under the release lock cannot come
  * to count different sets.
@@ -3377,6 +3440,93 @@ export class ReleasesRepository {
         { column: "createdAt", direction: "asc" },
         { column: "id", direction: "asc" },
       ],
+    });
+  }
+
+  /**
+   * At most `limit` members of several releases in one read, each release's
+   * in the order {@link listMembers} reads them (added instant, then id), the
+   * releases interleaved by that order. A reader walking many releases asks
+   * once for a run of them rather than once per release; `limit` bounds the
+   * read, and a result that fills it may hold only part of some release.
+   * None are read for no ids.
+   */
+  async listMembersOfReleases(
+    releaseIds: readonly string[],
+    limit: number
+  ): Promise<ReleaseMemberRow[]> {
+    if (releaseIds.length === 0) return [];
+    return this.db.select<ReleaseMemberRow>(MEMBERS, {
+      columns: [...MEMBER_COLUMNS],
+      where: membersOf(releaseIds),
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit,
+    });
+  }
+
+  /**
+   * At most `limit` scheduled releases, soonest first: those after `after`
+   * (a release's scheduled instant, creation and id) when it is given,
+   * otherwise from the first, and none scheduled before `from`. The bounded
+   * read for a reader that walks the schedule a batch at a time, resuming each
+   * batch by the last release's own values rather than by how many came before,
+   * so a release that publishes or is cancelled mid-walk moves no other.
+   */
+  async listScheduledWindow(window: {
+    after?: { scheduledAt: Date | null; createdAt: Date; id: string };
+    from?: Date;
+    limit: number;
+  }): Promise<ReleaseRow[]> {
+    const listing = this.listingFor({
+      state: "scheduled",
+      order: "soonest",
+      ...(window.from === undefined ? {} : { scheduledAfter: window.from }),
+    });
+    if (listing === null) return [];
+    return this.selectPage(
+      {
+        where: {
+          and: [
+            listing.where,
+            ...(window.after ? [soonestAfter(window.after)] : []),
+          ],
+        },
+        orderBy: listing.orderBy,
+      },
+      { limit: window.limit }
+    );
+  }
+
+  /**
+   * At most `limit` of one release's members, in the order
+   * {@link listMembers} reads them: those added after `after` (an added
+   * instant and an id) when it is given, otherwise from the first.
+   * The bounded read of a release, for a reader that walks it a window at a
+   * time rather than loading every member it holds.
+   */
+  async listMembersWindow(
+    releaseId: string,
+    window: {
+      after?: { createdAt: Date; id: string };
+      limit: number;
+    }
+  ): Promise<ReleaseMemberRow[]> {
+    return this.db.select<ReleaseMemberRow>(MEMBERS, {
+      columns: [...MEMBER_COLUMNS],
+      where: {
+        and: [
+          { column: "releaseId", op: "=", value: releaseId },
+          ...(window.after ? [addedAfter(window.after)] : []),
+        ],
+      },
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit: window.limit,
     });
   }
 

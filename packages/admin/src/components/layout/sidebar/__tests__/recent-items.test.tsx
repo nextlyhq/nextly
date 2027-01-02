@@ -39,6 +39,14 @@ const router = vi.hoisted(() => ({ pathname: "/admin/collections/posts" }));
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => ({ pathname: router.pathname }),
 }));
+/** What keeps the list Content opens next, watched for which links it keeps. */
+const keepLastListOf = vi.hoisted(() => vi.fn());
+vi.mock("@admin/hooks/queries/useMyPreferences", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useMyPreferences")
+  >()),
+  useKeepLastListOf: () => keepLastListOf,
+}));
 vi.mock("@admin/components/ui/link", () => ({
   Link: ({
     href,
@@ -111,6 +119,7 @@ const items: RecentItem[] = [
 afterEach(() => {
   cleanup();
   addressOf.mockClear();
+  keepLastListOf.mockClear();
   vi.restoreAllMocks();
 });
 
@@ -120,7 +129,7 @@ describe("Recent in the Content panel", () => {
 
     const recent = screen.getByRole("navigation", { name: "Recent" });
     expect(
-      within(recent)
+      within(within(recent).getByRole("list"))
         .getAllByRole("link")
         .map(link => link.textContent)
     ).toEqual(["Spring launch", "Homepage", "About us"]);
@@ -129,11 +138,39 @@ describe("Recent in the Content panel", () => {
     expect(recent.textContent).not.toContain("e-77c1");
   });
 
+  it("ends with Show all, which opens the Recently edited View", () => {
+    render(<RecentItems items={items} isActive={() => false} />);
+
+    const showAll = within(
+      screen.getByRole("navigation", { name: "Recent" })
+    ).getByRole("link", { name: "Show all recently edited" });
+    expect(showAll).toHaveAttribute("href", "/admin/content/recent");
+    expect(showAll).toHaveTextContent("Show all");
+  });
+
+  it("keeps Recently edited as the list Content opens next when Show all is followed, and never a recent document", () => {
+    render(<RecentItems items={items} isActive={() => false} />);
+    const recent = screen.getByRole("navigation", { name: "Recent" });
+
+    fireEvent.click(
+      within(recent).getByRole("link", { name: "Spring launch" })
+    );
+    expect(keepLastListOf).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(recent).getByRole("link", { name: "Show all recently edited" })
+    );
+    expect(keepLastListOf).toHaveBeenCalledTimes(1);
+    expect(keepLastListOf).toHaveBeenCalledWith("/admin/content/recent");
+  });
+
   it("opens each item where every other link to it opens", () => {
     render(<RecentItems items={items} isActive={() => false} />);
 
     const links = within(
-      screen.getByRole("navigation", { name: "Recent" })
+      within(screen.getByRole("navigation", { name: "Recent" })).getByRole(
+        "list"
+      )
     ).getAllByRole("link");
     expect(links.map(link => link.getAttribute("href"))).toEqual([
       "/opens/collection/posts/e-3f9a",
@@ -186,8 +223,12 @@ describe("Recent in the Content panel", () => {
     );
     const recent = screen.getByRole("navigation", { name: "Recent" });
     expect(rowsIn(recent)).toEqual(["", "Spring launch"]);
-    // Neutral: no link and nothing read out for it.
-    expect(within(recent).getAllByRole("link")).toHaveLength(1);
+    // Neutral: no link and nothing read out for it. Show all still ends Recent.
+    expect(
+      within(recent)
+        .getAllByRole("link")
+        .map(link => link.textContent)
+    ).toEqual(["Spring launch", "Show all"]);
     expect(within(recent).getByTestId("panel-ghost-row")).toHaveAttribute(
       "aria-hidden",
       "true"
@@ -220,8 +261,10 @@ describe("Recent in the Content panel", () => {
     );
     expect(container.textContent).not.toContain("Spring launch");
     expect(container.querySelectorAll("li")).toHaveLength(2);
+    // Show all still ends Recent; the place kept is no link.
     expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual([
       "Homepage",
+      "Show all",
     ]);
 
     // Nothing else to list: the place is kept, and the heading is not seen.
@@ -274,10 +317,12 @@ describe("Recent in the Content panel", () => {
     rerender(<RecentItems items={[]} waiting isActive={isActive} />);
     expect(rows()).toHaveLength(3);
     rerender(<RecentItems items={items} isActive={isActive} />);
+    // Every item, and Show all after them.
     expect(screen.getAllByRole("link").map(link => link.textContent)).toEqual([
       "Spring launch",
       "Homepage",
       "About us",
+      "Show all",
     ]);
   });
 
