@@ -10,6 +10,9 @@
 
 import pc from "picocolors";
 
+import { withoutQueryValues } from "../../errors/failure-text";
+import { safeToLog } from "../../observability/mask-emails";
+
 /**
  * Log level for CLI output
  */
@@ -83,6 +86,36 @@ const symbols = {
 };
 
 /**
+ * `logger` with every text it prints without the values of a failed statement
+ * (`errors/failure-text`), and every other value as a log line may show it:
+ * asked before a text is coloured, so the colour's own end is never cut off.
+ */
+function withoutValues(logger: Logger): Logger {
+  const leveled =
+    (print: Logger["info"]): Logger["info"] =>
+    (message, ...args) =>
+      print(withoutQueryValues(message), ...args.map(arg => safeToLog(arg)));
+  const shown = <T>(value: T): T | string =>
+    typeof value === "string" ? withoutQueryValues(value) : value;
+  return {
+    ...logger,
+    debug: leveled(logger.debug),
+    info: leveled(logger.info),
+    warn: leveled(logger.warn),
+    error: leveled(logger.error),
+    success: leveled(logger.success),
+    header: message => logger.header(withoutQueryValues(message)),
+    item: (message, indent) => logger.item(withoutQueryValues(message), indent),
+    keyValue: (key, value) => logger.keyValue(key, shown(value)),
+    table: (headers, rows) =>
+      logger.table(
+        headers,
+        rows.map(row => row.map(shown))
+      ),
+  };
+}
+
+/**
  * Create a new logger instance
  *
  * @param options - Logger configuration options
@@ -133,7 +166,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
     }
   };
 
-  return {
+  return withoutValues({
     debug: (message: string, ...args: unknown[]) => {
       log("debug", symbols.debug, pc.gray(message), ...args);
     },
@@ -250,7 +283,7 @@ export function createLogger(options: LoggerOptions = {}): Logger {
     },
 
     getOptions: () => ({ ...currentOptions }),
-  };
+  });
 }
 
 /**

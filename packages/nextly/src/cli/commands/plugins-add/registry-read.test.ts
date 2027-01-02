@@ -590,6 +590,30 @@ describe("versionToInstall", () => {
   });
 });
 
+describe("a version that is none", () => {
+  const name = "@acme/odd";
+  const odd = registryPackageOf({
+    name,
+    "dist-tags": { latest: "2.0.0 x", next: "2.0.0&x", beta: "1.0.0" },
+    versions: Object.fromEntries(
+      ["1.0.0", "2.0.0 x", "2.0.0&x", "3.0.0\n"].map(version => [
+        version,
+        { name, version },
+      ])
+    ),
+  });
+
+  it("is never installed, whatever tag names it", () => {
+    expect(versionToInstall(odd, "next", undefined)).toBeUndefined();
+    // With `latest` on such a one, the newest that is a version is taken.
+    expect(versionToInstall(odd, undefined, undefined)).toBe("1.0.0");
+    expect(versionToInstall(odd, undefined, "2.0.0&x")).toBeUndefined();
+    expect(versionToInstall(odd, "beta", undefined)).toBe("1.0.0");
+    expect(versionToInstall(odd, ">=1", undefined)).toBe("1.0.0");
+    expect(newestInRange(odd, ">=1")).toBe("1.0.0");
+  });
+});
+
 describe("prereleases", () => {
   const beta = registryPackageOf({
     name: "@acme/beta",

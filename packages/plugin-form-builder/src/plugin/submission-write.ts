@@ -281,7 +281,9 @@ export async function prepareSubmissionForWrite(
   if (!submission || typeof submission !== "object") return ctx.data;
   // Whether a request produced this write, for the transaction that claims
   // the uploads its file answers name (`upload-claims`).
-  markUploadClaims(ctx);
+  const submitted =
+    ctx.operation === "create" && submissionMarks(submission) !== undefined;
+  markUploadClaims(ctx, submitted);
   if (pluginKeyWrite(ctx.operation, submission, ctx.originalData)) {
     return submission;
   }
@@ -344,7 +346,7 @@ export async function prepareSubmissionForWrite(
 
   const form = await formToCheckAgainst(marks, formsSlug, formId, nextly);
   // And which of the form's fields hold files.
-  markUploadClaims(ctx, form);
+  markUploadClaims(ctx, submitted, form);
   // What the visitor sent, as stored, which an update's consents are held to.
   const storedAnswers =
     ctx.operation === "create" || stored?.data === undefined

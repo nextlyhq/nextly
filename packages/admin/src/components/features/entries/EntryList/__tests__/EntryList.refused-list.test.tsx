@@ -17,6 +17,9 @@ import { parseApiError } from "@admin/lib/api/parseApiError";
 
 import { renderWithProviders } from "../../../../../__tests__/utils";
 
+/** The parameters of each list read, in order. */
+const asked = vi.hoisted(() => [] as Record<string, unknown>[]);
+
 type EntriesQuery = {
   data: unknown;
   isLoading: boolean;
@@ -26,9 +29,15 @@ type EntriesQuery = {
 let entriesQuery: EntriesQuery;
 /** The collection's description, drawn under its name. */
 let description: string | undefined;
+/** What else the collection's schema read says, and the page's address. */
+let collectionMore: Record<string, unknown>;
+let searchParams: Record<string, string>;
 
 vi.mock("@admin/hooks/queries", () => ({
-  useEntries: () => entriesQuery,
+  useEntries: (query: { params: Record<string, unknown> }) => {
+    asked.push(query.params);
+    return entriesQuery;
+  },
   useBulkDeleteEntries: () => ({ mutate: vi.fn(), isPending: false }),
   useBulkUpdateEntries: () => ({ mutate: vi.fn(), isPending: false }),
 }));
@@ -47,7 +56,13 @@ vi.mock("@admin/hooks/queries/useCollections", () => ({
   // The list opens rows by its own copy of the collection.
   useEveryNavCollection: () => ({ data: undefined }),
   useCollection: () => ({
-    data: { name: "posts", label: "Posts", fields: [], description },
+    data: {
+      name: "posts",
+      label: "Posts",
+      fields: [],
+      description,
+      ...collectionMore,
+    },
     isLoading: false,
   }),
 }));
@@ -58,7 +73,7 @@ vi.mock("@admin/hooks/useLocalization", () => ({
 vi.mock("@admin/hooks/useSearchParams", () => ({
   // The hook answers a plain record, as `parseSearchParams` builds it: an
   // address with no query string.
-  useSearchParams: () => ({}),
+  useSearchParams: () => searchParams,
 }));
 
 import { EntryList } from "../EntryList";
@@ -68,6 +83,66 @@ const REFUSAL = "You can't see posts.";
 beforeEach(() => {
   entriesQuery = { data: undefined, isLoading: false, error: null };
   description = undefined;
+  collectionMore = {};
+  searchParams = {};
+  asked.length = 0;
+});
+
+describe("a list whose reader is not told how its entries stand in review", () => {
+  const workflow = {
+    slug: "desk",
+    label: "Desk",
+    stages: [{ name: "legal", label: "Legal" }],
+    steps: [],
+  };
+  const NOTICE = /chooses a review filter you can't use here/;
+
+  beforeEach(() => {
+    entriesQuery = {
+      data: { items: [], meta: { total: 0 } },
+      isLoading: false,
+      error: null,
+    };
+    searchParams = { pf: "nextly.review-stage:legal" };
+  });
+
+  it("is drawn without the review filter its link chooses, and says so", () => {
+    collectionMore = { workflow, reviewShown: false };
+    renderWithProviders(<EntryList collectionSlug="posts" />);
+
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    const last = asked.at(-1);
+    expect(JSON.stringify(last)).not.toContain("_stage");
+    expect(last?.reviewState).toBeUndefined();
+  });
+
+  it.each([
+    ["assigned", "_assignedToMe", true],
+    ["waiting", "_waitingForMe", true],
+    ["changed", "_changedSinceApproved", false],
+  ])(
+    "asks for what is given to the reader, and for nothing else: %s",
+    (choice, key, theirs) => {
+      collectionMore = { workflow, reviewShown: false };
+      searchParams = { pf: `nextly.review:${choice}` };
+      renderWithProviders(<EntryList collectionSlug="posts" />);
+
+      expect(screen.queryByText(NOTICE) === null).toBe(theirs);
+      const last = asked.at(-1);
+      expect(JSON.stringify(last).includes(key)).toBe(theirs);
+      expect(last?.reviewState).toBeUndefined();
+    }
+  );
+
+  it("asks for the filter where the reader is told", () => {
+    collectionMore = { workflow, reviewShown: true };
+    renderWithProviders(<EntryList collectionSlug="posts" />);
+
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    const last = asked.at(-1);
+    expect(JSON.stringify(last)).toContain("_stage");
+    expect(last?.reviewState).toBe(true);
+  });
 });
 
 // A description set in code, or saved before the builder's limit, can be any

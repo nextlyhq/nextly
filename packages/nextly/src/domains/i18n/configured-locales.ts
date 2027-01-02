@@ -9,6 +9,7 @@ import type { NextlyServiceConfig } from "../../di/register";
 
 import type { SanitizedLocalizationConfig } from "./config/types";
 import type { LanguageRegistry } from "./language-registry";
+import { configuredLocale } from "./resolve-locale";
 
 /**
  * The configured locale codes, or `null` when the install configures none.
@@ -33,6 +34,19 @@ export function appLocalization(): SanitizedLocalizationConfig | undefined {
   }
   if (!container.has("config")) return undefined;
   return container.get<NextlyServiceConfig>("config").localization;
+}
+
+/**
+ * The code a preview link's language goes by on this site: the configured code, for an older
+ * spelling of it too, or null where the site has languages and `code` names none of them. On a
+ * site without languages the code stands as it is given.
+ *
+ * Asked where a link is made and where it is opened, so both know a language by one name.
+ */
+export function previewLanguage(code: string): string | null {
+  const localization = appLocalization();
+  if (!localization) return code;
+  return configuredLocale(localization, code) ?? null;
 }
 
 /**

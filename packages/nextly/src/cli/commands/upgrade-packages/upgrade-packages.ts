@@ -24,6 +24,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
+import { PACKAGE_NAME } from "../../../plugins/declaration/format";
 import type { DryRunPlan } from "../../dry-run";
 import { CliError } from "../../errors";
 import { holdingSignals } from "../../utils/stop-with-command";
@@ -126,6 +127,13 @@ function readProject(projectDir: string): Project {
     );
   }
   const packages = declaredNextlyPackages(read.manifest);
+  const misnamed = packages.filter(({ name }) => !PACKAGE_NAME.test(name));
+  if (misnamed.length > 0) {
+    throw cannotStart(
+      `This project's \`package.json\` declares ${misnamed.map(({ name }) => `\`${name}\``).join(", ")}, which is no package's name.`,
+      "Correct the name in `package.json`, or take it out, then run `nextly upgrade` again."
+    );
+  }
   if (packages.length === 0 && declaresNextlyPeer(read.manifest)) {
     // A peer range is the author's statement of which releases the package
     // works with, not what is installed, so the command never rewrites one.

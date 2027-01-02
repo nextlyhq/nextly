@@ -186,9 +186,17 @@ function clashLine({
 /** Throws where a permission still declared keeps another out: only a change of the configuration helps. */
 function refuseClashes(clashes: readonly PermissionClash[]): void {
   if (clashes.length === 0) return;
+  // The configuration's to change, so said as a refusal of it and not as a fault of Nextly's.
   throw new NextlyError({
-    code: "INTERNAL_ERROR",
-    publicMessage: "An unexpected error occurred.",
+    code: "VALIDATION_ERROR",
+    publicMessage: "Validation failed.",
+    publicData: {
+      errors: clashes.map(clash => ({
+        path: "permissions",
+        code: "PERMISSION_SLUG_SHARED",
+        message: clashLine(clash),
+      })),
+    },
     logMessage: clashes.map(clashLine).join("\n"),
     logContext: { reason: "permission-slugs-taken", clashes },
   });

@@ -363,6 +363,8 @@ export async function runMigrateCheck(
         migrationsDir,
         dialect,
         logger,
+        // As `migrate:create` refuses them.
+        refuseSharedPermissionSlugs: true,
         entityProvenance: () => checkEntityProvenance(dialect),
       }),
     dialect,

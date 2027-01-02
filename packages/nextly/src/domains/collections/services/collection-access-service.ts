@@ -431,6 +431,20 @@ function answeredAsMissing<T>(
   };
 }
 
+/**
+ * Whether a read the gate allowed shows an entry's waiting change to somebody who may edit it. One
+ * limited to a filter shows the live entry alone: the filter is matched against that, and never saw
+ * what waits. Nor is one shown to anybody who is not a user of the site, a visitor or a person a
+ * plugin defines, whatever the read rule answers.
+ */
+export function showsWaitingChanges(
+  read: { readonly filter?: RuleFilter },
+  caller: Pick<CollectionAccessParams, "user" | "overrideAccess">
+): boolean {
+  if (read.filter !== undefined) return false;
+  return caller.overrideAccess === true || caller.user !== undefined;
+}
+
 /** What the caller may read of a collection, from the gate's read verdict. */
 function readReachOf(verdict: GateVerdict): ReadReach {
   if (verdict.allowed) return { kind: "every" };

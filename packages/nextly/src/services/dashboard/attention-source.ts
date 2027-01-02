@@ -59,6 +59,7 @@
  *   attention items join them.
  */
 
+import { toldOfWorkIn } from "../../auth/access/told-of-unpublished-work";
 import { authorizationGroups } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
 import type { WorkflowFilter } from "../../domains/collections/query/workflow-filter";
@@ -188,17 +189,26 @@ function collections(): CollectionsHandler {
 }
 
 /**
- * The collections a kind counts: the reader's queryable ones, in slug order so
- * the same twenty are counted on every read, and whether more were left out.
+ * The collections a kind counts under `filter`: the reader's queryable ones, in
+ * slug order so the same twenty are counted on every read, and whether more were
+ * left out. A kind counting unpublished changes leaves out those whose
+ * unpublished work they are not told of (`toldOfWorkIn`): one is asked nothing,
+ * so the card is as if it held nothing of the kind. `any` says whether they may
+ * read a collection at all.
  */
 async function countedCollections(
-  caller: ReadCaller
-): Promise<{ slugs: string[]; more: boolean }> {
-  const queryable = queryableSlugs(
+  caller: ReadCaller,
+  filter: WorkflowFilter
+): Promise<{ slugs: string[]; more: boolean; any: boolean }> {
+  const readable = queryableSlugs(
     "collection",
     await readableCollectionSlugs(caller)
-  ).sort();
+  );
+  const queryable = [
+    ...(filter.pendingChange ? await toldOfWorkIn(readable, caller) : readable),
+  ].sort();
   return {
+    any: readable.length > 0,
     slugs: queryable.slice(0, ATTENTION_MAX_COLLECTIONS),
     more: queryable.length > ATTENTION_MAX_COLLECTIONS,
   };
@@ -219,7 +229,7 @@ async function collectionParts(
   filter: WorkflowFilter,
   context: AttentionContext
 ): Promise<{ parts: AttentionPart[]; more: boolean; any: boolean }> {
-  const { slugs, more } = await countedCollections(caller);
+  const { slugs, more, any } = await countedCollections(caller, filter);
   const parts: AttentionPart[] = [];
   let unread = false;
   for (const group of authorizationGroups(slugs)) {
@@ -243,7 +253,7 @@ async function collectionParts(
       });
     });
   }
-  return { parts, more: more || unread, any: slugs.length > 0 };
+  return { parts, more: more || unread, any };
 }
 
 /**

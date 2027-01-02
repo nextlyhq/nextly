@@ -129,3 +129,19 @@ describe("with a version given", () => {
     }
   );
 });
+
+describe("a release given that is no version", () => {
+  it("is refused, though the registry's list holds the same text", () => {
+    const odd = "9.0.0-alpha.2 x";
+    expect(
+      chooseRelease({
+        argument: odd,
+        installed: "9.0.0-alpha.1",
+        releases: { ...RELEASES, versions: [...RELEASES.versions, odd] },
+      })
+    ).toMatchObject({
+      kind: "refused",
+      why: { reason: "not-published", given: odd },
+    });
+  });
+});

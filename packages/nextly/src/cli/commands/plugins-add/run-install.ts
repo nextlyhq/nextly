@@ -11,12 +11,12 @@
  *
  * @module cli/commands/plugins-add/run-install
  */
-import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { PackageManager } from "../upgrade-packages/package-manager";
 import { isNextlyPackage } from "../upgrade-packages/project-packages";
+import { startPackageManager } from "../../utils/start-package-manager";
 import { stopWithCommand } from "../../utils/stop-with-command";
 
 import type { PackageManifest } from "./installed-package";
@@ -119,12 +119,10 @@ export function runInstall(
     // In a process group of its own where there are such, so that stopping
     // it stops the build scripts it started too, before anything is put back.
     const group = process.platform !== "win32";
-    const child = spawn(pm, args, {
+    const child = startPackageManager(pm, args, {
       cwd,
       // No input, and both of its outputs on this process's standard error.
       stdio: ["ignore", 2, 2],
-      // Windows resolves package-manager shims via the shell.
-      shell: process.platform === "win32",
       detached: group,
     });
     const watched = stopWithCommand(child, { name: pm, group });

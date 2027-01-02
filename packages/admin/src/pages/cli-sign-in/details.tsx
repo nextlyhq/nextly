@@ -8,13 +8,17 @@
  * machine name, its system, roughly where it asked from and when, and, for a
  * phone sign-in, the code to compare with the terminal's. The person approves
  * only a sign-in they started themselves; the page says so before the
- * buttons, since a link to this page can be sent by anyone.
+ * buttons, since a link to this page can be sent by anyone. Approve takes a
+ * press only from a person with the page in front of them
+ * (`usePersonsPress`); Deny answers at once.
  */
 import { Button } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
 
 import { Loader2 } from "@admin/components/icons";
 import { AuthStatusCard } from "@admin/components/shared/auth/AuthStatusCard";
+import { PressNoteLine } from "@admin/components/shared/PressNoteLine";
+import { usePersonsPress } from "@admin/hooks/usePersonsPress";
 import type { CliSignInDetails } from "@admin/services/cliSignInApi";
 
 /** When the command line asked, in the reader's own clock and words. */
@@ -49,6 +53,7 @@ function CliSignInRequestCard({
   onApprove,
   onDeny,
 }: CliSignInRequestCardProps): JSX.Element {
+  const approve = usePersonsPress("Approve", onApprove);
   return (
     <AuthStatusCard
       title="Sign in a command line?"
@@ -71,7 +76,11 @@ function CliSignInRequestCard({
         <Detail term="Asked">{askedAt(details.startedAt)}</Detail>
       </dl>
       <div className="flex flex-wrap gap-3">
-        <Button onClick={onApprove} disabled={busy !== null}>
+        <Button
+          ref={approve.buttonRef}
+          onClick={approve.onClick}
+          disabled={busy !== null}
+        >
           {busy === "approve" ? (
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
           ) : null}
@@ -83,6 +92,9 @@ function CliSignInRequestCard({
           ) : null}
           Deny
         </Button>
+      </div>
+      <div className={approve.note === null ? undefined : "mt-3"}>
+        <PressNoteLine note={approve.note} />
       </div>
     </AuthStatusCard>
   );

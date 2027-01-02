@@ -642,9 +642,11 @@ language answers in that language. Nothing is stored.
 
 What runs before the update commits runs in a dry run too:
 `beforeOperation`, `beforeValidate`, `beforeChange` and the plugins'
-in-transaction handlers. Everything that follows a commit is skipped: the
-collection's `afterChange` and the fields' own `afterChange` hooks, the
-collection's events, webhooks and cache revalidation. The answer is the entry
+in-transaction handlers. So do the collection's read hooks (`beforeOperation`,
+`beforeRead` and `afterRead`) where a read rule limits what the caller may read,
+since the answer is then their own read. Everything that follows a commit is
+skipped: the collection's `afterChange` and the fields' own `afterChange` hooks,
+the collection's events, webhooks and cache revalidation. The answer is the entry
 as stored, before any field `afterChange` hook would have run.
 
 Each hook that runs is handed `context[DRY_RUN_CONTEXT]` set to `true`

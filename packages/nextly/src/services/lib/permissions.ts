@@ -26,6 +26,7 @@ import {
   rememberForRequest,
 } from "../../auth/access/request-memo";
 import type { GrantedPermission } from "../../auth/authenticated-scope";
+import { PRESET_ROLE_SLUGS } from "../../auth/role-presets";
 import { isDatabaseBusy } from "../../database/errors";
 import { env, getDialectTables } from "../../database/index";
 import { container } from "../../di/container";
@@ -41,6 +42,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import { emptyRetiredPermissionAnswers } from "../../init/retired-permission-answers";
 import { getAuthLogger } from "../../lib/logger";
 import { coalesce } from "../../shared/lib/coalesce";
+import { oncePerCommit } from "../../shared/lib/once-per-commit";
 import { consoleLogger } from "../../shared/types";
 
 import {
@@ -275,7 +277,7 @@ class PermissionChecker {
       });
     }
     const all = new Set<string>([...direct, ...walk.ids]);
-    return { roleIds: all, validUntil };
+    return { roleIds: all, validUntil, direct };
   }
 
   /**
@@ -394,6 +396,8 @@ interface ResolvedActor {
   readonly roleSlugs: readonly string[];
   readonly grants: readonly GrantedPermission[];
   readonly superAdmin: boolean;
+  /** Holds one of Nextly's preset roles itself, given to them and not inherited. */
+  readonly presetRole: boolean;
   /** When the roles it came from next change; see `resolveRoles`. */
   readonly validUntil: number | undefined;
 }
@@ -478,27 +482,32 @@ function keptUntil(key: string, validUntil: number | undefined): number {
  * those roles' slugs and grants. Throws on a failed read.
  */
 async function loadActor(userId: string): Promise<ResolvedActor> {
-  const { roleIds, validUntil } = await new PermissionChecker().walkRoles(
-    userId
-  );
+  const {
+    roleIds,
+    validUntil,
+    direct = roleIds,
+  } = await new PermissionChecker().walkRoles(userId);
   if (roleIds.size === 0) {
     return {
       roleIds,
       roleSlugs: [],
       grants: [],
       superAdmin: false,
+      presetRole: false,
       validUntil,
     };
   }
-  const [roleSlugs, grants] = await Promise.all([
-    roleSlugsOf(roleIds),
+  const [held, grants] = await Promise.all([
+    rolesOf(roleIds),
     grantsOf(userId, roleIds),
   ]);
+  const roleSlugs = held.map(role => role.slug);
   return {
     roleIds,
     roleSlugs,
     grants,
     superAdmin: holdsSuperAdmin(roleSlugs),
+    presetRole: held.some(role => isPresetRole(role) && direct.has(role.id)),
     validUntil,
   };
 }
@@ -1416,6 +1425,44 @@ async function publishRetirement(): Promise<void> {
 }
 
 /**
+ * Forget what this process keeps and publish the role version, once for every
+ * change of a transaction that has committed; see {@link retireChange}.
+ */
+const retireOnceCommitted = oncePerCommit<undefined>(async () => {
+  forgetRequestAccess();
+  clearInMemoryTiers();
+  await publishRetirement();
+});
+
+/**
+ * {@link publishRetirement} for a change just made, now, and once more as the
+ * transaction it was made in commits, where the calling flow is inside one.
+ *
+ * Other connections read the rows as they stood until that commit, and an
+ * instance keeps what it reads under the version in force, so the version
+ * moves with the commit too. Held before the first publish, so a commit made
+ * while that runs is followed by one. A version write that fails after the
+ * commit is owed as any other is; see `bumpEpoch`. Outside a transaction the
+ * change has committed, and is published once.
+ */
+async function retireChange(): Promise<void> {
+  await duringRetirement(async () => {
+    const adapter = registeredAdapter();
+    if (adapter !== undefined) await retireOnceCommitted(adapter, undefined);
+    await publishRetirement();
+  });
+}
+
+/** The adapter services run on, or none where a process registered none. */
+function registeredAdapter(): DrizzleAdapter | undefined {
+  try {
+    return getAdapter();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Whether an instance on the release that reads the stored answers may be
  * reading them.
  *
@@ -1436,7 +1483,7 @@ function storedAnswersReadElsewhere(): boolean {
  */
 async function flushPermissionCaches(): Promise<void> {
   clearInMemoryTiers();
-  await publishRetirement();
+  await retireChange();
   await expireContentReads();
 }
 
@@ -1470,7 +1517,7 @@ export async function invalidatePermissionCache(
     publicGrantsKept = undefined;
   }
 
-  await publishRetirement();
+  await retireChange();
   // What a role grants changed, so the cached content reads go too. A user's roles changing
   // expires none: a read cached for a user is keyed by the roles it was read under.
   if (roleId) await expireContentReads();
@@ -1755,6 +1802,30 @@ async function roleSlugsOf(
   roleIds: ReadonlySet<string>,
   executor?: unknown
 ): Promise<string[]> {
+  return (await rolesOf(roleIds, executor)).map(role => role.slug);
+}
+
+/** A role as its row tells of it. */
+interface HeldRole {
+  readonly id: string;
+  readonly slug: string;
+  /** Built in: one of Nextly's own, or one a plugin or the app keeps in step with a preset. */
+  readonly isSystem: boolean;
+}
+
+/**
+ * Whether `role` is a preset itself (`PRESET_ROLE_SLUGS`). Both are asked: a role a plugin or the
+ * app bases on a preset is built in too, under a slug of its own, and a role of the site's own
+ * under a preset's slug is not built in. Either is judged by what it grants.
+ */
+const isPresetRole = ({ slug, isSystem }: HeldRole): boolean =>
+  isSystem && (PRESET_ROLE_SLUGS as readonly string[]).includes(slug);
+
+/** The roles `roleIds` names. */
+async function rolesOf(
+  roleIds: ReadonlySet<string>,
+  executor?: unknown
+): Promise<HeldRole[]> {
   if (roleIds.size === 0) return [];
 
   const t = getTablesLazy();
@@ -1762,11 +1833,49 @@ async function roleSlugsOf(
   const { roles } = t as any;
 
   const rows = await rbacQuery(executor)
-    .select({ slug: roles.slug })
+    .select({ id: roles.id, slug: roles.slug, isSystem: roles.isSystem })
     .from(roles)
     .where(inArray(roles.id, Array.from(roleIds)));
 
-  return (rows as Array<{ slug: string }>).map(r => r.slug);
+  return (rows as Array<{ id: unknown; slug: string; isSystem: unknown }>).map(
+    row => ({
+      id: String(row.id),
+      slug: row.slug,
+      isSystem: Boolean(row.isSystem),
+    })
+  );
+}
+
+/** Whether `grants` hold a permission on `resource` that does more than read it. */
+export const grantsWorkOn = (
+  grants: readonly GrantedPermission[],
+  resource: string
+): boolean =>
+  grants.some(grant => grant.resource === resource && grant.action !== "read");
+
+/**
+ * Whether the person works on `resource`, a collection's slug: a super-admin,
+ * whoever holds one of Nextly's preset roles, or whose own roles let them do more
+ * with it than read it. Answered from the actor the request has resolved for
+ * the read's own check, so it sends nothing of its own.
+ *
+ * @throws NextlyError when the person's roles cannot be read.
+ */
+export async function worksOn(
+  userId: string,
+  resource: string
+): Promise<boolean> {
+  if (!userId) return false;
+  try {
+    const actor = await actorThisRequest(userId);
+    return (
+      actor.superAdmin ||
+      actor.presetRole ||
+      grantsWorkOn(actor.grants, resource)
+    );
+  } catch (cause) {
+    throw unreadable(cause, { reason: "roles-unreadable", userId });
+  }
 }
 
 /**

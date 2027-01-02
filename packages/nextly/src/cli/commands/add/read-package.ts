@@ -5,14 +5,15 @@
  * against.
  */
 
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import type { PluginCatalogueEntry } from "../../../plugins/catalogue/catalogue";
 import { resolvePluginName } from "../../../plugins/catalogue/resolve";
 import type { PluginSiteFacts } from "../../../plugins/declaration/fits-site";
 import {
+  pluginFolderUnreadable,
   pluginNameUnreadable,
   pluginNotOnRegistry,
   pluginPackageNotInstalled,
@@ -28,10 +29,12 @@ import {
 } from "../plugins-add/installed-package";
 import type { PluginAddPlan } from "../plugins-add/plan";
 import {
+  isVersion,
   versionToInstall,
   type PluginRegistry,
   type RegistryPackage,
 } from "../plugins-add/registry-read";
+import { detectPackageManager } from "../upgrade-packages/package-manager";
 import { isNextlyPackage } from "../upgrade-packages/project-packages";
 
 import type { ResolvedAddOptions } from "./options";
@@ -60,6 +63,96 @@ function folderOf(cwd: string, location: string): string | undefined {
     return statSync(join(dir, "package.json")).isFile() ? dir : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** `cwd` and each folder above it, nearest first. */
+function foldersUp(cwd: string): string[] {
+  const folders = [resolve(cwd)];
+  for (let at = folders[0]; dirname(at) !== at; at = dirname(at)) {
+    folders.push(dirname(at));
+  }
+  return folders;
+}
+
+/** The text of `file` in `folder`, empty where there is none to read. */
+function textIn(folder: string, file: string): string {
+  try {
+    return readFileSync(join(folder, file), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Whether the package manager of the project at `cwd` reads a path in a spec
+ * from another folder: Yarn 1 does in a member of a workspace, from the root
+ * whose package.json names the `workspaces`. The Yarn after it reads it from
+ * the project, and is known by its settings file or its lockfile's metadata.
+ */
+function readsPathsElsewhere(cwd: string): boolean {
+  if (detectPackageManager(cwd).manager !== "yarn") return false;
+  const [, ...above] = foldersUp(cwd);
+  const later = foldersUp(cwd).some(
+    folder =>
+      existsSync(join(folder, ".yarnrc.yml")) ||
+      /^__metadata:/m.test(textIn(folder, "yarn.lock"))
+  );
+  return (
+    !later &&
+    above.some(folder =>
+      /"workspaces"\s*:/.test(textIn(folder, "package.json"))
+    )
+  );
+}
+
+/**
+ * Whether `from`, a path from the project at `cwd`, leads its package manager
+ * to the folder `dir`. The manager starts in the folder `cwd` is, whatever link
+ * leads there.
+ */
+function leadsTo(dir: string, cwd: string, from: string): boolean {
+  return (
+    !isAbsolute(from) &&
+    !readsPathsElsewhere(cwd) &&
+    isSameFolder(resolve(realpathSync(cwd), from), dir)
+  );
+}
+
+// What package managers read in a path in another way. A backslash parts a path on Windows;
+// anywhere else it is a character of a name.
+const READ_OTHERWISE =
+  sep === "/" ? /[#?%\\]|\s(?:\/|$)/ : /[#?%]|\s(?:[\\/]|$)/;
+
+/** `from`, a path from the project, spelled so that it is always read as a path: `./plugins/seo`, `../`. */
+function asPath(from: string): string {
+  if (from === "..") return "../";
+  return from.startsWith("../") ? from : `./${from}`;
+}
+
+/**
+ * How the package manager is told to install the folder `dir`, the one read
+ * and shown: by its path from the project, which package.json then records
+ * and which holds on another machine, wherever that path leads the manager to
+ * this folder; else by its whole path. It says what was read rather than what
+ * was typed, and always as a path. A path holding what package managers read
+ * in another way is refused.
+ */
+function folderSpec(cwd: string, location: string, dir: string): string {
+  const from = relative(resolve(cwd), dir).split(sep).join("/");
+  const spec = leadsTo(dir, cwd, from) ? asPath(from) : dir;
+  if (/^~(?:\/|$)/.test(from) || READ_OTHERWISE.test(spec)) {
+    throw pluginFolderUnreadable(dir);
+  }
+  return location.startsWith("file:") ? `file:${spec}` : spec;
+}
+
+/** Whether both paths are one folder on disk, however each leads there. */
+function isSameFolder(one: string, other: string): boolean {
+  try {
+    return realpathSync(one) === realpathSync(other);
+  } catch {
+    return false;
   }
 }
 
@@ -116,7 +209,9 @@ export interface ReadPackage {
 async function siteNextlyVersion(cwd: string): Promise<string | undefined> {
   const core = await findInstalledPackage(cwd, "nextly");
   const version = core?.manifest.version;
-  return typeof version === "string" ? version : undefined;
+  return typeof version === "string" && isVersion(version)
+    ? version
+    : undefined;
 }
 
 /**
@@ -154,6 +249,7 @@ const versionIn = (manifest: PackageManifest): string | undefined =>
 /** A folder's package, read where it is; installed from the folder unless told to skip. */
 async function readFolder(
   target: Extract<AddTarget, { kind: "folder" }>,
+  cwd: string,
   options: ResolvedAddOptions
 ): Promise<ReadPackage> {
   const manifest = JSON.parse(
@@ -170,7 +266,9 @@ async function readFolder(
     version: versionIn(manifest),
     manifest: builds ? { ...manifest, gypfile: true } : manifest,
     readFrom: "folder",
-    ...(options.skipInstall ? {} : { install: target.location }),
+    ...(options.skipInstall
+      ? {}
+      : { install: folderSpec(cwd, target.location, target.dir) }),
     notes: [],
   };
 }
@@ -247,7 +345,7 @@ function readTarget(
   options: ResolvedAddOptions,
   registry: PluginRegistry
 ): Promise<ReadPackage> {
-  if (target.kind === "folder") return readFolder(target, options);
+  if (target.kind === "folder") return readFolder(target, cwd, options);
   if (options.skipInstall) return readInstalled(target.name, cwd);
   return readFromRegistry(target, cwd, registry);
 }

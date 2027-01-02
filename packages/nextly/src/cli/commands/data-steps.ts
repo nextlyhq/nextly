@@ -84,13 +84,28 @@ export interface PendingDataStep {
   pending: number;
 }
 
+/** What a step is handed by a run, which also knows when it asks. */
+export interface DataStepContext extends UpgradeStepContext {
+  /**
+   * Whether the command has still to apply its schema changes: a table that lacks a column now may
+   * have it by the time the steps run. Absent where it has applied them.
+   */
+  beforeSchemaChanges?: true;
+  /**
+   * Given while the run looks for its first step with work: called by a step whose count holds
+   * whatever the steps before it still have to do, since the run's own schema changes would put
+   * what it counts out of reach.
+   */
+  countHoldsAhead?: () => void;
+}
+
 /** What each step is handed: the database, the site and the command's log. */
 function stepContext(
   deps: Pick<
     DataStepsDeps,
-    "adapter" | "log" | "warn" | "site" | "droppedAhead"
+    "adapter" | "log" | "warn" | "site" | "droppedAhead" | "afterMigrations"
   >
-): UpgradeStepContext {
+): DataStepContext {
   const { adapter } = deps;
   return {
     adapter,
@@ -100,6 +115,7 @@ function stepContext(
     ...(deps.droppedAhead === undefined
       ? {}
       : { droppedAhead: deps.droppedAhead }),
+    ...(deps.afterMigrations === false ? { beforeSchemaChanges: true } : {}),
     log: deps.log,
     warn: deps.warn,
   };
@@ -115,17 +131,40 @@ const named = ({ step, pending }: PendingDataStep) =>
  * the first with work: a later step may read what that one repairs, so its
  * count means nothing until it has run. A step whose count refuses stops the
  * read with that refusal.
+ *
+ * Before the run's schema changes, a count the earlier schema cannot answer ends the search for
+ * every later step but one whose count holds all the same (`DataStepContext.countHoldsAhead`): its
+ * backup is asked about while nothing has changed, and the others' when their counts can be read.
  */
 export async function firstDataStepWithWork(
   deps: Pick<
     DataStepsDeps,
-    "adapter" | "steps" | "log" | "warn" | "site" | "droppedAhead"
+    | "adapter"
+    | "steps"
+    | "log"
+    | "warn"
+    | "site"
+    | "droppedAhead"
+    | "afterMigrations"
   >
 ): Promise<PendingDataStep | undefined> {
-  const context = stepContext(deps);
+  let holds = false;
+  const context: DataStepContext = {
+    ...stepContext(deps),
+    countHoldsAhead: () => {
+      holds = true;
+    },
+  };
+  let unread = false;
   for (const step of deps.steps) {
-    const pending = await step.pending(context);
-    if (pending > 0) return { step, pending };
+    holds = false;
+    try {
+      const pending = await step.pending(context);
+      if (pending > 0 && (!unread || holds)) return { step, pending };
+    } catch (error) {
+      if (!context.beforeSchemaChanges) throw error;
+      unread = true;
+    }
   }
   return undefined;
 }
@@ -163,29 +202,52 @@ function countsAhead(steps: readonly UpgradeStep[]): {
 }
 
 /**
+ * In a refusal's `logContext`: it holds whatever the steps before it still have to do, so a step
+ * that waits for them makes it all the same.
+ */
+export const HOLDS_AHEAD = "holdsAheadOfEarlierSteps";
+
+const holdsAhead = (error: unknown): boolean =>
+  NextlyError.is(error) && error.logContext?.[HOLDS_AHEAD] === true;
+
+/**
  * The refusal a step's count makes on the database as it stands, read-only and with no lock, as
  * `refuses` tells a refusal from a count that cannot be read. Steps are counted past those with
  * work, so a refusal later in the order is made before an earlier step changes anything; but only
  * a step whose count holds ahead of the run (`countsAhead`): one whose group has earlier work
- * reads what that work repairs, so it waits for the run. A count that fails for another reason
- * refuses nothing, and the rest of its group waits too.
+ * reads what that work repairs, so it waits for the run, unless the refusal says it holds all the
+ * same (`HOLDS_AHEAD`). A count that fails for another reason refuses nothing, and the rest of its
+ * group waits too.
  */
 export async function refusalOfSteps(
   deps: Pick<
     DataStepsDeps,
-    "adapter" | "steps" | "log" | "warn" | "site" | "droppedAhead"
+    | "adapter"
+    | "steps"
+    | "log"
+    | "warn"
+    | "site"
+    | "droppedAhead"
+    | "afterMigrations"
   >,
   refuses: (error: unknown) => boolean
 ): Promise<NextlyError | undefined> {
   const context = stepContext(deps);
   const ahead = countsAhead(deps.steps);
   for (const step of deps.steps) {
-    if (ahead.waits(step)) continue;
+    const waits = ahead.waits(step);
     try {
-      if ((await step.pending(context)) > 0) ahead.hasWork(step);
+      const pending = await step.pending(context);
+      if (!waits && pending > 0) ahead.hasWork(step);
     } catch (error) {
-      if (NextlyError.is(error) && refuses(error)) return error;
-      ahead.hasWork(step);
+      if (
+        NextlyError.is(error) &&
+        refuses(error) &&
+        (!waits || holdsAhead(error))
+      ) {
+        return error;
+      }
+      if (!waits) ahead.hasWork(step);
     }
   }
   return undefined;
@@ -266,6 +328,34 @@ export async function confirmDataStepsBackup(
   });
 }
 
+/** A step that can say what it leaves as it is. */
+export interface StepThatLeaves extends UpgradeStep {
+  /**
+   * What the step leaves as it is because it cannot bring it up to date, one line each, read-only.
+   * It is no work, so it is never counted: the run says it once, at its end, whether or not any
+   * step had work.
+   */
+  leaves?: (context: UpgradeStepContext) => Promise<string[]>;
+}
+
+/**
+ * Says what each step leaves as it is (`StepThatLeaves.leaves`), once the run's work is done. A
+ * read that fails here never fails a run whose work is done.
+ */
+async function sayWhatIsLeft(deps: DataStepsDeps): Promise<void> {
+  const context = stepContext(deps);
+  const steps: readonly StepThatLeaves[] = deps.steps;
+  for (const step of steps) {
+    try {
+      for (const line of (await step.leaves?.(context)) ?? []) deps.warn(line);
+    } catch (error) {
+      deps.warn(
+        `Could not tell what "${step.title}" left as it is: ${describeError(error)}`
+      );
+    }
+  }
+}
+
 /**
  * Runs the steps with work and returns how many things each changed, in
  * order; empty when no step had anything to do, in which case nothing was
@@ -279,7 +369,10 @@ export async function runDataSteps(
   const first = await firstDataStepWithWork(deps).catch((error: unknown) => {
     throw refusalAfterWork(error, deps, []);
   });
-  if (first === undefined) return [];
+  if (first === undefined) {
+    await sayWhatIsLeft(deps);
+    return [];
+  }
   await confirmDataStepsBackup(deps, first);
 
   const context = stepContext(deps);
@@ -312,6 +405,7 @@ export async function runDataSteps(
       logger: { warn: deps.warn, info: deps.log },
     }
   );
+  await sayWhatIsLeft(deps);
   return ran;
 }
 
@@ -422,7 +516,13 @@ export async function previewDataSteps(
 async function countForPreview(
   deps: Pick<
     DataStepsDeps,
-    "adapter" | "steps" | "log" | "warn" | "site" | "droppedAhead"
+    | "adapter"
+    | "steps"
+    | "log"
+    | "warn"
+    | "site"
+    | "droppedAhead"
+    | "afterMigrations"
   >
 ): Promise<{
   withWork: PendingDataStep[];
@@ -446,7 +546,7 @@ async function countForPreview(
       // A step whose group has earlier work reads what that work repairs: its count waits for the
       // run, and so does any refusal it makes now (`refusalOfSteps`), which is named as one the
       // run may make once that work is done, after the schema changes.
-      const earlier = ahead.waitingOn(step);
+      const earlier = holdsAhead(error) ? undefined : ahead.waitingOn(step);
       if (earlier) {
         // Named either way: a refusal as one the run may make, a count that could not be read as
         // one the run takes once the earlier step has.

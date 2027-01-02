@@ -128,7 +128,7 @@ import {
 } from "./plugins-add/run-install";
 import { detectPackageManager } from "./upgrade-packages/package-manager";
 
-export { shellWord, repeatedFlags } from "./add/options";
+export { repeatedFlags } from "./add/options";
 
 export type { AddCommandOptions, ResolvedAddOptions } from "./add/options";
 

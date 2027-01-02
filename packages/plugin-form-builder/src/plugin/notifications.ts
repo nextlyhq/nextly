@@ -14,11 +14,14 @@ import { type RecordedSend, recordSend } from "../handlers/forget-sends";
 import {
   type AttachmentResolver,
   asMediaAttachments,
+  filesSentWith,
   type NotificationFilesDeps,
   privateFileAttachments,
+  type SentFiles,
 } from "../handlers/notification-files";
 import type { ResendDeps } from "../handlers/resend";
 import { notificationSendDetails } from "../handlers/send-record";
+import { answeredBySite } from "../handlers/upload-claims";
 import type {
   AnyFormField,
   BeforeEmailFilterContext,
@@ -142,11 +145,17 @@ export function buildNotificationEmails(input: {
    * as before.
    */
   fields?: readonly AnyFormField[];
+  /**
+   * The files that go with the submission, by file field (`filesSentWith`).
+   * Absent, no email names any.
+   */
+  files?: SentFiles;
 }): { emails: FormEmailNotification[]; skipped: SkippedNotification[] } {
   const { notifications, submittedData, formName, submissionId, defaultFrom } =
     input;
+  const files = input.files ?? {};
   // Built once: every notification of a submission lists the same answers.
-  const answers = submissionAnswers(input.fields ?? [], submittedData);
+  const answers = submissionAnswers(input.fields ?? [], submittedData, files);
 
   const seen = new Set<string>();
   const emails: FormEmailNotification[] = [];
@@ -224,7 +233,7 @@ export function buildNotificationEmails(input: {
       notificationId: notification.id,
       attachments: attachmentsFrom(
         attachFieldsOf(notification, input.fields ?? []),
-        submittedData
+        files
       ),
     });
   }
@@ -301,7 +310,7 @@ export async function queueSubmissionNotifications(
   write: SubmissionWrite,
   config: ResolvedFormBuilderConfig,
   nextly: NextlyInstance,
-  read: { formsSlug: string; attachments: AttachmentResolver }
+  read: { formsSlug: string; files: NotificationFilesDeps }
 ): Promise<void> {
   const { formsSlug } = read;
   const target = submissionToNotify(write, config);
@@ -326,6 +335,16 @@ export async function queueSubmissionNotifications(
     ? (form.fields as AnyFormField[])
     : [];
 
+  // The files that go with it: its uploads were claimed for it earlier in
+  // this transaction.
+  const files = await filesSentWith(read.files, write.transaction, {
+    submissionId: String(write.id),
+    formId,
+    fields,
+    answers: submittedData,
+    storedBySite: answeredBySite(write.context),
+  });
+
   // -- Build phase: resolve each enabled notification into an outgoing
   // descriptor (the value the D63 seam transforms).
   const { emails, skipped } = buildNotificationEmails({
@@ -335,6 +354,7 @@ export async function queueSubmissionNotifications(
     submissionId: write.id,
     defaultFrom: config.notifications.defaultFrom,
     fields,
+    files,
   });
   logSkippedNotifications(skipped, form.slug, nextly.logger);
   if (emails.length === 0) return;
@@ -358,13 +378,10 @@ export async function queueSubmissionNotifications(
     logger: nextly.logger,
     formSlug: form.slug,
     submissionId,
-    // The mediaIds of file fields marked for email attachment, for an email
-    // a filter added that names no files of its own.
-    fileAttachments: attachmentsFrom(
-      fieldsMarkedToAttach(fields),
-      submittedData
-    ),
-    attachments: read.attachments,
+    // Those of the file fields marked for email attachment, for an email a
+    // filter added that names no files of its own.
+    fileAttachments: attachmentsFrom(fieldsMarkedToAttach(fields), files),
+    attachments: privateFileAttachments(read.files, write.transaction),
     tx: write.db,
     // Kept so marking the submission Spam, or deleting it, can call off or
     // forget what it sent, and so its page can say what became of it.
@@ -447,7 +464,16 @@ export function resendDeps(
     formsSlug: ctx.self.collections[declaredForms] ?? declaredForms,
     submissionsSlug:
       ctx.self.collections[declaredSubmissions] ?? declaredSubmissions,
-    build: (form, submission, notification) =>
+    files: (transaction, form, submission) =>
+      files === undefined
+        ? Promise.resolve({})
+        : filesSentWith(files, transaction, {
+            submissionId: idText(submission.id),
+            formId: idText(form.id),
+            fields: form.fields,
+            answers: parseJsonColumn(submission.data),
+          }),
+    build: (form, submission, notification, sentFiles) =>
       buildNotificationEmails({
         notifications: [
           {
@@ -464,6 +490,7 @@ export function resendDeps(
         fields: Array.isArray(form.fields)
           ? (form.fields as AnyFormField[])
           : [],
+        files: sentFiles,
       }).emails[0],
     filter: (emails, form, submission) =>
       ctx.filters.apply<FormEmailNotification[], BeforeEmailFilterContext>(

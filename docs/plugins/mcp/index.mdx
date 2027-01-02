@@ -200,7 +200,9 @@ Where a document stands, part by part: each language is a part, and so is the co
 language shares (`part: null`). Each part carries its `stage`, whether it may be published, who it
 waits for, its last move, and each step out of its stage with `mayTake`, whether this key may take
 it. It also carries `revision` and `version`: what a submit must say it saw. The fields are those
-of the REST route's [review state](/docs/api-reference/rest-api#workflows).
+of the REST route's [review state](/docs/api-reference/rest-api#workflows). Only a key that may do
+more with the collection or Single than read it is told this. Any other key is answered as for a
+document without a workflow: `workflow` is `null` and `parts` is empty.
 
 ### `list_waiting_for_review`
 

@@ -66,8 +66,9 @@ async function boot(): Promise<{
     ],
   });
   // The signed-in writer `writer-1`. A rule only narrows a permission, so the
-  // writer holds `read-authors`, and the collection's rules decide the rest.
-  await userWhoMay(current, "writer-1", "read", ["authors"]);
+  // writer holds `read-authors`, and the collection's rules decide the rest. It
+  // reads the Single too, which a save answers it with only then.
+  await userWhoMay(current, "writer-1", "read", ["authors", "branding"]);
 
   const handler = current.getService<CollectionsHandler>("collectionsHandler");
   const author = await handler.createEntry(
@@ -133,8 +134,13 @@ describe("single write response — related-row field access (integration)", () 
         }),
       ],
     });
-    // The writer holds read on both hops, and their rules decide the rest.
-    await userWhoMay(current, "writer-1", "read", ["orgs", "authors"]);
+    // The writer holds read on both hops, and their rules decide the rest, and
+    // on the Single its save is answered with.
+    await userWhoMay(current, "writer-1", "read", [
+      "orgs",
+      "authors",
+      "branding",
+    ]);
     const handler =
       current.getService<CollectionsHandler>("collectionsHandler");
     const org = await handler.createEntry(
@@ -190,7 +196,8 @@ describe("single write response — related-row field access (integration)", () 
       singles: [
         defineSingle({
           slug: "branding",
-          access: { update: () => true },
+          // Read by anyone as well, so the save is answered with it.
+          access: { read: () => true, update: () => true },
           fields: [
             text({ name: "siteName" }),
             relationship({ name: "author", relationTo: "authors" }),
@@ -224,6 +231,25 @@ describe("single write response — related-row field access (integration)", () 
       ?.author;
     expect(related).toMatchObject({ name: "Ada" });
     expect(related).not.toHaveProperty("suspended");
+  });
+
+  it("answers the id and the version alone to a writer who may not read the Single", async () => {
+    // The route let the update in, which says nothing of what the writer may
+    // read, and the related row is part of the document.
+    const { entry, authorId } = await boot();
+    if (current) await userWhoMay(current, "writer-2", "read", ["authors"]);
+
+    const result = await entry.update(
+      "branding",
+      { siteName: "Acme", author: authorId, _overwrite: true },
+      { user: { id: "writer-2" }, routeAuthorized: true }
+    );
+
+    expect(result.success).toBe(true);
+    expect(result.data).toEqual({
+      id: expect.any(String),
+      _rev: expect.any(String),
+    });
   });
 
   it("leaves a trusted write's response whole", async () => {

@@ -12,6 +12,7 @@
 
 import type { NextlyError } from "../../../errors/nextly-error";
 import { newerFormatMessage } from "../../../plugins/declaration/newer-format";
+import { placeholderNote } from "../../../shared/lib/shell-word";
 import { CliError, type CliErrorParts } from "../cli-error";
 import { defineCodes } from "../define";
 import {
@@ -1112,6 +1113,18 @@ export function pluginNameUnreadable(given: string): CliError {
   });
 }
 
+/**
+ * A plugin's folder whose path no package manager takes as it is written:
+ * refused before anything is installed, with what to rename.
+ */
+export function pluginFolderUnreadable(folder: string): CliError {
+  return new CliError("PLUGIN_NAME_UNREADABLE", {
+    what: `The plugin's folder can't be installed by its path: "${folder}".`,
+    why: "Package managers give some characters in a path a meaning of their own: `~` at its start, `#`, `?`, `%`, a backslash in a name and a space at a name's end. Nothing was changed.",
+    next: "Rename the folder without them, then run the command again.",
+  });
+}
+
 /** `name` at `version`, as a person reads it: `@acme/seo 1.2.0`, or the name alone. */
 const withVersion = (name: string, version: string | undefined): string =>
   version === undefined ? name : `${name} ${version}`;
@@ -1237,7 +1250,7 @@ export function pluginAddNeedsApproval(
         ? "With `--json` the command asks nothing."
         : "There is no terminal to ask at."
     } Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.`,
-    next: `Read the plan, then run \`${command}\` to apply it.`,
+    next: `Read the plan, then run \`${command}\` to apply it.${placeholderNote(command)}`,
   });
 }
 

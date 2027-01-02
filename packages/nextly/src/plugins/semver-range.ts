@@ -9,9 +9,12 @@ import validRange from "semver/ranges/valid.js";
  */
 const RANGE_OPTS = { includePrerelease: true } as const;
 
-/** True if `range` is a parseable semver range. */
+/**
+ * True if `range` is a parseable semver range, on one line: semver takes a line
+ * break for a space, and no package manager is given one.
+ */
 export function isValidRange(range: string): boolean {
-  return validRange(range, RANGE_OPTS) !== null;
+  return !/[^\S ]/.test(range) && validRange(range, RANGE_OPTS) !== null;
 }
 
 /** True if concrete `version` satisfies `range` (prereleases in-range). */

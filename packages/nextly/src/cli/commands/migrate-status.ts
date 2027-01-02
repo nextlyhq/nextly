@@ -88,6 +88,7 @@ import {
   type SchemaLockReading,
 } from "../../domains/schema/pipeline/schema-lock";
 import { reportedSchemaVersion } from "../../domains/schema/schema-version";
+import { storableErrorOf } from "../../errors/failure-text";
 import { describeError, NextlyError } from "../../errors/index";
 import { leftOutModulesOf } from "../../plugins/part-states";
 import type { PluginDefinition } from "../../plugins/plugin-context";
@@ -1246,7 +1247,7 @@ export function buildMigrationStatuses(
         status,
         appliedAt: record.appliedAt,
         durationMs: record.durationMs,
-        errorJson: record.errorJson,
+        errorJson: storableErrorOf(record.errorJson),
         checksumMismatch,
         ...marked,
       });
@@ -1271,7 +1272,7 @@ export function buildMigrationStatuses(
       status: missingFileStatus(record, leftOut),
       appliedAt: record.appliedAt,
       durationMs: record.durationMs,
-      errorJson: record.errorJson,
+      errorJson: storableErrorOf(record.errorJson),
       checksumMismatch: false,
     });
   }

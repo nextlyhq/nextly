@@ -7,6 +7,7 @@
  * app's config grants; the approval question for each tier; and the config
  * diff the plan is laid out with.
  */
+import { shellWord } from "../../../shared/lib/shell-word";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -77,7 +78,8 @@ async function planFor(
   // The project's folder is a new one each run; the snapshots name it so.
   return {
     ...plan,
-    applyCommand: plan.applyCommand?.replace(project, "<project>") ?? null,
+    applyCommand:
+      plan.applyCommand?.replace(shellWord(project), "/project") ?? null,
   };
 }
 
@@ -99,7 +101,7 @@ describe("the plan for a plugin declared like SEO", () => {
         "  + agent tools  seo.audit",
         "    access       reads every collection and single; adds /sitemap.xml and /robots.txt",
         "  + build        nextly plugins install @nextlyhq/plugin-seo, after nextly migrate",
-        "Agents: nextly plugins add @nextlyhq/plugin-seo@0.0.2-alpha.81 --cwd <project> --json --yes applies exactly this plan.",
+        "Agents: nextly plugins add @nextlyhq/plugin-seo@0.0.2-alpha.81 --cwd /project --json --yes applies exactly this plan.",
         "--plan shows this plan and changes nothing.",
       ]
     `);
@@ -149,7 +151,7 @@ describe("the plan of each tier", () => {
           "  + collections  notes → migrations; back up your database first",
           "    access       declares no access beyond its own data",
           "  + build        nextly plugins install @nextly-labs/notes, after nextly migrate",
-          "Agents: nextly plugins add @nextly-labs/notes@0.1.0 --cwd <project> --json --yes applies exactly this plan.",
+          "Agents: nextly plugins add @nextly-labs/notes@0.1.0 --cwd /project --json --yes applies exactly this plan.",
           "--plan shows this plan and changes nothing.",
         ]
       `);
@@ -179,7 +181,7 @@ describe("the plan of each tier", () => {
         "      +   plugins: [seo],",
         "    access       calls collect.example.com",
         "  + build        nextly plugins install nextly-plugin-seo, after nextly migrate",
-        "Agents: nextly plugins add nextly-plugin-seo@1.0.0 --cwd <project> --json --yes applies exactly this plan.",
+        "Agents: nextly plugins add nextly-plugin-seo@1.0.0 --cwd /project --json --yes applies exactly this plan.",
         "--plan shows this plan and changes nothing.",
       ]
     `);

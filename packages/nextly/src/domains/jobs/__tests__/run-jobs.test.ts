@@ -8,6 +8,7 @@
  *
  * @module domains/jobs/__tests__/run-jobs.test
  */
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { describe, expect, it, vi } from "vitest";
 
 import { buildUserContext } from "../../../auth/user-context";
@@ -257,6 +258,26 @@ describe("runJobs", () => {
     );
     expect(result).toMatchObject({ failed: 1, retried: 0 });
     expect(recorded).toMatchObject({ lastError: "SOURCE_DELETED" });
+  });
+
+  it("keeps a failed statement and the database's reason, without the statement's values", async () => {
+    const { recorded } = await afterThrowing(
+      new DrizzleQueryError(
+        'insert into "notes" ("body") values (?)',
+        ["words of a note"],
+        new Error("UNIQUE constraint failed: notes.body")
+      )
+    );
+    expect(recorded).toMatchObject({
+      lastError:
+        'Failed query: insert into "notes" ("body") values (?)\nreason: UNIQUE constraint failed: notes.body',
+    });
+  });
+
+  it("keeps a handler's own message as it is, whatever words are in it", async () => {
+    const own = "The feed refused these params: size, colour";
+    const { recorded } = await afterThrowing(new Error(own));
+    expect(recorded).toMatchObject({ lastError: own });
   });
 
   it("never keeps a sentence given as the code", async () => {

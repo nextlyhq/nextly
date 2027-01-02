@@ -6,6 +6,7 @@
  * Labs plugin that graduated, and the approval nobody gave. The apply itself
  * is the add's, run end to end by `plugins-update.integration.test.ts`.
  */
+import { shellWord } from "../../shared/lib/shell-word";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -500,7 +501,7 @@ describe("the plan of what changes", () => {
     // The document reads as the schema says, its update section included.
     expect(PLUGIN_UPDATE_PLAN_SCHEMA.parse(plan)).toEqual(plan);
     expect(plan.applyCommand).toBe(
-      `nextly plugins update @acme/notes@2.0.0 --cwd ${cwd} --yes`
+      `nextly plugins update @acme/notes@2.0.0 --cwd ${shellWord(cwd)} --yes`
     );
     const text = pluginUpdatePlanText(plan);
     expect(text).toContain("Updating @acme/notes 1.0.0 → @acme/notes 2.0.0");
@@ -608,7 +609,7 @@ describe("the plan of what changes", () => {
     expect(outcome.error).toBeInstanceOf(CliError);
     expect(outcome.error).toMatchObject({
       code: "PLUGIN_UPDATE_NEEDS_APPROVAL",
-      next: `Read the plan, then run \`nextly plugins update @acme/same@1.1.0 --cwd ${cwd} --yes\` to apply it.`,
+      next: `Read the plan, then run \`nextly plugins update @acme/same@1.1.0 --cwd ${shellWord(cwd)} --yes\` to apply it.`,
     });
     expect(await files()).toEqual(before);
   });
@@ -992,7 +993,7 @@ describe("a Labs plugin that graduated", () => {
       ],
     });
     expect(plan.applyCommand).toBe(
-      `nextly plugins update @nextly-labs/notes --cwd ${cwd} --yes`
+      `nextly plugins update @nextly-labs/notes --cwd ${shellWord(cwd)} --yes`
     );
     const text = pluginUpdatePlanText(plan);
     expect(text).toContain(

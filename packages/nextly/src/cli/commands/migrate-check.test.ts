@@ -601,7 +601,7 @@ describe("runChecks (F11 PR 4)", () => {
       expect(message).toContain("(MISSING_SNAPSHOT)");
       expect(message).toContain("nextly migrate:create --blank");
       expect(message).toContain(
-        "nextly migrate:resolve --applied '20260101_120000_001_add_posts' --skip-verify"
+        "nextly migrate:resolve --applied 20260101_120000_001_add_posts --skip-verify"
       );
     });
 
@@ -702,7 +702,7 @@ describe("runChecks (F11 PR 4)", () => {
         "Nothing is at `20260101_120000_001_seed.snapshot.json`"
       );
       expect(message).toContain(
-        "nextly migrate:resolve --applied '20260101_120000_001_seed' --skip-verify"
+        "nextly migrate:resolve --applied 20260101_120000_001_seed --skip-verify"
       );
       expect(message).toContain("delete the file");
       // One dialect's SQL keeps its variant file: `migrate:create --blank` writes a file every

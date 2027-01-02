@@ -315,7 +315,10 @@ export class CollectionEntryService extends BaseService {
       this.accessService,
       this.hookService,
       fieldGroupDataService,
-      localizationSource
+      localizationSource,
+      // A save's answer where its caller's read is limited: that read, asked
+      // through this service so its rules are told the languages it involves.
+      read => this.getEntry(read)
     );
     this.bulkService = new CollectionBulkService(
       adapter,

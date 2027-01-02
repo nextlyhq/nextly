@@ -113,6 +113,7 @@ import {
 } from "../../../hooks/in-transaction-call";
 import type { InTransactionHandlerSet } from "../../../hooks/in-transaction-phase";
 import { resolveRequestFacts } from "../../../hooks/request-facts";
+import { recordOwnNotice } from "../../../hooks/side-effect-warnings";
 import { toSnakeCase } from "../../../lib/case-conversion";
 import {
   declaredBodyOf,
@@ -180,10 +181,13 @@ import {
 } from "../../../shared/lib/decimal-text";
 import {
   declaredFieldNames,
+  EVERY_FIELD,
+  fieldsHiddenFrom,
   keepDeniedAtStored,
   keepPendingWhereDenied,
   refusalIssues,
   resolvePromotedDocument,
+  withPathsMoved,
 } from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import {
@@ -226,6 +230,7 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
+import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import {
   assignRepeaterRowIds,
   heldRowIdsOf,
@@ -326,6 +331,7 @@ import {
   judgesStoredValues,
   reachesFieldGroup,
   unreadBy,
+  type UnreadOfSave,
   withNewRowDefaults,
   withStoredFieldGroups,
 } from "../../field-groups/field-group-write-access";
@@ -498,6 +504,12 @@ import {
   untrashForWrite,
   type TrashedForWrite,
 } from "../../trash/untrash-for-write";
+import {
+  answerAsRead,
+  madeInCallersTransaction,
+  throwIfNotAnswered,
+  waitingChangesNotShown,
+} from "../../versions/answer-as-read";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -758,9 +770,10 @@ import {
   movesLanguage,
   movesShared,
 } from "./all-locales-lifecycle";
-import type {
-  CollectionAccessService,
-  FilteredWrite,
+import {
+  type CollectionAccessService,
+  type FilteredWrite,
+  showsWaitingChanges,
 } from "./collection-access-service";
 import type {
   CollectionHookService,
@@ -833,6 +846,7 @@ import {
   withStatusWritten,
 } from "./collection-mutation/translations";
 import type {
+  JudgedWaitingChange,
   WorkingDraftWriteContext,
   WorkingDraftWriteResult,
 } from "./collection-mutation/working-drafts";
@@ -863,6 +877,8 @@ import type {
   TransitionAuthorization,
   UpdateEntryWriteParams,
   UpdateEntryParams,
+  SavedEntryParams,
+  ReadEntryAsCaller,
   DeleteGateAnswer,
   DeleteRowLanguages,
   DeleteRowFilter,
@@ -971,6 +987,12 @@ export type {
  * the recorders that SET the mark do not have to import this service graph.
  */
 export { isWriteIntegrityFailure };
+
+/** The entry's id as its row holds it: a database may find a row by an id in other letter case. */
+function storedEntryId(row: unknown, asked: string): string {
+  const id = (row as { id?: unknown } | undefined)?.id;
+  return typeof id === "string" ? id : asked;
+}
 
 /**
  * What a change of every language's status settled before its transaction
@@ -1148,9 +1170,120 @@ export class CollectionMutationService extends BaseService {
      * route translatable field values to the companion `_locales` row for the write's locale.
      * Absent → non-localized behavior (unchanged).
      */
-    private readonly localizationSource?: LocalizationSource
+    private readonly localizationSource?: LocalizationSource,
+    /** The caller's own read of an entry by id, which a save's answer is where that read is limited. */
+    private readonly readEntryAsCaller?: ReadEntryAsCaller
   ) {
     super(adapter, logger);
+  }
+
+  /**
+   * What an update answers in place of the document it stored, where its caller's own read of the
+   * entry shows another or none (`answerAsRead`); undefined where it shows that one, for trusted
+   * server code, and inside a transaction the caller opened. `within` is the transaction it is asked
+   * in: the caller's own, or a dry run's, which ends with this read, asked on it so that a rule that
+   * reads sees what it wrote. `entryId` is the entry's id as stored.
+   *
+   * The route that let a request in judged its update, so nothing it attests is told to the read.
+   */
+  private async entryAnswerAsRead(
+    collection: unknown,
+    params: SavedEntryParams,
+    entryId: string,
+    within?: { tx: TransactionContext; of: "caller" | "dry run" }
+  ): Promise<Record<string, unknown> | undefined> {
+    if (params.overrideAccess === true && !params.routeAuthorized) {
+      return undefined;
+    }
+    const caller = {
+      collectionName: params.collectionName,
+      entryId,
+      user: params.user,
+      overrideAccess: false,
+      routeAuthorized: false as const,
+      authenticatedScope: params.authenticatedScope,
+    };
+    const reach = async () => {
+      const access = await withRuleLanguage(
+        readLanguagesFor(this.localization, params.locale, false),
+        () =>
+          this.accessService.checkCollectionRead<unknown>({
+            ...caller,
+            ...(within ? { executor: within.tx.getDrizzle() } : {}),
+          })
+      );
+      if (access.denied) {
+        throwIfNotAnswered(access.denied);
+        return "none";
+      }
+      if (access.filter) return "some";
+      // Anyone but staff is shown what is published alone, where that is kept.
+      const keepsStatus = (collection as { status?: unknown }).status === true;
+      return params.user === undefined && keepsStatus ? "some" : "every";
+    };
+    const read = async () => {
+      const answered = await this.readEntryAsCaller?.({
+        ...caller,
+        depth: params.depth ?? 0,
+        locale: params.locale,
+        // The language written alone, as an update answers.
+        fallbackLocale: false,
+        includeWorkingDraft: true,
+        ...(params.user === undefined ? {} : { status: "all" }),
+        // A dry run's read hooks are told it is one, as its other hooks are.
+        context: params.dryRun
+          ? { ...params.context, [DRY_RUN_CONTEXT]: true }
+          : params.context,
+        request: params.request,
+      });
+      if (!answered) return undefined;
+      if (!answered.success) throwIfNotAnswered(answered);
+      // A read a hook sent to another document answers nothing of this one.
+      return answered.success &&
+        answered.data &&
+        answered.resolvedEntryId === entryId
+        ? (answered.data as Record<string, unknown>)
+        : undefined;
+    };
+    return answerAsRead({
+      id: entryId,
+      inCallersTransaction: madeInCallersTransaction(this.adapter, within?.of),
+      reach: within
+        ? () => runReadsInTransaction(within.tx, reach, "none")
+        : reach,
+      read: within
+        ? () => runReadsInTransaction(within.tx, read, "none")
+        : read,
+      ...(params.answers ? { together: params.answers } : {}),
+      failed: error =>
+        this.logger.warn("The saved entry could not be read as its caller", {
+          collection: params.collectionName,
+          error,
+        }),
+    });
+  }
+
+  /**
+   * Says beside an answer that is its caller's own read that no change waiting to be published is
+   * shown in it (`waitingChangesNotShown`), where the collection keeps such changes. Once the save
+   * is durable, so an answer never says so of one that was rolled back. A save that is one of
+   * several leaves it to the call that made them.
+   */
+  private noteWaitingNotShown(
+    collection: unknown,
+    params: SavedEntryParams,
+    entryId: string
+  ): Promise<void> {
+    if (!this.keepsWorkingDrafts(collection)) return Promise.resolve();
+    if (params.answers) {
+      params.answers.asRead = true;
+      return Promise.resolve();
+    }
+    return this.afterCommit(() =>
+      recordOwnNotice(
+        waitingChangesNotShown(params.collectionName, { entryId })
+      )
+    );
   }
 
   /**
@@ -3644,6 +3777,11 @@ export class CollectionMutationService extends BaseService {
      * write that leaves the held change held is read.
      */
     heldBase?: boolean;
+    /**
+     * Whether the caller compares what was sent with the waiting change, and so wants `waiting`:
+     * an update does. Finding it asks the entry's read rule.
+     */
+    judgesWaiting?: boolean;
     /** See `asItsEditorsSeeIt`'s `takesItsLanguageDown`. */
     takesItsLanguageDown?: boolean;
     /**
@@ -3658,6 +3796,8 @@ export class CollectionMutationService extends BaseService {
     storedValues: ReadonlyMap<string, unknown>;
     /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
     putBack: InstancesPutBack;
+    /** See `judgedWaitingChange`. Undefined too where `judgesWaiting` doesn't ask for it. */
+    waiting: JudgedWaitingChange | undefined;
   }> {
     // One resolver for the entry's rules and the field groups', read on the
     // write's own connection: inside a transaction, the pool's would wait on
@@ -3679,7 +3819,24 @@ export class CollectionMutationService extends BaseService {
       executor: args.executor,
     });
     const stored = await storedIn.read(args.params.locale);
-    return keepDeniedAtStoredOnUpdate({
+    const sent = { ...args.data };
+    // What its writer was shown: the whole held change, the shared part included.
+    let shown: Promise<Record<string, unknown>> | undefined;
+    const shownToEditors = () =>
+      (shown ??= this.asItsEditorsSeeIt({
+        ...args,
+        takesItsLanguageDown: false,
+      }));
+    const unread = await unreadBy({
+      entity: { kind: "collection", slug: args.collectionName },
+      id: args.storedId,
+      stored: shownToEditors,
+      fields: args.fields as unknown as FieldConfig[],
+      source: this.fieldGroupDataService,
+      access,
+      executor: args.executor,
+    });
+    const passed = await keepDeniedAtStoredOnUpdate({
       idlessCopies: args.idlessCopies,
       data: args.data,
       stored,
@@ -3692,17 +3849,7 @@ export class CollectionMutationService extends BaseService {
         ? { entry: { ...stored, ...(await this.asItsEditorsSeeIt(args)) } }
         : {}),
       storedIn,
-      unread: await unreadBy({
-        entity: { kind: "collection", slug: args.collectionName },
-        id: args.storedId,
-        // What its writer was shown: the whole held change, the shared part included.
-        stored: () =>
-          this.asItsEditorsSeeIt({ ...args, takesItsLanguageDown: false }),
-        fields: args.fields as unknown as FieldConfig[],
-        source: this.fieldGroupDataService,
-        access,
-        executor: args.executor,
-      }),
+      unread,
       fields: args.fields as unknown as FieldConfig[],
       source: this.fieldGroupDataService,
       access,
@@ -3723,6 +3870,74 @@ export class CollectionMutationService extends BaseService {
           entry,
         }),
     });
+    return {
+      ...passed,
+      waiting:
+        args.judgesWaiting !== true || passed.storedPaths.size === 0
+          ? undefined
+          : await this.judgedWaitingChange(args, {
+              shown: shownToEditors,
+              unread,
+              live: stored,
+              sent,
+            }),
+    };
+  }
+
+  /**
+   * The change waiting over an entry a save is made over, with the fields its writer may not read
+   * of it: every one where their read of the entry isn't shown what waits over it, else those a
+   * field's read rule hides on that change, on the live entry, or on either with what they sent
+   * (`fieldsHiddenFrom`). Undefined where nothing is found waiting.
+   *
+   * Asked beside the field rules, before the save's own transaction opens: a read rule may read the
+   * site itself, and inside it would wait for the connection the transaction holds. In a
+   * transaction its caller opened (`tx`) the rule is asked on that one, what it reads of the site
+   * included.
+   */
+  private async judgedWaitingChange(
+    args: Pick<
+      Parameters<CollectionMutationService["keepDeniedFieldsAtStored"]>[0],
+      "collectionName" | "storedId" | "stored" | "params" | "executor" | "tx"
+    >,
+    {
+      shown,
+      unread,
+      live,
+      sent,
+    }: {
+      shown: () => Promise<Record<string, unknown>>;
+      unread: UnreadOfSave | undefined;
+      live: Record<string, unknown>;
+      sent: Record<string, unknown>;
+    }
+  ): Promise<JudgedWaitingChange | undefined> {
+    // The entry itself, as it was handed in, where no change is laid over it: the collection keeps
+    // none, or none waits. Its read rule is asked only where one does.
+    const document = await shown();
+    if (document === args.stored) return undefined;
+    // Whoever saves may edit the entry; whether they are shown what waits over it is then the
+    // read's own answer.
+    const ask = () =>
+      this.accessService.checkCollectionRead({
+        collectionName: args.collectionName,
+        user: args.params.user,
+        overrideAccess: args.params.overrideAccess,
+        authenticatedScope: args.params.authenticatedScope,
+        executor: args.executor,
+      });
+    const read = args.tx
+      ? await runReadsInTransaction(args.tx, ask, "none")
+      : await ask();
+    if (read.denied !== null || !showsWaitingChanges(read, args.params)) {
+      return { document, hidden: EVERY_FIELD };
+    }
+    return {
+      document,
+      hidden: unread
+        ? await fieldsHiddenFrom(unread, { live, sent })
+        : new Set(),
+    };
   }
 
   /**
@@ -19597,7 +19812,8 @@ export class CollectionMutationService extends BaseService {
   /**
    * Over another writer's pending change, each value the field rules kept at the live row's
    * because this writer may not write it is the pending change's, and a new value sent there is
-   * refused (`keepPendingWhereDenied`). Nothing to do on a first held save, or one no rule denied.
+   * refused where they may read it (`keepPendingWhereDenied`). Nothing to do on a first held save,
+   * or one no rule denied.
    */
   private keepPendingOverDenied(
     ctx: WorkingDraftWriteContext,
@@ -19611,15 +19827,26 @@ export class CollectionMutationService extends BaseService {
     // is then the same value, never a change.
     const fields = ctx.fields as unknown as FieldConfig[];
     const kept = ctx.keptAtStored;
+    const pending = comparableDecimalsIn(
+      existingDraft.snapshot as Record<string, unknown>,
+      fields
+    );
+    // Its fields were judged before the transaction. One whose value moved since, or a change
+    // that came since, was not: nothing is said of it.
+    const { waiting } = kept;
+    const hidden = waiting
+      ? withPathsMoved(waiting.hidden, kept.paths, {
+          from: comparableDecimalsIn(waiting.document, fields),
+          to: pending,
+        })
+      : EVERY_FIELD;
     keepPendingWhereDenied({
       slug: ctx.params.collectionName,
       document: draftDocument,
-      pending: comparableDecimalsIn(
-        existingDraft.snapshot as Record<string, unknown>,
-        fields
-      ),
+      pending,
       kept: {
         ...kept,
+        hidden,
         sent: comparableDecimalsIn(kept.sent, fields),
         values: new Map(
           [...kept.values].map(([path, value]) => [
@@ -20842,7 +21069,12 @@ export class CollectionMutationService extends BaseService {
     // since the adapter wraps what the transaction threw and only this says
     // the rollback was the dry run's.
     let dryRunOutcome:
-      | { row: Record<string, unknown> | undefined; judged: unknown }
+      | {
+          row: Record<string, unknown> | undefined;
+          judged: unknown;
+          /** What its caller's own read shows inside it (`entryAnswerAsRead`). */
+          asRead: Record<string, unknown> | undefined;
+        }
       | undefined;
     try {
       // reject an unknown write locale before doing anything else.
@@ -21276,7 +21508,7 @@ export class CollectionMutationService extends BaseService {
       );
       // Judged once however often the update is made: what it took out or kept
       // is in the data kept after it, below.
-      const { storedPaths, storedValues, putBack } = await tries.once(
+      const { storedPaths, storedValues, putBack, waiting } = await tries.once(
         "fieldAccess",
         () =>
           fieldAccessPass(
@@ -21300,6 +21532,7 @@ export class CollectionMutationService extends BaseService {
                 idlessCopies: restorePolicyOf(params.sourceVersionNo),
                 // This save holds the held change or publishes it.
                 heldBase: true,
+                judgesWaiting: true,
                 takesItsLanguageDown: takesDown,
               })
           )
@@ -23811,6 +24044,7 @@ export class CollectionMutationService extends BaseService {
                     paths: storedPaths,
                     values: storedValues,
                     sent: sentBeforeRules,
+                    waiting,
                     putBack,
                   },
                   collectionHasStatus,
@@ -24395,7 +24629,16 @@ export class CollectionMutationService extends BaseService {
                   withTranslation(entry, writtenTranslation)
               );
             }
-            dryRunOutcome = { row, judged };
+            dryRunOutcome = {
+              row,
+              judged,
+              asRead: await this.entryAnswerAsRead(
+                collection,
+                { ...params, depth },
+                storedEntryId(row, params.entryId),
+                { tx, of: "dry run" }
+              ),
+            };
             throw new DryRunRolledBack();
           }
         },
@@ -24689,11 +24932,22 @@ export class CollectionMutationService extends BaseService {
         );
       }
 
+      // Where the caller's own read of the entry shows another document than the
+      // one stored, or none, that is the answer: already judged as a read is.
+      // Asked before the stored one is made into an answer.
+      const asRead = dryRunOutcome
+        ? dryRunOutcome.asRead
+        : await this.entryAnswerAsRead(
+            collection,
+            { ...params, depth },
+            storedEntryId(updated, params.entryId)
+          );
+
       // Expand relationships in response if depth is specified. Runs on the
       // draft document too for a draft edit, so a trusted editor's save response
       // populates top-level relations at the requested depth just like a read.
       let responseEntry = responseSource;
-      if (depth !== undefined && depth > 0) {
+      if (!asRead && depth !== undefined && depth > 0) {
         try {
           responseEntry = await this.relationshipService.expandRelationships(
             responseSource,
@@ -24743,20 +24997,31 @@ export class CollectionMutationService extends BaseService {
       answerWithTexts(responseEntry, answeredTexts, textsBefore);
       // Everything that takes values out of the answer comes after this.
       answerWithFieldGroups(responseEntry, answeredGroups);
-      // Redact the response: drop write-only password hashes and any field
-      // the caller may write but not read (parity with the query path).
-      await this.redactResponseFields(
-        responseEntry,
-        fields,
-        {
-          user: params.user,
-          overrideAccess: params.overrideAccess,
-          routeAuthorized: params.routeAuthorized,
-          authenticatedScope: params.authenticatedScope,
-        },
-        params.collectionName,
-        tableName
-      );
+      if (asRead) {
+        responseEntry = asRead;
+        if (!dryRunOutcome) {
+          await this.noteWaitingNotShown(
+            collection,
+            params,
+            storedEntryId(updated, params.entryId)
+          );
+        }
+      } else {
+        // Redact the response: drop write-only password hashes and any field
+        // the caller may write but not read (parity with the query path).
+        await this.redactResponseFields(
+          responseEntry,
+          fields,
+          {
+            user: params.user,
+            overrideAccess: params.overrideAccess,
+            routeAuthorized: params.routeAuthorized,
+            authenticatedScope: params.authenticatedScope,
+          },
+          params.collectionName,
+          tableName
+        );
+      }
 
       // Signal that this save stored a pending working draft rather than writing
       // the live row (draft/published split): the caller edited a published,
@@ -24764,12 +25029,13 @@ export class CollectionMutationService extends BaseService {
       // draft, but its `status` stays the live parent's value, so an editor UI
       // needs an explicit flag to show an "unpublished changes" state. Mirrors the
       // read overlay's `_isWorkingDraft`.
-      if (workingDraftDocument) {
+      if (workingDraftDocument && !asRead) {
         responseEntry._isWorkingDraft = true;
       }
       // Not for a dry run: the version it wrote was rolled back, so no stored
       // state holds it, and a save sent back with it would name none.
-      if (!dryRunOutcome) setDocumentVersion(responseEntry, writtenVersion);
+      if (dryRunOutcome) delete responseEntry._rev;
+      else setDocumentVersion(responseEntry, writtenVersion);
 
       if (dryRunOutcome) {
         // What the update would store, and what the caller's `within` read
@@ -30188,7 +30454,7 @@ export class CollectionMutationService extends BaseService {
         tx,
         overrideAccess: params.overrideAccess,
       });
-      const { storedPaths, storedValues, putBack } =
+      const { storedPaths, storedValues, putBack, waiting } =
         await this.keepDeniedFieldsAtStored({
           data: finalData,
           storedId: String(existingEntry.id),
@@ -30200,6 +30466,7 @@ export class CollectionMutationService extends BaseService {
           // Still inside the caller-owned transaction.
           executor: tx.getDrizzle(),
           tx,
+          judgesWaiting: true,
         });
 
       // Field-level beforeValidate hooks transform values ahead of the
@@ -31342,6 +31609,7 @@ export class CollectionMutationService extends BaseService {
             paths: storedPaths,
             values: storedValues,
             sent: sentBeforeRules,
+            waiting,
             putBack,
           },
           tableName,
@@ -31959,24 +32227,33 @@ export class CollectionMutationService extends BaseService {
         });
       }
 
-      // A held edit answers with the pending document, not the live row, so
-      // that is the document redacted: it carries the edited values, field
+      // The save's own answer stands in the caller's transaction, but where the call
+      // gives ids alone. A held edit answers with the pending document, not the live
+      // row, so that is the document redacted: it carries the edited values, field
       // groups included, which the live row does not.
-      const response = written;
-      await this.redactResponseFields(
-        response,
-        fields,
-        {
-          user: params.user,
-          overrideAccess: params.overrideAccess,
-          routeAuthorized: params.routeAuthorized,
-          authenticatedScope: params.authenticatedScope,
-        },
-        params.collectionName,
-        tableName,
-        // Still inside the caller-owned transaction.
-        tx.getDrizzle()
+      const asRead = await this.entryAnswerAsRead(
+        collection,
+        params,
+        storedEntryId(existingEntry, entryId),
+        { tx, of: "caller" }
       );
+      const response = asRead ?? written;
+      if (!asRead) {
+        await this.redactResponseFields(
+          response,
+          fields,
+          {
+            user: params.user,
+            overrideAccess: params.overrideAccess,
+            routeAuthorized: params.routeAuthorized,
+            authenticatedScope: params.authenticatedScope,
+          },
+          params.collectionName,
+          tableName,
+          // Still inside the caller-owned transaction.
+          tx.getDrizzle()
+        );
+      }
       // Read on the caller's transaction, where this save is visible and no
       // later one can be.
       setDocumentVersion(

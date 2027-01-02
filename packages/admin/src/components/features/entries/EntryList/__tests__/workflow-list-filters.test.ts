@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  isOffered,
   REVIEW_FILTER,
   STAGE_FILTER,
   workflowListFilters,
@@ -38,6 +39,21 @@ describe("workflowListFilters", () => {
       ["Waiting for my review", { _waitingForMe: true }],
       ["Changed since approved", { _changedSinceApproved: true }],
     ]);
+  });
+
+  it("offers a reader not told of the work what is given to them alone", () => {
+    const filters = workflowListFilters(
+      { stages: [{ name: "draft", label: "Draft" }] },
+      false
+    );
+    expect(filters.map(filter => filter.name)).toEqual([REVIEW_FILTER]);
+    expect(filters[0].options.map(option => option.where)).toEqual([
+      { _assignedToMe: true },
+      { _waitingForMe: true },
+    ]);
+    expect(isOffered(`${REVIEW_FILTER}:waiting`, filters)).toBe(true);
+    expect(isOffered(`${REVIEW_FILTER}:changed`, filters)).toBe(false);
+    expect(isOffered(`${STAGE_FILTER}:draft`, filters)).toBe(false);
   });
 
   it("leaves the stage filter out where the stages are not known", () => {

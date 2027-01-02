@@ -69,17 +69,19 @@ const FIELDS = [
   },
 ];
 
-const whole = (captions: [string, string], headline: string) => ({
+const whole = (captions: [string, string], headline: string, weight = 5) => ({
   slides: [
     { id: "r1", caption: captions[0], rank: 1 },
     { id: "r2", caption: captions[1], rank: 2 },
   ],
-  seo: { headline, weight: 5 },
+  seo: { headline, weight },
 });
 const STORED = {
   en: whole(["first", "second"], "Read"),
   es: whole(["primero", "segundo"], "Lee"),
 };
+/** The same with a number that differs, which the update refuses to choose between. */
+const DIFFERING = { ...STORED, es: whole(["primero", "segundo"], "Lee", 6) };
 
 describe.each(getConfiguredTestDialects())(
   "nextly migrate over a Builder collection translated in whole containers (%s)",
@@ -112,7 +114,7 @@ describe.each(getConfiguredTestDialects())(
         DB_DIALECT: dialect,
         DATABASE_URL: url,
         NEXTLY_SECRET: SECRET,
-        NODE_ENV: "production",
+        NODE_ENV: args[0] === "db:sync" ? "development" : "production",
         NEXT_PUBLIC_APP_URL: "http://localhost:3000",
         NO_COLOR: "1",
       });
@@ -143,7 +145,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     /** The site as the Builder left it, and the entry's id. */
-    async function site(): Promise<string> {
+    async function site(values: typeof STORED = STORED): Promise<string> {
       const nextly = await boot();
       await dispatchCollections(
         {} as Parameters<typeof dispatchCollections>[0],
@@ -164,7 +166,7 @@ describe.each(getConfiguredTestDialects())(
         data: { heading: "Lee", _overwrite: true },
       });
       const adapter = nextly.adapter as unknown as DrizzleAdapter;
-      for (const [locale, value] of Object.entries(STORED)) {
+      for (const [locale, value] of Object.entries(values)) {
         await adapter.update(
           "dc_shows_locales",
           {
@@ -185,6 +187,41 @@ describe.each(getConfiguredTestDialects())(
         `export default ${JSON.stringify({ localization: LOCALIZATION, db: DB })};\n`
       );
       return id;
+    }
+
+    /** Takes the marks out of the definition file, as the refusal says to; the file's path. */
+    function unmarkDefinitions(): string {
+      const file = join(dir, "ui-schema.json");
+      const definition = JSON.parse(readFileSync(file, "utf8")) as {
+        collections: Array<{ fields: Array<{ localized?: boolean }> }>;
+      };
+      for (const field of definition.collections[0]?.fields ?? []) {
+        delete field.localized;
+      }
+      writeFileSync(file, JSON.stringify(definition, null, 2));
+      return file;
+    }
+
+    /** What every language reads of both fields, which is what it was stored with. */
+    async function expectRead(id: string, values: typeof STORED) {
+      const app = await boot();
+      for (const [locale, value] of Object.entries(values)) {
+        const item = (await app.nextly.findByID({
+          collection: "shows",
+          id,
+          locale,
+        })) as ReturnType<typeof whole>;
+        expect(
+          item.slides.map(({ id: row, caption, rank }) => ({
+            id: row,
+            caption,
+            rank,
+          })),
+          locale
+        ).toEqual(value.slides);
+        expect(item.seo, locale).toMatchObject(value.seo);
+      }
+      await shut();
     }
 
     /** Every table with its rows, and every project file with what it holds. */
@@ -253,14 +290,7 @@ describe.each(getConfiguredTestDialects())(
       "keeps each language's values once the marks are out of the file",
       async () => {
         const id = await site();
-        const file = join(dir, "ui-schema.json");
-        const definition = JSON.parse(readFileSync(file, "utf8")) as {
-          collections: Array<{ fields: Array<{ localized?: boolean }> }>;
-        };
-        for (const field of definition.collections[0]?.fields ?? []) {
-          delete field.localized;
-        }
-        writeFileSync(file, JSON.stringify(definition, null, 2));
+        const file = unmarkDefinitions();
 
         for (const args of [
           ["migrate:create", "--name", "whole", "--non-interactive"],
@@ -271,6 +301,8 @@ describe.each(getConfiguredTestDialects())(
             ran.status,
             `${args.join(" ")}\n${ran.stdout}${ran.stderr}`
           ).toBe(0);
+          // The run's own migration moves them, so no field is said to stay as it was.
+          expect(ran.stdout + ran.stderr).not.toContain("stays translated");
         }
         expect(
           readdirSync(join(dir, "migrations")).some(name =>
@@ -279,24 +311,7 @@ describe.each(getConfiguredTestDialects())(
         ).toBe(true);
         expect(existsSync(file)).toBe(true);
 
-        const after = await boot();
-        for (const [locale, value] of Object.entries(STORED)) {
-          const item = (await after.nextly.findByID({
-            collection: "shows",
-            id,
-            locale,
-          })) as ReturnType<typeof whole>;
-          expect(
-            item.slides.map(({ id: row, caption, rank }) => ({
-              id: row,
-              caption,
-              rank,
-            })),
-            locale
-          ).toEqual(value.slides);
-          expect(item.seo, locale).toMatchObject(value.seo);
-        }
-        await shut();
+        await expectRead(id, STORED);
 
         // Nothing is left to do.
         const again = await run("migrate", "--backup-confirmed");
@@ -304,6 +319,56 @@ describe.each(getConfiguredTestDialects())(
         expect(again.stdout).not.toContain("keep one structure");
       },
       NEXTLY_RUN_TIMEOUT * 4
+    );
+
+    // The run's own migration adds the main table's columns, which reads follow from then on, and
+    // the values come after it. Broken by counting the fields once the columns are there: the
+    // question then ends a run that has already left every language reading nothing.
+    it.each([
+      ["migrate", "equal shared values", STORED],
+      ["db:sync", "equal shared values", STORED],
+      ["db:sync", "shared values that differ", DIFFERING],
+    ] as const)(
+      "asks for a backup before nextly %s changes anything, with %s",
+      async (command, _what, values) => {
+        const id = await site(values);
+        unmarkDefinitions();
+        const made = await run(
+          "migrate:create",
+          "--name",
+          "whole",
+          "--non-interactive"
+        );
+        expect(made.status, made.stdout + made.stderr).toBe(0);
+        const before = await everything();
+
+        const ran = await run(command);
+
+        const said = `${ran.stdout}${ran.stderr}`.replace(/\s+/g, " ");
+        expect(ran.status, said).toBe(1);
+        expect(said).toContain("DATA_STEPS_BACKUP_NOT_CONFIRMED");
+        expect(said).toContain("Nothing was changed.");
+        expect(await everything()).toEqual(before);
+        await expectRead(id, values);
+      },
+      NEXTLY_RUN_TIMEOUT * 4
+    );
+
+    it(
+      "says in a dry run that the marks come off, not that the fields stay as they are",
+      async () => {
+        await site();
+        unmarkDefinitions();
+        await run("migrate:create", "--name", "whole", "--non-interactive");
+
+        const ran = await run("migrate", "--dry-run");
+
+        const said = `${ran.stdout}${ran.stderr}`.replace(/\s+/g, " ");
+        expect(ran.status, said).toBe(0);
+        expect(said).toContain("`localized` taken off its repeaters");
+        expect(said).not.toContain("would stay translated as a whole");
+      },
+      NEXTLY_RUN_TIMEOUT * 3
     );
   }
 );

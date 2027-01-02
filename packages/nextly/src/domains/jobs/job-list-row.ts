@@ -7,6 +7,7 @@
  */
 
 import type { JobListRow } from "../../api/jobs-list-types";
+import { withoutQueryValues } from "../../errors/failure-text";
 
 import { jobDisplayStatus } from "./job-display-status";
 import { readPersonActions } from "./job-person-action-record";
@@ -28,7 +29,8 @@ export function toJobListRow(
     state: row.state,
     status: jobDisplayStatus(row, now),
     attemptCount: row.attemptCount,
-    lastError: row.lastError,
+    lastError:
+      row.lastError === null ? null : withoutQueryValues(row.lastError),
     runAt: row.runAt,
     nextAttemptAt: row.nextAttemptAt,
     sweep: isSweepJob(registry, row.slug),

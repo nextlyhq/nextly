@@ -49,6 +49,7 @@ import { NextlyError } from "../errors";
 // The operator view of an error: code, the `logMessage` detail its generic
 // public message leaves out, the cause chain and the log context.
 import { describeError } from "../errors/describe-error";
+import { failureText } from "../errors/failure-text";
 import { consoleLogger, type Logger } from "../shared/types";
 
 import { reloadDynamicTables } from "./reload-dynamic-tables";
@@ -382,7 +383,7 @@ async function settleLeftSavesAtStart(
     };
   } catch (error) {
     consoleLogger.warn(
-      `${label} A Builder save left part-way could not be settled (${error instanceof Error ? error.message : String(error)}). Its record stays, and the next development start tries again.`
+      `${label} A Builder save left part-way could not be settled (${failureText(error)}). Its record stays, and the next development start tries again.`
     );
     return { unsettled: true, pending: [], rowless: [] };
   }

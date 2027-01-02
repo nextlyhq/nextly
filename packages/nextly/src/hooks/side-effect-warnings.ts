@@ -178,6 +178,18 @@ export function recordAdvisoryNotice(notice: AdvisoryNotice): void {
 }
 
 /**
+ * Record an advisory for the answer of the operation it is about, and no other: into the innermost
+ * collector alone. For a notice worded to the caller of one save ("Your change is saved"), which
+ * would be untrue beside the answer of the save whose hook made this one.
+ */
+export function recordOwnNotice(notice: AdvisoryNotice): void {
+  collectorStack
+    .getStore()
+    ?.at(-1)
+    ?.notices.push({ ...notice, severity: "notice" });
+}
+
+/**
  * Keep a typed error's private detail for the log, before the envelope drops it.
  *
  * A no-op outside a request, where there is no response for the detail to be

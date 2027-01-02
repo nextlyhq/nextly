@@ -7,6 +7,10 @@
  */
 import { isServicesRegistered } from "../../di/service-access";
 import {
+  appLocalization,
+  previewLanguage,
+} from "../../domains/i18n/configured-locales";
+import {
   languageAddressOf,
   languageOfSegment,
 } from "../../domains/i18n/language-addresses";
@@ -28,6 +32,39 @@ export interface RequestLanguage {
    * ({@link confirmedLanguage}) before serving anything.
    */
   unchecked?: true;
+}
+
+/**
+ * The language to read a granted draft in, for a route that draws `routed`
+ * (undefined where it names none), or null where the grant was decided in
+ * another language, which grants nothing here.
+ *
+ * Every reader of a grant asks this one, so a draft is read in the language
+ * its sharer was judged in or not at all. Both languages are taken by the
+ * site's own code first: a route that names none draws the default, and an
+ * older spelling is the language it became. A grant that names no language
+ * says nothing about one, and is read as the route reads. The grant is a
+ * site's own code's answer, so it is read as runtime input.
+ *
+ * @experimental
+ */
+export function draftLanguage(
+  grant: unknown,
+  routed: string | undefined
+): { readonly locale?: string } | null {
+  const named = (grant as { locale?: unknown } | null | undefined)?.locale;
+  if (typeof named !== "string" || named === "") {
+    return routed === undefined ? {} : { locale: routed };
+  }
+  const locale = previewLanguage(named);
+  if (locale === null) return null;
+  const drawn =
+    routed === undefined
+      ? appLocalization()?.defaultLocale
+      : previewLanguage(routed);
+  // No default to hold it to: a site without languages, or one not started
+  // yet, whose draft is then read in the language it was granted in.
+  return drawn === undefined || drawn === locale ? { locale } : null;
 }
 
 /** Waits for Nextly to start, as a route reading through it does. */

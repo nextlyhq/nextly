@@ -112,8 +112,18 @@ function refusalOf(outcome: OperationRunOutcome): string {
 
 const HASH = workflowDefinitionHash(editorial);
 
-/** Rae reads everything here and may clear a page; Nia holds nothing at all. */
-type Person = "rae" | "nia";
+/** What a document in no workflow is answered with, and any to someone who only reads it. */
+const NOTHING_OF_A_REVIEW = {
+  workflow: null,
+  parts: [],
+  mayPublishWithoutReview: false,
+};
+
+/**
+ * Rae reads everything here, edits pages, letters and guarded entries, and may
+ * clear a page; Ori only reads, so is told nothing of a review; Nia holds nothing at all.
+ */
+type Person = "rae" | "ori" | "nia";
 
 describe.each(getConfiguredTestDialects())(
   "reading review state (%s)",
@@ -218,8 +228,16 @@ describe.each(getConfiguredTestDialects())(
         ["read", "letters"],
         ["read", "banner"],
         ["read", GUARDED],
+        ["update", "pages"],
+        ["update", "letters"],
+        ["update", GUARDED],
         ["sign-off", "pages"],
         ["sign-off", "banner"],
+      ]);
+      await person(t, "ori", [
+        ["read", "pages"],
+        ["read", "letters"],
+        ["read", "banner"],
       ]);
       await person(t, "nia", []);
 
@@ -334,6 +352,20 @@ describe.each(getConfiguredTestDialects())(
         );
         expect(read.parts.map(part => part.part)).toContain("en");
         expect(read.parts.map(part => part.part)).not.toContain("es");
+      });
+
+      it("status tells someone who only reads nothing of a review, whether one is under way or not", async () => {
+        const ori = await as("ori");
+        for (const document of [
+          { collection: "pages", id: ids.oldest },
+          { collection: "letters", id: ids.letter },
+          { single: "banner" },
+        ]) {
+          expect(
+            answered(await run(ori, "workflows.status", document)),
+            JSON.stringify(document)
+          ).toEqual(NOTHING_OF_A_REVIEW);
+        }
       });
 
       it("answers a collection or Single that isn't there and one not theirs byte for byte alike", async () => {
@@ -466,16 +498,24 @@ describe.each(getConfiguredTestDialects())(
 
     describe("with an API key", () => {
       it("answers by the key's own scope, never its owner's", async () => {
-        const key = await keyOf("rsr-reads-pages", [["read", "pages"]]);
         const document = { collection: "pages", id: ids.oldest };
+        // Its owner is told of the review; a key that only reads is not.
+        const reads = await keyOf("rsr-reads-pages", [["read", "pages"]]);
+        expect(
+          answered(await run(reads, "workflows.status", document))
+        ).toEqual(NOTHING_OF_A_REVIEW);
+        const key = await keyOf("rsr-edits-pages", [
+          ["read", "pages"],
+          ["update", "pages"],
+        ]);
         const read = answered<WorkflowStatusOutput>(
           await run(key, "workflows.status", document)
         );
         expect(read.parts[0].stage).toBe("legal");
         // Its owner may clear the page; the key holds no such step.
-        expect(read.parts[0].steps.map(step => step.mayTake)).not.toContain(
-          true
-        );
+        expect(
+          read.parts[0].steps.find(step => step.name === "clear")?.mayTake
+        ).toBe(false);
         expect(
           answered<WaitingListOutput>(await run(key, "workflows.waiting")).items
         ).toEqual([]);

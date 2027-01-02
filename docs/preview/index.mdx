@@ -237,11 +237,16 @@ before.
 
 They can read the one entry the link names, in the locale it names, as it
 stands right now — including unpublished edits to an already-published page.
+The person who made the link is checked each time it is opened: the draft shows
+only in a language they may save, and in any other the reviewer sees what every
+visitor sees, which is the published page, or not found where there is none. The
+same goes for each document the page embeds, and for a link that names no
+language.
 
 A Single's link names one language whenever the Single keeps a value per
 language. Every site keeps translatable fields per language, so that is any
 Single with a text field, translated or not: a link naming no language would
-open every language's draft, and is refused. Share and Preview name the language
+not say which one it shares, and is refused. Share and Preview name the language
 being edited, or the site's default, which is `en` on a site that declares no
 languages. A Single whose fields are all shared needs no language. To mint one
 yourself, read the Single's schema (`GET /admin/api/singles/:slug/schema`):

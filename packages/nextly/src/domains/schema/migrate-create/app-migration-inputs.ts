@@ -52,6 +52,7 @@ import {
 } from "./app-stream";
 import {
   declaredPermissionsOf,
+  permissionSourcesOf,
   type PermissionRecord,
 } from "./declared-permissions";
 import {
@@ -67,6 +68,7 @@ import {
   typeColumnsAsRecorded,
   type MinimalConfigEntity,
 } from "./generate";
+import { assertNoSharedPermissionSlugs } from "./shared-permission-slugs";
 import { assertMigrationSiblingFields } from "./sibling-fields";
 import {
   EMPTY_SNAPSHOT,
@@ -128,6 +130,13 @@ export interface AppMigrationInputsArgs {
    * `migrate:create` judges them.
    */
   judged?: JudgedEntity;
+  /**
+   * Whether two declared permissions with one slug are named and, where the app
+   * can change one, refused (`assertNoSharedPermissionSlugs`); with `judged`,
+   * only those the entity it names brings. Absent, nothing is asked: what
+   * applies migrations is not stopped before them.
+   */
+  refuseSharedPermissionSlugs?: boolean;
   /** Absolute path to the migrations folder. */
   migrationsDir: string;
   dialect: SupportedDialect;
@@ -190,6 +199,29 @@ export interface AppMigrationInputs {
    * for every writer and check, so a departed plugin's permissions are never read as removed.
    */
   permissions: PermissionRecord;
+}
+
+/** Refuses two permissions with one slug, where `input` asks for it (`refuseSharedPermissionSlugs`). */
+async function refuseSharedSlugs(
+  {
+    config,
+    judged,
+    logger,
+    refuseSharedPermissionSlugs,
+  }: AppMigrationInputsArgs,
+  entities: Parameters<typeof permissionSourcesOf>[1]
+): Promise<void> {
+  if (refuseSharedPermissionSlugs !== true) return;
+  // Loaded for this check, not with the module: the fixed list lives with what seeds it.
+  const { SYSTEM_PERMISSIONS } = await import(
+    "../../auth/services/permission-seed-service"
+  );
+  assertNoSharedPermissionSlugs({
+    sources: permissionSourcesOf(config, entities),
+    core: SYSTEM_PERMISSIONS,
+    ...(judged === undefined ? {} : { made: judged }),
+    logger,
+  });
 }
 
 /**
@@ -418,6 +450,8 @@ export async function appMigrationInputs(
   const judgedEntities = onlyJudged(merged, input.judged);
   // And each new pair of sibling fields, against the fields the latest snapshot records.
   assertMigrationSiblingFields(judgedEntities, judgedAgainst, logger);
+  // And each two permissions one slug would name, where the caller asks for it.
+  await refuseSharedSlugs(input, { collections, singles });
   // The rows as the previous snapshot recorded each Builder entity, for a
   // migration that writes a row for its settings alone to write back on the
   // way down. A snapshot with no settings record has none to offer.

@@ -11,6 +11,10 @@ import {
   genericPublicMessage,
   type NextlyErrorCode,
 } from "./error-codes";
+import {
+  messageWithoutQueryValues,
+  stackWithoutQueryValues,
+} from "./failure-text";
 import type {
   ApprovalBlockedPublicData,
   ConnectionsEndingPublicData,
@@ -262,8 +266,8 @@ export class NextlyError extends Error {
       cause: this.cause
         ? {
             name: this.cause.name,
-            message: this.cause.message,
-            stack: this.cause.stack,
+            message: messageWithoutQueryValues(this.cause),
+            stack: stackWithoutQueryValues(this.cause),
           }
         : undefined,
       timestamp: this.timestamp.toISOString(),

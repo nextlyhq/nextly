@@ -63,6 +63,7 @@
  */
 
 import { NextlyError } from "../../errors";
+import { failureText } from "../../errors/failure-text";
 import { getNextlyLogger } from "../../observability/logger";
 import { resolveRunAs, type RunAsDeps } from "../../shared/lib/resolve-run-as";
 import type { SystemRunTarget } from "../audit/system-run";
@@ -940,7 +941,7 @@ async function scheduleRefusal(
     return {
       ...base,
       failure: "SCHEDULE_CHECK_FAILED",
-      detail: messageOf(error),
+      detail: failureText(error),
     };
   }
   return stillDue ? null : { ...base, failure: "RELEASE_NO_LONGER_SCHEDULED" };
@@ -994,11 +995,11 @@ async function writeAndConfirm(
     // action rewrites one document, while treating an unapplied one as done
     // loses it silently.
     const landed = await confirmApplied(deps, action, false);
-    if (landed) return { ...base, failure: null, detail: messageOf(error) };
+    if (landed) return { ...base, failure: null, detail: failureText(error) };
     return {
       ...base,
       failure: refusedForApproval(error) ? "NOT_APPROVED" : "WRITE_FAILED",
-      detail: messageOf(error),
+      detail: failureText(error),
     };
   }
 
@@ -1101,7 +1102,7 @@ async function resolveActionAuthor(
     // A transient database error is not evidence that anybody is gone.
     return {
       failure: "IDENTITY_LOOKUP_FAILED",
-      detail: { detail: messageOf(error) },
+      detail: { detail: failureText(error) },
     };
   }
 
@@ -1113,10 +1114,6 @@ async function resolveActionAuthor(
     return { failure: "AUTHOR_UNAVAILABLE" };
   }
   return { user: resolved.user };
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

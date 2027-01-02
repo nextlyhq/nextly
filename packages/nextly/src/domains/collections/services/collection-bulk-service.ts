@@ -29,6 +29,7 @@ import {
 } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { StaleVersionPublicData } from "../../../errors/public-data";
+import { recordOwnNotice } from "../../../hooks/side-effect-warnings";
 import {
   copyableBodyOf,
   isStatusOnlyWrite,
@@ -50,6 +51,10 @@ import {
   fieldProducesColumn,
 } from "../../schema/field-rules";
 import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
+import {
+  waitingChangesNotShown,
+  type AnswersTogether,
+} from "../../versions/answer-as-read";
 import { DOCUMENT_VERSION_KEY } from "../../versions/document-revision";
 import {
   sameValuesVersionRequirement,
@@ -1318,6 +1323,8 @@ export class CollectionBulkService extends BaseService {
     // Where they publish, the documents' components and relationships are
     // read once for them all, not once for each.
     const goingLiveBatch = new GoingLiveRelationsBatch(params.ids);
+    // One caller, one collection: how far their read reaches is asked once.
+    const answers: AnswersTogether = {};
     const outcomes = await Promise.allSettled(
       params.ids.map(
         async (entryId): Promise<PerItemOutcome<Record<string, unknown>>> => {
@@ -1338,6 +1345,7 @@ export class CollectionBulkService extends BaseService {
                 // Judge the key's own publish/unpublish grant per row.
                 authenticatedScope: params.authenticatedScope,
                 goingLiveBatch,
+                answers,
               },
               // Judged on this document's own version where one was given.
               Object.hasOwn(revs, entryId)
@@ -1376,6 +1384,17 @@ export class CollectionBulkService extends BaseService {
       )
     );
 
+    if (answers.asRead) {
+      const [only, ...more] = params.ids;
+      await this.afterCommit(() =>
+        recordOwnNotice(
+          waitingChangesNotShown(
+            params.collectionName,
+            more.length === 0 ? { entryId: only } : "several"
+          )
+        )
+      );
+    }
     return partitionOutcomes(outcomes, params.ids);
   }
 
@@ -2975,7 +2994,13 @@ export class CollectionBulkService extends BaseService {
         const updateResult =
           await this.mutationService.updateSingleEntryInTransaction(
             tx,
-            { ...params, transitionAuth, goingLiveBatch },
+            // Each answer gives its id alone below, so none is read.
+            {
+              ...params,
+              transitionAuth,
+              goingLiveBatch,
+              answers: { idsAlone: true },
+            },
             entry.id,
             entry.data,
             options.skipHooks,

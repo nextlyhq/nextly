@@ -48,6 +48,7 @@ import {
   withRuleLanguage,
   writeLanguagesFor,
 } from "../../../auth/access/rule-language";
+import { toldOfUnpublishedWork } from "../../../auth/access/told-of-unpublished-work";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
@@ -183,7 +184,7 @@ import {
   type TranslationStatusFilter,
 } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
-import { EVERY_TRANSLATION } from "../../i18n/locale-selector";
+import { EVERY_LOCALE, EVERY_TRANSLATION } from "../../i18n/locale-selector";
 import {
   type LocalizationSource,
   localizationNow,
@@ -205,7 +206,10 @@ import {
   valuesBesideRow,
   withholdLanguages,
 } from "../../i18n/read-in-language";
-import { resolveLocaleChain } from "../../i18n/resolve-locale";
+import {
+  namesNoLanguageOf,
+  resolveLocaleChain,
+} from "../../i18n/resolve-locale";
 import {
   isCompanionReady,
   resolveCompanionColumn,
@@ -292,18 +296,21 @@ import {
   windowRowsEnd,
 } from "../query/timeseries-interval";
 import {
-  ASSIGNED_TO_ME_KEY,
-  CHANGED_SINCE_APPROVED_KEY,
   extractWorkflowFilter,
   IN_RELEASE_KEY,
-  PENDING_CHANGE_KEY,
-  STAGE_KEY,
-  STRANDED_STAGE_KEY,
-  WAITING_FOR_ME_KEY,
   type WorkflowFilter,
+  type WorkflowKey,
+  workflowKeyAsker,
+  type WorkflowKeyAsker,
+  workflowKeys,
+  workflowKeysIn,
+  workflowValueProblems,
 } from "../query/workflow-filter";
 
-import type { CollectionAccessService } from "./collection-access-service";
+import {
+  type CollectionAccessService,
+  showsWaitingChanges,
+} from "./collection-access-service";
 import type { CollectionHookService } from "./collection-hook-service";
 import { assertGroupKeyUsable, toBuckets } from "./collection-query/grouping";
 import type { DynamicSchema } from "./collection-query/read-fields";
@@ -371,6 +378,12 @@ export type {
   QueryRefusalProblem,
   WholeChangeEditsShared,
 } from "./collection-query/refusals";
+
+/** Refuse a filter's workflow keys in exactly the words an unknown field gets. */
+const refuseWorkflowKeys = (keys: readonly WorkflowKey[]): void =>
+  refuseFilterProblems(
+    keys.map(key => unknownFieldProblem(`where.${key}`, key))
+  );
 
 export class CollectionQueryService extends BaseService {
   /** Each `_waitingForMe` filter's waiting read, so a list and its count read it once. */
@@ -603,7 +616,9 @@ export class CollectionQueryService extends BaseService {
     preloaded?: CompanionSchema | null,
     statusFilter?: StatusFilter | null,
     /** The documents a due release reveals to this read (`TranslationStatusArgs.revealed`). */
-    revealed?: ReadonlySet<unknown>
+    revealed?: ReadonlySet<unknown>,
+    /** Whether the read is told of unpublished work (`toldOfUnpublishedWork`). */
+    told = true
   ): Promise<void> {
     if (!this.localization || rows.length === 0) return;
     const companion =
@@ -611,7 +626,7 @@ export class CollectionQueryService extends BaseService {
     // A public read is told which languages are published and nothing of the
     // work in progress: no pending change and no staleness, which describe
     // drafts it may not see.
-    const publicRead = statusFilter?.isPublicRead === true;
+    const publicRead = !told || statusFilter?.isPublicRead === true;
     if (!companion) {
       // No translation table of its own: a collection whose only translatable text is in its
       // top-level components still has an overview, read from those components alone.
@@ -911,12 +926,26 @@ export class CollectionQueryService extends BaseService {
     hiddenFields?: HiddenFieldPaths;
     /** Set for a timeline, whose `groupBy` is the caller's `dateField`. */
     requireTimestampGroupKey?: boolean;
+    /** The workflow conditions asked for beside `where`, judged as those in it are. */
+    workflowFilter?: WorkflowFilter;
   }): Promise<void> {
     // A caller's release condition is judged first, before any read hook
     // runs: a hook may write an audit entry or spend a rate-limit budget, and
     // a refusal after it would come after those effects. The condition is
     // judged again where it is built, for one a trusted hook adds.
-    await this.assertReleaseFilterReadable(params);
+    // What a hook adds to a settled filter is trusted server code's.
+    if (!params.readHooksAlreadyRan) {
+      const keys = [
+        ...new Set([
+          ...this.workflowKeysSent(params.where),
+          ...(params.workflowFilter
+            ? workflowKeysIn(params.workflowFilter)
+            : []),
+        ]),
+      ];
+      await this.refuseKeysNotTheirs(keys, params);
+    }
+    refuseFilterProblems(workflowValueProblems(params.where));
     await this.assertNoPasswordQueried(params);
     // The settled filter a list forwards to its own count already passed this
     // check as the caller's, and what a read hook added to it is trusted
@@ -2006,22 +2035,23 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
-   * Whether a signed-in caller may edit `entryId`, which a held edit is shown
-   * only to: the update gate's answer and, where the update rule answers a
-   * filter, whether the entry's live row matches it, as the save that held
-   * the edit was matched.
+   * Which of the entries `ids` a signed-in caller may edit, whom alone a held
+   * edit is shown to: the update gate's answer and, where the update rule
+   * answers a filter, the entries whose live row matches it, as the save that
+   * held the edit was matched. The gate is asked once, with one query for a
+   * filter.
    */
-  private async mayEditEntry(
+  private async editableEntries(
     params: {
       collectionName: string;
-      entryId: string;
       user: UserContext;
       overrideAccess?: boolean;
       authenticatedScope?: AuthenticatedScope;
     },
+    ids: readonly string[],
     schema: DynamicSchema & { id: SQLWrapper },
     localizedCtx: LocalizedQueryContext | null
-  ): Promise<boolean> {
+  ): Promise<ReadonlySet<unknown>> {
     const update = await this.accessService.checkCollectionWrite({
       ...params,
       operation: "update",
@@ -2029,8 +2059,8 @@ export class CollectionQueryService extends BaseService {
       // checked rather than assumed from `routeAuthorized`.
       routeAuthorized: false,
     });
-    if (update.denied) return false;
-    if (!update.filter) return true;
+    if (update.denied) return new Set();
+    if (!update.filter) return new Set(ids);
     const prepared = await prepareRuleFilter(
       {
         collectionName: params.collectionName,
@@ -2041,13 +2071,44 @@ export class CollectionQueryService extends BaseService {
       this.logger
     );
     const condition = prepared.condition(schema, localizedCtx);
-    const idCondition = eq(schema.id, params.entryId);
-    const [row] = await this.db
+    const idCondition = inArray(schema.id, [...ids]);
+    const rows: { id: unknown }[] = await this.db
       .select({ id: schema.id })
       .from(schema)
-      .where(condition ? and(idCondition, condition) : idCondition)
-      .limit(1);
-    return row !== undefined;
+      .where(condition ? and(idCondition, condition) : idCondition);
+    return new Set(rows.map(row => row.id));
+  }
+
+  /**
+   * {@link editableEntries}, asked as a save made in `locale` asks: the rule told the one
+   * language the save writes, and a filter matched in that language, none it falls back to.
+   */
+  private editableAsSaved(
+    params: Parameters<CollectionQueryService["editableEntries"]>[0] & {
+      locale?: string;
+    },
+    ids: readonly string[],
+    schema: DynamicSchema & { id: SQLWrapper },
+    companion: Parameters<typeof localizedFilterContext>[0]
+  ): Promise<ReadonlySet<unknown>> {
+    const { locale, ...caller } = params;
+    // A read shows the default language where it is asked for every one.
+    const language = writeLanguagesFor(
+      this.localization,
+      locale === EVERY_LOCALE ? undefined : locale
+    );
+    return withRuleLanguage(language, () =>
+      this.editableEntries(
+        caller,
+        ids,
+        schema,
+        localizedFilterContext(
+          companion,
+          language.locale === undefined ? null : [language.locale],
+          schema
+        )
+      )
+    );
   }
 
   /** Where the filter builder reads its facts about a collection. */
@@ -2275,7 +2336,20 @@ export class CollectionQueryService extends BaseService {
           statusFilter,
           decisions.reveal
         );
-      if (translationCondition) conditions.push(translationCondition);
+      if (translationCondition) {
+        // The rows leave out which languages are out of date for a reader not
+        // told of unpublished work, so the filter finds none for them, as it
+        // finds none for a visitor.
+        const withheld =
+          translationFilter.state === "stale" &&
+          !(await this.toldOfUnpublishedWork({
+            collectionName: params.collectionName,
+            overrideAccess: params.overrideAccess,
+            user: params.accessUser,
+            authenticatedScope: params.authenticatedScope,
+          }));
+        conditions.push(withheld ? sql`1=0` : translationCondition);
+      }
     }
 
     // The translation queue's condition, a condition on the companion table
@@ -2373,12 +2447,15 @@ export class CollectionQueryService extends BaseService {
   /**
    * The conditions a workflow filter adds to a read of one collection.
    *
-   * `_inRelease` is refused, in exactly the words an unknown condition is, to
-   * a caller who may not read releases: the rows it keeps say which documents a
-   * release will publish and, with a bound, when, and refusing it any other way
-   * would tell that caller something the release list withholds from them.
-   * Judged before any condition is built, on every read that carries it,
-   * whatever the read's other rights.
+   * A caller who may not ask a key (`workflowKeyAsker`) has been refused it
+   * already, for what they sent (`assertQueryReadable`); a condition that
+   * stands here beside it is one a read hook of the site added, which is
+   * trusted server code's.
+   * `_inRelease` is judged again here, a hook's own included: the rows it
+   * keeps say which documents a release will publish and, with a bound, when.
+   * A caller who may not read releases is refused it in exactly the words an
+   * unknown condition is, since any other answer would tell them something the
+   * release list withholds.
    */
   private async workflowConditions(params: {
     collectionName: string;
@@ -2393,7 +2470,8 @@ export class CollectionQueryService extends BaseService {
     apiKeyId?: string;
   }): Promise<SQL[]> {
     const { filter, idColumn } = params;
-    if (filter.inRelease !== null) {
+    const keys = workflowKeysIn(filter);
+    if (keys.some(key => workflowKeyAsker(key) === "release-readers")) {
       await this.refuseReleaseFilterUnlessReadable(params);
     }
     if (idColumn === undefined) {
@@ -2523,9 +2601,17 @@ export class CollectionQueryService extends BaseService {
       collectionName: string;
       overrideAccess?: boolean;
       accessUser?: UserContext;
+      authenticatedScope?: AuthenticatedScope;
     }
   ): Promise<void> {
-    if (params.overrideAccess !== true && !params.accessUser) return;
+    if (
+      !(await this.toldOfUnpublishedWork({
+        ...params,
+        user: params.accessUser,
+      }))
+    ) {
+      return;
+    }
     // Loaded when asked: the workflows domain reaches the services this module is read by.
     const { rowReviewStatesOf } = await import(
       "../../workflows/row-review-states"
@@ -2679,8 +2765,10 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
-   * Refuse a caller's filter carrying `_inRelease`, in exactly the words an
-   * unknown condition gets, unless the caller may read releases.
+   * Refuse those of `keys` this caller may not filter by (`workflowKeyAsker`),
+   * in exactly the words an unknown condition gets, and all of them at once:
+   * one left out of the refusal would be told apart from a field that does not
+   * exist.
    *
    * A precondition, judged on what the CALLER sent, before any read or write
    * that filter selects for: a list and a count judge it before their read
@@ -2688,23 +2776,66 @@ export class CollectionQueryService extends BaseService {
    * One method for every door, so a filter refused on a list is refused on a
    * bulk write by the same decision.
    */
-  async assertReleaseFilterReadable(params: {
-    where?: unknown;
+  private async refuseKeysNotTheirs(
+    keys: readonly WorkflowKey[],
+    read: {
+      collectionName: string;
+      overrideAccess?: boolean;
+      user?: UserContext;
+      authenticatedScope?: AuthenticatedScope;
+    }
+  ): Promise<void> {
+    const refused: WorkflowKey[] = [];
+    for (const key of keys) {
+      if (!(await this.mayAsk(workflowKeyAsker(key), read))) refused.push(key);
+    }
+    if (refused.length > 0) refuseWorkflowKeys(refused);
+  }
+
+  /** Whether this read's caller is one a workflow key names as its `asker`. */
+  private async mayAsk(
+    asker: WorkflowKeyAsker,
+    read: Parameters<CollectionQueryService["refuseKeysNotTheirs"]>[1]
+  ): Promise<boolean> {
+    if (read.overrideAccess === true) return true;
+    switch (asker) {
+      case "works-there":
+        return this.toldOfUnpublishedWork(read);
+      case "signed-in":
+        // An API key stands for roles, its maker's or its own, so what is given
+        // to them is told to a key that works there.
+        return read.authenticatedScope?.actorType === "apiKey"
+          ? this.toldOfUnpublishedWork(read)
+          : typeof read.user?.id === "string" && read.user.id !== "";
+      case "release-readers":
+        return this.mayReadReleases({
+          accessUser: read.user,
+          authenticatedScope: read.authenticatedScope,
+        });
+    }
+  }
+
+  /**
+   * Whether this read is told of unpublished work in its collection. A row and
+   * a filter ask this one question, so a filter never tells what a row leaves
+   * out.
+   */
+  private toldOfUnpublishedWork(read: {
+    collectionName: string;
     overrideAccess?: boolean;
     user?: UserContext;
     authenticatedScope?: AuthenticatedScope;
-  }): Promise<void> {
-    if (
-      !isPlainObject(params.where) ||
-      !Object.prototype.hasOwnProperty.call(params.where, IN_RELEASE_KEY)
-    ) {
-      return;
-    }
-    await this.refuseReleaseFilterUnlessReadable({
-      overrideAccess: params.overrideAccess,
-      accessUser: params.overrideAccess ? undefined : params.user,
-      authenticatedScope: params.authenticatedScope,
-    });
+  }): Promise<boolean> {
+    return toldOfUnpublishedWork(read.collectionName, read);
+  }
+
+  /** The workflow keys a caller's filter names, whatever each one's value. */
+  private workflowKeysSent(where: unknown): WorkflowKey[] {
+    return isPlainObject(where)
+      ? workflowKeys().filter(key =>
+          Object.prototype.hasOwnProperty.call(where, key)
+        )
+      : [];
   }
 
   /**
@@ -2728,18 +2859,9 @@ export class CollectionQueryService extends BaseService {
     user?: UserContext;
     authenticatedScope?: AuthenticatedScope;
   }): Promise<void> {
-    if (!isPlainObject(params.where)) return;
-    const where = params.where;
-    const used = [
-      PENDING_CHANGE_KEY,
-      IN_RELEASE_KEY,
-      STRANDED_STAGE_KEY,
-      ASSIGNED_TO_ME_KEY,
-      CHANGED_SINCE_APPROVED_KEY,
-      STAGE_KEY,
-      WAITING_FOR_ME_KEY,
-    ].find(key => Object.prototype.hasOwnProperty.call(where, key));
-    if (used === undefined) return;
+    const used = this.workflowKeysSent(params.where);
+    if (used.length === 0) return;
+    await this.refuseKeysNotTheirs(used, params);
     const denied = await this.denyCollectionRead({
       collectionName: params.collectionName,
       accessUser: params.overrideAccess ? undefined : params.user,
@@ -2747,9 +2869,9 @@ export class CollectionQueryService extends BaseService {
       authenticatedScope: params.authenticatedScope,
     });
     if (denied !== null) {
-      refuseFilterProblems([unknownFieldProblem(`where.${used}`, used)]);
+      refuseWorkflowKeys(used);
     }
-    await this.assertReleaseFilterReadable(params);
+    refuseFilterProblems(workflowValueProblems(params.where));
   }
 
   /**
@@ -2762,9 +2884,7 @@ export class CollectionQueryService extends BaseService {
     authenticatedScope?: AuthenticatedScope;
   }): Promise<void> {
     if (await this.mayReadReleases(caller)) return;
-    refuseFilterProblems([
-      unknownFieldProblem(`where.${IN_RELEASE_KEY}`, IN_RELEASE_KEY),
-    ]);
+    refuseWorkflowKeys([IN_RELEASE_KEY]);
   }
 
   /**
@@ -4280,13 +4400,14 @@ export class CollectionQueryService extends BaseService {
         await this.overlayLocalized(
           params.collectionName,
           "translation-overview-failed",
-          () =>
+          async () =>
             this.populateTranslationMeta(
               params.collectionName,
               entries,
               companion,
               statusFilter, // the per-locale published filter
-              revealed
+              revealed,
+              await this.toldOfUnpublishedWork(params)
             )
         );
       }
@@ -4491,6 +4612,7 @@ export class CollectionQueryService extends BaseService {
           collectionName: params.collectionName,
           overrideAccess: params.overrideAccess,
           accessUser,
+          authenticatedScope: params.authenticatedScope,
         });
       }
 
@@ -5553,9 +5675,11 @@ export class CollectionQueryService extends BaseService {
       }
       // A working draft is shown only where no read rule's filter is in force:
       // the filter is judged against the live row, and the draft's content,
-      // which it never saw, could lie outside it.
+      // which it never saw, could lie outside it. And only to trusted code or a
+      // user of the site.
       const includeWorkingDraft =
-        params.includeWorkingDraft === true && access.filter === undefined;
+        params.includeWorkingDraft === true &&
+        showsWaitingChanges(access, params);
 
       const schema = await this.fileManager.loadDynamicSchema(
         params.collectionName
@@ -5862,13 +5986,14 @@ export class CollectionQueryService extends BaseService {
         await this.overlayLocalized(
           params.collectionName,
           "translation-overview-failed",
-          () =>
+          async () =>
             this.populateTranslationMeta(
               params.collectionName,
               [entry],
               companion,
               statusFilter, // the per-locale published filter
-              new Set<unknown>(decisions.reveal)
+              new Set<unknown>(decisions.reveal),
+              await this.toldOfUnpublishedWork(params)
             )
         );
       }
@@ -6018,23 +6143,28 @@ export class CollectionQueryService extends BaseService {
       if (draftEligible) {
         if (params.overrideAccess === true) {
           draftView = true;
-        } else if (params.user !== undefined) {
-          const mayEdit = await this.mayEditEntry(
+        } else if (
+          params.user !== undefined &&
+          !namesNoLanguageOf(this.localization, params.locale) &&
+          // Translations whose table is not there yet: no save is taken, and
+          // a rule on a translated value has nothing to be matched on.
+          (!companion || companionReady)
+        ) {
+          // Asked as the save of a change in this language asks it, so a change
+          // is shown to whoever may save one here, and below to whoever may put
+          // it live.
+          const editable = await this.editableAsSaved(
             {
               collectionName: params.collectionName,
-              entryId: resolvedEntryId,
               user: params.user,
-              overrideAccess: params.overrideAccess,
               authenticatedScope: params.authenticatedScope,
+              locale: params.locale,
             },
+            [resolvedEntryId],
             schema,
-            localizedFilterContext(
-              companion,
-              localeChain,
-              schema,
-              statusFilter?.values
-            )
+            companion ?? null
           );
+          const mayEdit = editable.size > 0;
           // Asked as the status write that would put the change live asks it:
           // in that write's language, not every language this read involves.
           // The route attested a read, never a write, so the grant is checked
@@ -6042,7 +6172,12 @@ export class CollectionQueryService extends BaseService {
           publishOnly =
             !mayEdit &&
             !(await withRuleLanguage(
-              writeLanguagesFor(this.localization, params.locale),
+              writeLanguagesFor(
+                this.localization,
+                // As the save above is asked: the default language for a read
+                // of every one.
+                params.locale === EVERY_LOCALE ? undefined : params.locale
+              ),
               () =>
                 this.accessService.checkCollectionAccess({
                   collectionName: params.collectionName,

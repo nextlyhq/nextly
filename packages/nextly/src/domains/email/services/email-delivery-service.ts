@@ -45,6 +45,7 @@ import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
 import { getDialectTables } from "../../../database/index";
 import { NextlyError } from "../../../errors";
+import { withoutQueryValues } from "../../../errors/failure-text";
 import { env } from "../../../lib/env";
 import { maskingServiceLogger } from "../../../observability/mask-emails";
 import type { PrincipalRef } from "../../../plugins/principals/types";
@@ -234,7 +235,7 @@ function toDeliveryRecord(row: EmailDeliveryRow): EmailDeliveryRecord {
     recipientKind: row.recipientKind as EmailDeliveryRecipientKind,
     status: row.status as EmailDeliveryStatus,
     attemptCount: row.attemptCount,
-    error: row.error,
+    error: row.error === null ? null : withoutQueryValues(row.error),
     messageId: row.messageId,
     namedPerson: row.principalKind !== null,
     queuedId: row.queuedId,

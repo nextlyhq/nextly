@@ -67,6 +67,7 @@ import {
   type PreviewDeclaration,
 } from "../domains/collections/services/preview-url-resolver";
 import { resolvePreviewViewports } from "../domains/collections/services/preview-viewports";
+import { previewLanguage } from "../domains/i18n/configured-locales";
 import { resolvePreviewRoute } from "../domains/preview/route-config";
 import { singlePreviewFacts } from "../domains/preview/single-link-language";
 import { resolvePreviewSiteUrl } from "../domains/preview/site-url";
@@ -90,7 +91,10 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
-import { requireRouteAnyPermission } from "./route-auth";
+import {
+  requireRouteAnyPermission,
+  requireRouteAuthentication,
+} from "./route-auth";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -644,6 +648,30 @@ async function respondWithPreviewLink(
 }
 
 /**
+ * The language a new link is to, by the site's own code, or undefined where the
+ * request names none. One the site does not have is refused: its link could
+ * open nothing.
+ */
+async function linkLanguage(
+  req: Request,
+  requested: string | undefined
+): Promise<string | undefined> {
+  if (requested === undefined) return undefined;
+  // Only somebody signed in is told which languages the site has.
+  await requireRouteAuthentication(req);
+  // Started first, since the site's languages are read from its services.
+  await getCachedNextly();
+  const locale = previewLanguage(requested);
+  if (locale === null) {
+    throw NextlyError.invalidInput({
+      message: `"${requested}" is not one of this site's languages.`,
+      logContext: { reason: "preview-link-language-unknown", requested },
+    });
+  }
+  return locale;
+}
+
+/**
  * Mint a link scoped to one Single.
  *
  * Two gates, because the route's own is one axis short of what the token hands
@@ -674,12 +702,10 @@ async function mintForSingle(
     "mint"
   );
 
-  // An unscoped token covers EVERY translation, which on a localized Single is
-  // a grant over drafts nobody authorized — the admin resolves a locale before
-  // it offers the control, and this is the same rule for a caller that reaches
-  // the endpoint directly. Refused rather than widened: authorizing every
-  // translation to honour the request would hand out the grant this exists to
-  // withhold.
+  // A link to a localized Single names the translation it shows — the admin
+  // resolves a locale before it offers the control, and this is the same rule
+  // for a caller that reaches the endpoint directly. Refused rather than
+  // widened: the sharer was asked about one translation, not about each.
   const facts = await singlePreviewFacts(single);
 
   // A Single with no Draft / Published lifecycle has no pending state to
@@ -776,7 +802,8 @@ export const mintPreviewLink = withErrorHandler(async (req: Request) => {
   const body: unknown = await req.json().catch(() => undefined);
   const parsed = mintSchema.safeParse(body);
   if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
-  const { locale, ttlSeconds } = parsed.data;
+  const { ttlSeconds } = parsed.data;
+  const locale = await linkLanguage(req, parsed.data.locale);
 
   // A Single takes its own path from here. It shares the refusal and the link
   // assembly and nothing else: it is addressed by slug with no id, so there is

@@ -48,6 +48,7 @@ import { provisionUserFieldStorage } from "../../../domains/users/services/provi
 import { UserExtSchemaService } from "../../../domains/users/services/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../../domains/users/services/user-field-definition-service";
 import { type NextlyError, describeError } from "../../../errors";
+import { failureText } from "../../../errors/failure-text";
 import { configWatchAllowed } from "../../../runtime/hmr-listener";
 import type { UserConfig } from "../../../users/config/types";
 import { busyTableNotices } from "../../busy-table-options";
@@ -709,7 +710,7 @@ export async function runMigrate(
       // stays, and the next run settles it.
       await settleAfterMigrate(saveSettle, leftSaves).catch((error: unknown) =>
         logger.warn(
-          `The migrations applied, but settling the Builder save they finished failed (${error instanceof Error ? error.message : String(error)}). Its record stays, and the next \`nextly migrate\` settles it.`
+          `The migrations applied, but settling the Builder save they finished failed (${failureText(error)}). Its record stays, and the next \`nextly migrate\` settles it.`
         )
       );
 

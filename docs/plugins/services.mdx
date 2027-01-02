@@ -505,6 +505,8 @@ before it commits, and if it fails the transaction rolls back and
 `withTransaction` rejects with that failure (or with the work's own error, if
 the work threw). Await each write anyway, so the work sees its result.
 
+The object you pass to `createEntryInTransaction` becomes the stored row. Give each entry its own.
+
 ```ts
 await ctx.services.collections.warmLocalizedReadiness("orders");
 await ctx.services.collections.withTransaction(async tx => {

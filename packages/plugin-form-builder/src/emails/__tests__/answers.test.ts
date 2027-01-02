@@ -122,13 +122,18 @@ describe("submissionAnswers", () => {
       { type: "file", name: "photos", label: "Photos" },
     ] as unknown as AnyFormField[];
 
-    const answers = submissionAnswers(fields, {
+    const data = {
       cv: "9594cadb-e41e-43ae-baa3-fd2d121a7cdf",
       photos: ["a", "b"],
-    });
+    };
 
-    expect(answers).toEqual([
+    expect(submissionAnswers(fields, data, { cv: [data.cv] })).toEqual([
       { label: "CV", value: "1 file, attached" },
+      { label: "Photos", value: "2 files, uploaded" },
+    ]);
+    // One that does not go with the emails.
+    expect(submissionAnswers(fields, data, { cv: [] })).toEqual([
+      { label: "CV", value: "1 file, uploaded" },
       { label: "Photos", value: "2 files, uploaded" },
     ]);
   });

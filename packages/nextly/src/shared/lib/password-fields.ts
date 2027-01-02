@@ -478,8 +478,108 @@ const refuseUnknown: OnUnknown = slug => {
 };
 
 /**
- * Hash every provided password-field value in `data` in place, at every depth
- * (see {@link walkPasswordLevels}).
+ * Give each group, repeater row and inline field-group instance of `data` that
+ * holds a password, at any depth, an object of its own in `data`, so what a
+ * write then puts into it reaches neither the object its caller passed nor
+ * another place that holds the same one.
+ *
+ * Only those on the way to a password: every other value, and `data` itself,
+ * stays the very object it was. A new one holds all the old one held, its
+ * symbol keys and their order included. An instance of a class is not rebuilt,
+ * which would lose what the class keeps in it, and is written into as given.
+ */
+export function ownPasswordContainers(
+  data: Record<string, unknown>,
+  fields: readonly NamedField[],
+  reach: FieldGroupReach
+): void {
+  ownLevel(data, fields, reach, true);
+}
+
+/** {@link ownPasswordContainers} at one level, whose object is the write's own already. */
+function ownLevel(
+  level: Record<string, unknown>,
+  fields: readonly NamedField[],
+  reach: FieldGroupReach,
+  atEntry: boolean,
+  open: WeakSet<object> = new WeakSet()
+): void {
+  for (const field of fields) {
+    if (!field.name) {
+      // A layout container keeps its fields on this level. `open` holds the
+      // ones open on this path, so one that reaches itself terminates.
+      if (!field.fields || open.has(field)) continue;
+      open.add(field);
+      ownLevel(level, field.fields, reach, atEntry, open);
+      open.delete(field);
+      continue;
+    }
+    if (!Object.hasOwn(level, field.name)) continue;
+    const fieldsOf = heldFieldsOf(field, reach, atEntry);
+    if (fieldsOf === undefined) continue;
+    const held = level[field.name];
+    const own = ownValue(held, fieldsOf, reach);
+    if (own !== held) level[field.name] = own;
+  }
+}
+
+/** What one field holds, rebuilt where a password is on the way: the very value otherwise. */
+function ownValue(
+  held: unknown,
+  fieldsOf: (held: unknown) => readonly NamedField[] | undefined,
+  reach: FieldGroupReach
+): unknown {
+  if (!Array.isArray(held)) return ownHeld(held, fieldsOf(held), reach);
+  const own = held.map(one => ownHeld(one, fieldsOf(one), reach));
+  return held.every((one, at) => one === own[at]) ? held : own;
+}
+
+/** The fields of one row, group or inline instance `field` holds; undefined for a field that holds none. */
+function heldFieldsOf(
+  field: NamedField,
+  reach: FieldGroupReach,
+  atEntry: boolean
+): ((held: unknown) => readonly NamedField[] | undefined) | undefined {
+  const { fields, type } = field;
+  if (fields && (type === "group" || type === "repeater")) return () => fields;
+  const references = extractFieldGroupReferences(field);
+  if (references.single === undefined && references.many === undefined) {
+    return undefined;
+  }
+  // One placed directly on the entry is stored, and hashed, in its own table.
+  if (atEntry && reach.direct !== true) return undefined;
+  // Read as a save reads a live value, whose type its writer sets: a field of
+  // one field group holds that one whatever type the value claims. One of
+  // several with no type may be any of them.
+  const lookup = {
+    reach: { fieldsOf: (slug: string) => reach.fieldsOf(slug) },
+    untypedZoneRows: "union" as const,
+  };
+  return held =>
+    isPlainRecord(held) ? instanceFields(held, references, lookup) : undefined;
+}
+
+/** `held` as an object of its own where its fields reach a password, and otherwise as it is. */
+function ownHeld(
+  held: unknown,
+  fields: readonly NamedField[] | undefined,
+  reach: FieldGroupReach
+): unknown {
+  if (!isPlainObject(held) || fields === undefined) return held;
+  const isPassword = (field: NamedField) => field.type === "password";
+  if (!reachesFrom(fields, reach, isPassword, new Set(), false)) return held;
+  const own: Record<string, unknown> =
+    Object.getPrototypeOf(held) === null
+      ? Object.assign(Object.create(null) as Record<string, unknown>, held)
+      : { ...held };
+  ownLevel(own, fields, reach, false);
+  return own;
+}
+
+/**
+ * Hash every provided password-field value in `data`, at every depth (see
+ * {@link walkPasswordLevels}): in place on `data` itself, and inside its
+ * containers in objects of their own ({@link ownPasswordContainers}).
  *
  * Semantics per value:
  * - non-empty string → replaced with its bcrypt hash (always; pre-hashed
@@ -500,6 +600,7 @@ export async function hashPasswordFieldValues(
   reach: FieldGroupReach,
   keep?: ReadonlySet<string>
 ): Promise<void> {
+  ownPasswordContainers(data, fields, reach);
   const toHash = (value: unknown): value is string =>
     typeof value === "string" && value.trim() !== "" && !keep?.has(value);
   // Hashing is asynchronous and the walk is not: it writes a JSON-text
@@ -640,6 +741,8 @@ export function storedPasswordValues(
  * groups, pair with stored ones as the field-rule carry-forward pairs them
  * (`passwordCandidates`): by id where rows carry one, so a reordered row keeps its
  * own, and a new row, or one repeating an id, takes none.
+ *
+ * Put into containers of `data`'s own ({@link ownPasswordContainers}).
  */
 export function carryStoredPasswords(
   data: Record<string, unknown>,
@@ -648,7 +751,10 @@ export function carryStoredPasswords(
   reach: FieldGroupReach
 ): Set<string> {
   const kept = new Set<string>();
-  if (stored) carryLevel(data, stored, fields, reach, true, kept);
+  if (stored) {
+    ownPasswordContainers(data, fields, reach);
+    carryLevel(data, stored, fields, reach, true, kept);
+  }
   return kept;
 }
 

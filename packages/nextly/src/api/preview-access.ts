@@ -112,10 +112,10 @@ export async function assertEntryPreviewable(
      */
     routeAuthorized: boolean;
     /**
-     * The language the link is to, when it names one. The entry is read in it,
-     * at the mint and at every open, and the grant names it, so the grant
-     * answers for that translation and no other. A link naming no language
-     * is read as it always was.
+     * The language asked about: the one the link is to at the mint, when it
+     * names one, and the one being drawn at every open. The entry is read in
+     * it and the grant names it, so the grant answers for that translation and
+     * no other. With none, the entry is read in every language.
      */
     locale?: string | undefined;
   }
@@ -195,6 +195,9 @@ export async function assertEntryPreviewable(
         entryId,
         user,
         routeAuthorized: options.routeAuthorized,
+        // A filter on a translated field is matched in that language, as the
+        // save of it is.
+        ...(locale === undefined ? {} : { locale }),
       })
   );
 

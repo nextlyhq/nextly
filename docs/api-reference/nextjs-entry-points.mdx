@@ -255,6 +255,7 @@ What a Next.js app's routes and server code use: the API route, caching, metadat
 | --------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
 | `deferToRequest`            | Waits for the request; does nothing outside one or without Next.js                     | data code on the server                   |
 | `isDraftModeRequest`        | Whether this is a Next.js draft mode request                                           | pages that show drafts                    |
+| `draftLanguage`             | The language to read a granted draft in, or `null` where it was granted in another     | plugins and Nextly itself; rarely an app  |
 | `openNamedQueryFrame`       | Opens the frame a page builder named query runs in                                     | plugins and Nextly itself; rarely an app  |
 | `NamedQueryFrame`           | A named query's frame: `run` runs inside it, and `read` is its only way to read        | plugins and Nextly itself; rarely an app  |
 | `readPublicSiteSettings`    | Reads the site's public settings                                                       | a layout or page that shows site settings |

@@ -119,6 +119,11 @@ describe("reading a name given for a plugin", () => {
     ["seo", { kind: "short-name", name: "seo" }],
     ["Forms", { kind: "short-name", name: "forms" }],
     ["sitemap@2", { kind: "short-name", name: "sitemap", version: "2" }],
+    [
+      "seo@>=1 <2 || 3.x",
+      { kind: "short-name", name: "seo", version: ">=1 <2 || 3.x" },
+    ],
+    ["seo@latest", { kind: "short-name", name: "seo", version: "latest" }],
     // A near name without the community prefix is still a short name, so a
     // typo never reaches a stranger's package.
     ["form", { kind: "short-name", name: "form" }],
@@ -191,6 +196,11 @@ describe("reading a name given for a plugin", () => {
     // folder, git or web address. npm reads `seo!` as the registry package.
     "seo!",
     "@acme",
+    // What follows the `@` is a version, a range or a tag, and nothing beside one.
+    "seo@1|x",
+    "seo@1 && x",
+    "seo@^1 || x!",
+    "@acme/seo@next|x",
     // A dot-led word is no folder: a folder named alone is `.` or `..` only.
     ".seo",
     "...",

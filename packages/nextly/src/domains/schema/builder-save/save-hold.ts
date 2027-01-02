@@ -24,6 +24,7 @@ import type {
   StatementSession,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { failureText } from "../../../errors/failure-text";
 import { holdEntityOnSession } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import {
   type EntityRef,
@@ -81,7 +82,7 @@ export function saveHoldScope(logger: {
       taking = undefined;
       await ending?.release().catch((error: unknown) => {
         logger.warn(
-          `'${entityHoldKey(ending.entity)}': its hold for the save could not be let go (${error instanceof Error ? error.message : String(error)}); closing the connection it was taken on lets it go.`
+          `'${entityHoldKey(ending.entity)}': its hold for the save could not be let go (${failureText(error)}); closing the connection it was taken on lets it go.`
         );
       });
     },

@@ -463,7 +463,8 @@ export async function renameComponent(
       logContext: { reason: "rename-component-missing" },
     });
   }
-  // As the caller: core's update gate and the field's own rule judge it.
+  // As the caller: core's update gate and the field's own rule judge it. The field is always the
+  // component's title, which the caller has just read.
   await ctx.services.collections.rewriteField(
     {
       collection: store.collection,

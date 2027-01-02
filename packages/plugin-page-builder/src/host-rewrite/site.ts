@@ -1257,6 +1257,7 @@ async function rewriteOnce<TOpts>(
           ? {}
           : { locale: write.host.locale }),
         expectedVersion: write.rev,
+        // Worked out from the stored value, never handed over by the caller.
         set: {
           from: (current, copy) => {
             deciding(current);

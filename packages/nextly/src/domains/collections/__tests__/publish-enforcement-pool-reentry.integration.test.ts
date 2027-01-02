@@ -80,7 +80,15 @@ const FILTERED_DELETE_GROUP = "poolreentryseo";
 // synchronous out-of-band flag, never the database, so it takes no connection
 // inside the write transaction.
 const GATE_SLUG = "poolreentrygate";
+// An update by a person whose read a rule decides by a read of its own: inside
+// the caller's transaction the answer waits for no connection to ask it.
+const RULE_READS_SLUG = "poolreentryrule";
+// A dry run by such a person, limited to some entries: the rule, and the read
+// that is its answer, are asked inside the dry run's own transaction.
+const DRY_RUN_SLUG = "poolreentrydry";
 const SLUGS = [
+  DRY_RUN_SLUG,
+  RULE_READS_SLUG,
   RBAC_SLUG,
   BULK_CREATE_SLUG,
   BULK_UPDATE_SLUG,
@@ -797,6 +805,121 @@ describePg(
         expect(result.failed).toBe(0);
       } finally {
         unregisterBeforeOperationHook(BEFOREOP_SLUG, beforeOpHook);
+        await destroyWithin(handle);
+      }
+    }, 30_000);
+
+    it("completes an update by a person whose read rule reads, inside a caller-owned transaction", async () => {
+      const adapter = await connectSingleConnection();
+      let handle: TestNextly | undefined;
+      try {
+        handle = await createTestNextly({
+          adapter,
+          collections: [
+            defineCollection({
+              slug: RULE_READS_SLUG,
+              access: {
+                read: async () => {
+                  const { items } = await handle!.nextly.users.find({
+                    limit: 1,
+                  });
+                  return items.length > 0;
+                },
+              },
+              fields: [text({ name: "title" })],
+            }),
+          ],
+        });
+        const editor = await seatEditor(handle, RULE_READS_SLUG);
+        const made = (await handle.nextly.create({
+          collection: RULE_READS_SLUG,
+          data: { title: "before" },
+        } as never)) as unknown as { item: { id: string } };
+        const entries = handle
+          .getService<CollectionsHandler>("collectionsHandler")
+          .getEntryService() as CollectionEntryService;
+
+        const result = await withTimeout(
+          handle.adapter.transaction(tx =>
+            entries.updateEntryInTransaction(
+              tx,
+              {
+                collectionName: RULE_READS_SLUG,
+                entryId: made.item.id,
+                user: { id: editor },
+              },
+              { title: "after", _overwrite: true }
+            )
+          ),
+          15_000
+        );
+
+        // The save's own answer: the whole entry is there.
+        expect(result.data).toMatchObject({
+          id: made.item.id,
+          title: "after",
+        });
+      } finally {
+        await destroyWithin(handle);
+      }
+    }, 30_000);
+
+    it("completes a dry run by a person limited by a read rule that reads, answered with their read inside it", async () => {
+      const adapter = await connectSingleConnection();
+      let handle: TestNextly | undefined;
+      try {
+        handle = await createTestNextly({
+          adapter,
+          collections: [
+            defineCollection({
+              slug: DRY_RUN_SLUG,
+              access: {
+                read: async () => {
+                  const { items } = await handle!.nextly.users.find({
+                    limit: 1,
+                  });
+                  return items.length > 0 && { desk: { equals: "ours" } };
+                },
+              },
+              fields: [text({ name: "title" }), text({ name: "desk" })],
+            }),
+          ],
+        });
+        const editor = await seatEditor(handle, DRY_RUN_SLUG);
+        const made = (await handle.nextly.create({
+          collection: DRY_RUN_SLUG,
+          data: { title: "before", desk: "ours" },
+        } as never)) as unknown as { item: { id: string } };
+        const entries = handle
+          .getService<CollectionsHandler>("collectionsHandler")
+          .getEntryService() as CollectionEntryService;
+
+        const tried = await withTimeout(
+          entries.updateEntry(
+            {
+              collectionName: DRY_RUN_SLUG,
+              entryId: made.item.id,
+              user: { id: editor },
+              dryRun: true,
+            },
+            { title: "after", _overwrite: true }
+          ),
+          15_000
+        );
+
+        // The rule had its answer, and the read what the dry run wrote: without
+        // either, the id alone would be here.
+        expect(tried.data).toMatchObject({
+          id: made.item.id,
+          title: "after",
+          desk: "ours",
+        });
+        const kept = await handle.nextly.findByID({
+          collection: DRY_RUN_SLUG,
+          id: made.item.id,
+        } as never);
+        expect(kept).toMatchObject({ title: "before" });
+      } finally {
         await destroyWithin(handle);
       }
     }, 30_000);

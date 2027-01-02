@@ -36,15 +36,7 @@ import {
 } from "./reserved-filter-keys";
 
 // Declared with the other reserved keys, so the admin reads the same names.
-export {
-  ASSIGNED_TO_ME_KEY,
-  CHANGED_SINCE_APPROVED_KEY,
-  IN_RELEASE_KEY,
-  PENDING_CHANGE_KEY,
-  STAGE_KEY,
-  STRANDED_STAGE_KEY,
-  WAITING_FOR_ME_KEY,
-};
+export { IN_RELEASE_KEY, PENDING_CHANGE_KEY };
 
 /**
  * Which scheduled releases an entry must be in to be kept.
@@ -225,39 +217,90 @@ function readInRelease(value: unknown): InReleaseFilter | undefined {
   return scheduledBefore === undefined ? undefined : { scheduledBefore };
 }
 
-/** Each workflow key, how it is read, and how it is written when refused. */
+/** Who a read may be made as, beside trusted code, and still filter by a workflow key. */
+export type WorkflowKeyAsker =
+  /** Whoever is told of the collection's unpublished work (`toldOfUnpublishedWork`). */
+  | "works-there"
+  /**
+   * A person signed in to the site: the key keeps only what is given to them. An API key stands
+   * for roles, so it is one that is told of the collection's unpublished work.
+   */
+  | "signed-in"
+  /** Whoever may read releases. */
+  | "release-readers";
+
+/**
+ * Each workflow key: how it is read, how it is written when refused, who may
+ * ask it, and whether a filter carries it. A key says something of work not yet
+ * published, of what is given to the asker, or of releases, so each says who may
+ * ask: a key added without it does not compile.
+ */
 const WORKFLOW_KEYS = {
   [PENDING_CHANGE_KEY]: {
     read: readPendingChange,
     form: `true`,
+    asker: "works-there",
+    isIn: (filter: WorkflowFilter) => filter.pendingChange,
   },
   [IN_RELEASE_KEY]: {
     read: readInRelease,
     form: `true, or { "scheduledBefore": "<date and time with a zone, such as 2026-10-28T09:00:00Z>" }`,
+    asker: "release-readers",
+    isIn: (filter: WorkflowFilter) => filter.inRelease !== null,
   },
   [STRANDED_STAGE_KEY]: {
     read: readStrandedStage,
     form: `true`,
+    asker: "works-there",
+    isIn: (filter: WorkflowFilter) => filter.strandedStage === true,
   },
   [ASSIGNED_TO_ME_KEY]: {
     read: readAssignedToMe,
     form: `true`,
+    asker: "signed-in",
+    isIn: (filter: WorkflowFilter) => filter.assignedToMe === true,
   },
   [CHANGED_SINCE_APPROVED_KEY]: {
     read: readChangedSinceApproved,
     form: `true`,
+    asker: "works-there",
+    isIn: (filter: WorkflowFilter) => filter.changedSinceApproved === true,
   },
   [WAITING_FOR_ME_KEY]: {
     read: readWaitingForMe,
     form: `true`,
+    asker: "signed-in",
+    isIn: (filter: WorkflowFilter) => filter.waitingForMe === true,
   },
   [STAGE_KEY]: {
     read: readStage,
     form: `"<the name of a stage of the collection's workflow, such as review>"`,
+    asker: "works-there",
+    isIn: (filter: WorkflowFilter) => filter.stage !== undefined,
   },
-} as const;
+} as const satisfies Record<
+  string,
+  {
+    read: (value: unknown) => unknown;
+    form: string;
+    asker: WorkflowKeyAsker;
+    isIn: (filter: WorkflowFilter) => boolean;
+  }
+>;
 
-type WorkflowKey = keyof typeof WORKFLOW_KEYS;
+export type WorkflowKey = keyof typeof WORKFLOW_KEYS;
+
+/** Every workflow key this module reads. */
+export const workflowKeys = (): WorkflowKey[] =>
+  Object.keys(WORKFLOW_KEYS).filter(isWorkflowKey);
+
+/** The workflow keys `filter` carries. */
+export const workflowKeysIn = (filter: WorkflowFilter): WorkflowKey[] =>
+  workflowKeys().filter(key => WORKFLOW_KEYS[key].isIn(filter));
+
+/** Who may filter by `key`. */
+export const workflowKeyAsker = (key: WorkflowKey): WorkflowKeyAsker =>
+  WORKFLOW_KEYS[key].asker;
 
 /** Whether a filter key is one of the workflow keys. */
 export function isWorkflowKey(key: string): key is WorkflowKey {
@@ -279,6 +322,14 @@ export function workflowKeyProblem(
     message: `"${key}" needs ${WORKFLOW_KEYS[key].form}.`,
   };
 }
+
+/**
+ * The problems with the values of the workflow keys at the top level of a
+ * caller's filter. For a caller who may filter by them alone: a problem says
+ * what the key takes.
+ */
+export const workflowValueProblems = (where: unknown): FilterProblem[] =>
+  extractWorkflowFilter(where).problems;
 
 /** How a workflow key's refusal says what it does, when it is given below the top level. */
 export const WORKFLOW_KEY_PURPOSE: Readonly<Record<WorkflowKey, string>> = {

@@ -19,17 +19,21 @@ import {
   getConfiguredTestDialects,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
+import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
   bearer,
+  bootMcp,
   bootReview,
   callTool,
   dataOf,
   draft,
   keyGranting,
   ownerOf,
+  readOnlyKey,
   refusalOf,
+  reviewCollections,
   saveIn,
   textOf,
   trustedAssign,
@@ -205,13 +209,13 @@ describe.each(getConfiguredTestDialects())("the review tools (%s)", dialect => {
       expect(stepOf(en, "send")).toMatchObject({ mayTake: true });
     });
 
-    it("M4: marks the submit step a read-only key may not take", async () => {
+    it("M4: marks the submit step a reviewer's key may not take", async () => {
       await boot();
       const post = await draft(handle, "posts");
-      const reader = await key("reader", ["read-posts"]);
+      const reviewer = await key("reviewer", ["read-posts", "sign-off-posts"]);
 
       const review = dataOf(
-        await callTool<Review>(handlers, reader.headers, "get_review_state", {
+        await callTool<Review>(handlers, reviewer.headers, "get_review_state", {
           document: post,
         })
       );
@@ -220,6 +224,52 @@ describe.each(getConfiguredTestDialects())("the review tools (%s)", dialect => {
       expect(en).toMatchObject({ stage: "writing" });
       // The owner may send; the key may not, whoever minted it.
       expect(stepOf(en, "send")).toMatchObject({ mayTake: false });
+    });
+
+    it("tells a key that only reads what it is told of a document without a workflow", async () => {
+      const booted = await bootMcp({
+        dialect,
+        localization: { locales: ["en", "es"], defaultLocale: "en" },
+        collections: [
+          ...reviewCollections,
+          defineCollection({
+            slug: "notes",
+            status: true,
+            localized: true,
+            fields: [text({ name: "title", localized: true })],
+          }),
+        ],
+      });
+      current = handle = booted.handle;
+      handlers = booted.handlers;
+      const post = await draft(handle, "posts");
+      await trustedSend(handle, post, ["en"]);
+      const note = await draft(handle, "notes");
+      const told = async (
+        headers: Record<string, string>,
+        document: DocRef
+      ): Promise<Review> =>
+        dataOf(
+          await callTool<Review>(handlers, headers, "get_review_state", {
+            document,
+          })
+        );
+
+      const byType = bearer(await readOnlyKey(handle));
+      const byRole = (await key("reader", ["read-posts", "read-notes"]))
+        .headers;
+      for (const headers of [byType, byRole]) {
+        const review = await told(headers, post);
+        expect(review).toMatchObject({ workflow: null, parts: [] });
+        expect(review).toEqual(await told(headers, note));
+      }
+      // The control: a key that may read and take a review step is told, though
+      // it edits nothing.
+      const follower = await key("follower", ["read-posts", "sign-off-posts"]);
+      const followed = await told(follower.headers, post);
+      expect(followed.parts.find(part => part.part === "en")?.stage).toBe(
+        "legal"
+      );
     });
 
     it("M5: answers a key that may update but not read the document as not found", async () => {
@@ -462,13 +512,15 @@ describe.each(getConfiguredTestDialects())("the review tools (%s)", dialect => {
       const reader = await key("reader", ["read-posts"]);
       const before = await trustedPart(handle, post, "en");
 
+      // Where the part stands is told by trusted code, as this key is not told
+      // it, so the submit is refused for the step alone.
       const refusal = refusalOf(
-        await callTool(
-          handlers,
-          reader.headers,
-          "submit_for_review",
-          await submitSeenBy(reader.headers, post)
-        )
+        await callTool(handlers, reader.headers, "submit_for_review", {
+          document: post,
+          parts: ["en"],
+          seen: await trustedSeen(handle, post, ["en"]),
+          comment: "Ready for legal",
+        })
       );
 
       expect(refusal).toMatchObject({

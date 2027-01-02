@@ -18,6 +18,7 @@ import { getTableName, isTable } from "drizzle-orm";
 
 import { getDialectTablesForPush } from "../../../database/index";
 import { NextlyError } from "../../../errors";
+import { failureText } from "../../../errors/failure-text";
 import {
   findCoreSchemaDrift,
   findMissingCoreTables,
@@ -360,7 +361,7 @@ export async function reconcileCore(
       }
       // applyCore/bootstrap may have failed before the ledger exists, so we
       // can't reliably record a failed event — surface the error instead.
-      const message = err instanceof Error ? err.message : String(err);
+      const message = failureText(err);
       throw new NextlyError({
         code: "NEXTLY_MIGRATION_APPLY_FAILED",
         publicMessage: `Core schema apply failed: ${message}`,
@@ -1127,7 +1128,7 @@ async function recordRetiredDrop(
     await writeCoreApply(deps, 1, table);
   } catch (error) {
     deps.logger?.warn?.(
-      `Dropped retired ${table}, but could not record it in the schema ledger: ${error instanceof Error ? error.message : String(error)}`
+      `Dropped retired ${table}, but could not record it in the schema ledger: ${failureText(error)}`
     );
   }
 }

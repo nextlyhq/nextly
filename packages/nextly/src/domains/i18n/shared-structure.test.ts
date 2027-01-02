@@ -38,6 +38,7 @@ import {
   type SharedStructureShape,
   type StructuredField,
   UNPLACED,
+  writesWhereNoGroupIs,
 } from "./shared-structure";
 
 const SLIDES = {
@@ -290,6 +291,54 @@ describe("assembleSharedStructure", () => {
     expect(assembleSharedStructure(undefined, [en], slidesShape())).toBe(
       undefined
     );
+  });
+});
+
+describe("writesWhereNoGroupIs", () => {
+  const inner: SharedStructureShape = {
+    kind: "group",
+    texts: ["words"],
+    inner: {},
+  };
+  const box: SharedStructureShape = {
+    kind: "group",
+    texts: ["note"],
+    inner: { deep: inner },
+  };
+  const lines: SharedStructureShape = { ...box, kind: "repeater" };
+  const words = { deep: { words: "written" } };
+
+  it("tells text in a group nothing is held of, absent or null", () => {
+    expect(writesWhereNoGroupIs({}, words, box)).toBe(true);
+    expect(writesWhereNoGroupIs({ deep: null }, words, box)).toBe(true);
+    expect(writesWhereNoGroupIs({ deep: {} }, words, box)).toBe(false);
+    expect(writesWhereNoGroupIs('{"deep":null}', words, box)).toBe(true);
+  });
+
+  it("takes a blank text, or text beside the group, for none", () => {
+    expect(writesWhereNoGroupIs({}, { deep: { words: "" } }, box)).toBe(false);
+    expect(writesWhereNoGroupIs({}, { deep: { words: null } }, box)).toBe(
+      false
+    );
+    expect(writesWhereNoGroupIs({}, { note: "written" }, box)).toBe(false);
+    expect(writesWhereNoGroupIs({}, undefined, box)).toBe(false);
+  });
+
+  it("reads a list's rows by their ids, and groups further in", () => {
+    const rows = [{ id: "a", deep: {} }, { id: "b" }];
+    expect(writesWhereNoGroupIs(rows, { a: words }, lines)).toBe(false);
+    expect(writesWhereNoGroupIs(rows, { b: words }, lines)).toBe(true);
+    // A row that isn't there is a change of the list by itself.
+    expect(writesWhereNoGroupIs(rows, { c: words }, lines)).toBe(false);
+    const outer: SharedStructureShape = {
+      kind: "group",
+      texts: [],
+      inner: { box },
+    };
+    expect(writesWhereNoGroupIs({ box: {} }, { box: words }, outer)).toBe(true);
+    expect(
+      writesWhereNoGroupIs({ box: { deep: {} } }, { box: words }, outer)
+    ).toBe(false);
   });
 });
 

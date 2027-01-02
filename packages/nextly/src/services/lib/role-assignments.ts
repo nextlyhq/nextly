@@ -124,6 +124,8 @@ export function soonestExpiry(
 
 /** A user's roles now, and the moment that answer stops holding. */
 export interface ResolvedRoles {
+  /** The roles given to the user themselves, where the walk tells them apart. */
+  readonly direct?: ReadonlySet<string>;
   roleIds: Set<string>;
   /** Epoch milliseconds; `undefined` when no assignment involved expires. */
   validUntil: number | undefined;

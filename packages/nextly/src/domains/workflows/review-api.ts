@@ -211,6 +211,13 @@ function stepsFrom(workflow: Workflow, stage: string | null): StepOut[] {
     }));
 }
 
+/** The answer for a document no workflow holds. */
+export const NO_REVIEW: DocumentReview = Object.freeze({
+  workflow: null,
+  parts: [],
+  mayPublishWithoutReview: false,
+});
+
 /**
  * A document's review state, each part where it stands: its review state's stage, or for a part
  * with none, where its content puts it, with a stage the workflow no longer has named
@@ -227,7 +234,7 @@ export async function reviewStateOf(
 ): Promise<DocumentReview> {
   const registered = workflowAttachedTo(document.scopeKind, document.scopeSlug);
   if (!registered) {
-    return { workflow: null, parts: [], mayPublishWithoutReview: false };
+    return NO_REVIEW;
   }
   const { workflow } = registered;
   const table = await documentTableOn(document);

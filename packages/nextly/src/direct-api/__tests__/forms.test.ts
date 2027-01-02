@@ -380,6 +380,8 @@ describe("Direct API - Forms Operations", () => {
       expect(mocks.collectionsHandler.createEntry).toHaveBeenCalledWith(
         expect.objectContaining({
           collectionName: "form-submissions",
+          // Its answers are a visitor's, as the submission's hooks are told.
+          context: { "nextly.formsSubmit": true },
         }),
         expect.objectContaining({
           ipAddress: "127.0.0.1",

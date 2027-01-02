@@ -11,8 +11,9 @@
  * unset `NODE_ENV` included: a server started without it is as likely to be a
  * production host as a laptop, and the cost of guessing wrong is the leak.
  *
- * The same module takes credentials out of every log value, in every
- * environment, and holds the one walk both use. They live together because
+ * The same module takes credentials, and the values a failed statement was sent
+ * with (`errors/failure-text`), out of every log value, in every environment,
+ * and holds the one walk both use. They live together because
  * every log writer loads this module already: a credential redactor in a module
  * of its own was one more module in hundreds of test files' graphs, for code
  * that is never loaded apart from this.
@@ -20,6 +21,12 @@
  * @module observability/mask-emails
  */
 
+import {
+  messageWithoutQueryValues,
+  queryFieldForLog,
+  stackWithoutQueryValues,
+  withoutQueryValues,
+} from "../errors/failure-text";
 import type { Logger } from "../shared/types";
 
 import { redactCredentialTokens } from "./credential-shapes";
@@ -280,7 +287,8 @@ function copyRecord(
   // Recorded before the fields, so an object that contains itself ends.
   seen.set(value, copy);
   for (const [key, field] of readableEntries(value)) {
-    copyField(copy, key, field, rules, seen, true);
+    const kept = queryFieldForLog(value, key, field) ?? field;
+    copyField(copy, key, kept, rules, seen, true);
   }
   return copy;
 }
@@ -354,14 +362,19 @@ function copyErrorFields(
   seen: WeakMap<object, unknown>
 ): Error {
   const name = rules.text(error.name);
-  const copy = blankCopyOf(error, rules.text(error.message), name);
+  const copy = blankCopyOf(
+    error,
+    rules.text(messageWithoutQueryValues(error)),
+    name
+  );
   seen.set(error, copy);
   // Set as own data properties rather than assigned: an error class may
   // declare any of them as an accessor with no setter on its prototype, and
   // assigning through one throws.
   if (copy.name !== name) defineOwn(copy, "name", name, false);
-  if (error.stack !== undefined) {
-    defineOwn(copy, "stack", rules.text(error.stack), false);
+  const stack = stackWithoutQueryValues(error);
+  if (stack !== undefined) {
+    defineOwn(copy, "stack", rules.text(stack), false);
   }
   if (error.cause !== undefined) {
     defineOwn(copy, "cause", walk(error.cause, rules, seen), false);
@@ -372,7 +385,8 @@ function copyErrorFields(
     defineOwn(copy, "errors", walk(error.errors, rules, seen), false);
   }
   for (const [key, field] of readableEntries(error)) {
-    copyField(copy, key, field, rules, seen, true);
+    const kept = queryFieldForLog(error, key, field) ?? field;
+    copyField(copy, key, kept, rules, seen, true);
   }
   return copy;
 }
@@ -822,9 +836,10 @@ const COOKIE_HEADER_IN_TEXT = /\b((?:set-)?cookie):[^\r\n]*/gi;
  */
 export function redactCredentialsInText(text: string): string {
   return redactCredentialParameters(
-    // Shapes first: a PEM block is taken whole, before a header rule that
+    // A failed statement's values first, so nothing below reads them. Then
+    // the shapes: a PEM block is taken whole, before a header rule that
     // reads one line could leave its body behind.
-    redactCredentialTokens(text, REDACTED)
+    redactCredentialTokens(withoutQueryValues(text), REDACTED)
       .replace(
         CREDENTIAL_IN_TEXT,
         (_, scheme: string) => `${scheme} ${REDACTED}`

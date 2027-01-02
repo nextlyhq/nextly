@@ -311,6 +311,17 @@ export async function keyGranting(
   return { key, id: meta.id, roleId: role.item.id };
 }
 
+/** A key of the type that only reads, minted by the install's owner. Returns its secret. */
+export async function readOnlyKey(handle: TestNextly): Promise<string> {
+  const apiKeys = handle.getService("apiKeyService") as unknown as ApiKeys;
+  const { key } = await apiKeys.createApiKey(await ownerOf(handle), {
+    name: "an agent's read-only key",
+    tokenType: "read-only",
+    expiresIn: "never",
+  });
+  return key;
+}
+
 /**
  * Writing → Legal check → Cleared, with a move out of Legal check to On hold that needs a
  * comment, and approval and changes-requested steps that need `sign-off`. One submit step

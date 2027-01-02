@@ -1070,6 +1070,7 @@ export async function runMigrateCreate(
         dialect,
         logger,
         firstFieldGroupNaming: () => databaseFieldGroupNaming(dialect),
+        refuseSharedPermissionSlugs: true,
         // A departed plugin's entities, recorded before snapshots named their plugin, are told
         // from the app's own by the database's registry rows where one can be reached.
         entityProvenance: () => databaseEntityProvenance(dialect),

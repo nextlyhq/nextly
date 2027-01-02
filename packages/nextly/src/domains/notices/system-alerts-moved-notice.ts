@@ -31,6 +31,7 @@ import { z } from "zod";
 
 import { loadedDialect } from "../../database/dialect-tables";
 import { container } from "../../di/container";
+import { failureText } from "../../errors/failure-text";
 import { isSuperAdmin } from "../../services/lib/permissions";
 import type { Logger } from "../../shared/types";
 import { superAdmins } from "../auth/api-key-expiry-alerts";
@@ -186,7 +187,7 @@ export async function announceSystemAlertsMoved(deps: {
     return created;
   } catch (error) {
     deps.logger.warn(
-      `The super admins' notice that system alerts moved was not recorded: ${error instanceof Error ? error.message : String(error)}. The next start tries again.`
+      `The super admins' notice that system alerts moved was not recorded: ${failureText(error)}. The next start tries again.`
     );
     return 0;
   }

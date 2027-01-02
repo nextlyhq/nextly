@@ -237,6 +237,10 @@ export { deferToRequest } from "./runtime/routing/defer-to-request";
 // Whether the request is in Next's draft mode, the one check a public content
 // route asks before its draft gate. `@experimental` with the content routes.
 export { isDraftModeRequest } from "./runtime/routing/draft-mode";
+// The language a granted draft is read in, which a route reading a draft
+// gate's grant itself asks as nextly's own routes do. `@experimental` with
+// the content routes.
+export { draftLanguage } from "./runtime/routing/request-language";
 
 // The frame a page builder named query's `run` executes in: inside it, the
 // Direct API refuses every call, and only the reader handed to the query

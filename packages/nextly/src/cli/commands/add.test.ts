@@ -11,8 +11,16 @@
  * record is what the command asked of them. The real ones, in projects made
  * from the templates, are `plugins-add.integration.test.ts`'s.
  */
+import { shellWord } from "../../shared/lib/shell-word";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -170,6 +178,15 @@ vi.mock("node:child_process", async importOriginal => {
         });
         return refresh;
       }
+      throw new Error(`no process is started here: ${command}`);
+    },
+  };
+});
+
+vi.mock("../utils/start-package-manager", async () => {
+  const { EventEmitter } = await import("node:events");
+  return {
+    startPackageManager: (command: string, args: string[]) => {
       install.runs.push([command, ...args]);
       install.steps.push(`install ${args.at(-1)}`);
       const child = new EventEmitter();
@@ -802,7 +819,7 @@ export default defineConfig({ plugins });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes\` to apply it.`,
       });
       expect(install.runs).toEqual([]);
       expect(install.steps).toEqual([]);
@@ -825,10 +842,25 @@ export default defineConfig({ plugins });
       expect(outcome.plan.plugin.package).toBe("@acme/p");
       expect(outcome.error).toMatchObject({
         code: "PLUGIN_ADD_NEEDS_APPROVAL",
-        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${project} --config ./site.config.ts --option 'a=b c' --json --yes\` to apply it.`,
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --config ./site.config.ts --option ${shellWord("a=b c")} --json --yes\` to apply it.`,
       });
       expect(install.confirmed).toEqual([]);
       expect(install.runs).toEqual([]);
+    });
+
+    it("prints no value a shell could act on: a placeholder stands for it, to fill in by hand", async () => {
+      await installed(PLAIN);
+      const outcome = await run("@acme/p", {
+        yes: false,
+        json: true,
+        // A pasted line would end at the break, and the shell would run what follows.
+        option: ["key=one\nrm -rf site"],
+      });
+      expect(outcome.error).toMatchObject({
+        code: "PLUGIN_ADD_NEEDS_APPROVAL",
+        next: `Read the plan, then run \`nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --option key=<value> --json --yes\` to apply it. Put your own value in place of <value>: it holds a character a shell could act on, so it is not printed.`,
+      });
+      expect(outcome.plan.applyCommand).not.toContain("rm -rf");
     });
 
     it("is asked once at a terminal, with No the default for a Community package; No changes nothing", async () => {
@@ -903,10 +935,10 @@ export default defineConfig({ plugins });
     it("names the package at the exact version the plan shows", async () => {
       const { plan } = await run("@acme/p", { plan: true });
       expect(plan.applyCommand).toBe(
-        `nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes`
+        `nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes`
       );
       expect(printed.join("")).toContain(
-        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${project} --yes applies exactly this plan.`
+        `Agents: nextly plugins add @acme/p@1.0.0 --cwd ${shellWord(project)} --yes applies exactly this plan.`
       );
     });
 
@@ -956,6 +988,97 @@ export default defineConfig({ plugins });
       expect(install.runs).toEqual([]);
       expect(await config()).toBe(CONFIG);
     });
+
+    /** A folder holding the plugin's package. */
+    const pluginAt = async (folder: string) => {
+      await mkdir(folder, { recursive: true });
+      await writeFile(
+        join(folder, "package.json"),
+        JSON.stringify(PLAIN.manifest)
+      );
+    };
+    /** What the install was handed for `given`, run in `cwd`. */
+    const handedOver = async (given: string, cwd = project) => {
+      await run(given, { cwd }).catch(() => undefined);
+      return install.runs[0]?.at(-1);
+    };
+
+    it.each([
+      ["plugins/local", "./plugins/local"],
+      ["./plugins/local", "./plugins/local"],
+      ["file:plugins/local", "file:./plugins/local"],
+      ["plugins/../plugins/a & b", "./plugins/a & b"],
+      ["-D.tgz", "./-D.tgz"],
+      ["./..local", "./..local"],
+    ])(
+      "install the folder %s by its path in the project",
+      async (given, spec) => {
+        await pluginAt(join(project, given.replace("file:", "")));
+        expect(await handedOver(given)).toBe(spec);
+      }
+    );
+
+    it("install the folder above the project by a path too", async () => {
+      const site = join(project, "demo");
+      await mkdir(site);
+      await writeFile(join(site, "nextly.config.ts"), CONFIG);
+      await writeFile(join(site, "package.json"), '{ "name": "demo" }');
+      await pluginAt(project);
+      expect(await handedOver("..", site)).toBe("../");
+    });
+
+    it("install a folder by its whole path where its path from the project won't do", async () => {
+      // A project reached through a link: `../` is beside the folder, not beside the link.
+      const site = join(project, "apps", "site");
+      await mkdir(site, { recursive: true });
+      await writeFile(join(site, "nextly.config.ts"), CONFIG);
+      await writeFile(join(site, "package.json"), '{ "name": "site" }');
+      await symlink(site, join(project, "linked"), "dir");
+      await pluginAt(join(project, "beside"));
+      expect(await handedOver("../beside", join(project, "linked"))).toBe(
+        join(project, "beside")
+      );
+    });
+
+    it.each([
+      "./~/local",
+      "./a#b",
+      "./a%20b",
+      "./a /local",
+      // No folder on Windows can hold this one.
+      ...(process.platform === "win32" ? [] : ["./a?b"]),
+    ])(
+      "refuse the folder %s, whose path package managers take another way, before anything is installed",
+      async given => {
+        await pluginAt(join(project, given));
+        await expect(run(given)).rejects.toMatchObject({
+          code: "PLUGIN_NAME_UNREADABLE",
+        });
+        expect(install.runs).toEqual([]);
+        expect(await config()).toBe(CONFIG);
+      }
+    );
+
+    it.each([
+      ["# yarn lockfile v1\n", (dir: string) => dir],
+      ["__metadata:\n  version: 8\n", () => "./plugins/local"],
+    ])(
+      "install a workspace member's folder where Yarn reads it (%j)",
+      async (lockfile, spec) => {
+        await rm(join(project, "pnpm-lock.yaml"));
+        await writeFile(join(project, "yarn.lock"), lockfile);
+        await writeFile(
+          join(project, "package.json"),
+          '{ "private": true, "workspaces": ["apps/*"] }'
+        );
+        const site = join(project, "apps", "site");
+        const plugin = join(site, "plugins", "local");
+        await pluginAt(plugin);
+        await writeFile(join(site, "nextly.config.ts"), CONFIG);
+        await writeFile(join(site, "package.json"), '{ "name": "site" }');
+        expect(await handedOver("./plugins/local", site)).toBe(spec(plugin));
+      }
+    );
 
     it("refuse a folder whose package has a prepare script, which a folder install runs", async () => {
       const folder = join(project, "local-plugin");

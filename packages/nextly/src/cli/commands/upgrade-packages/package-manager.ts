@@ -11,7 +11,6 @@
  * @module cli/commands/upgrade-packages/package-manager
  */
 
-import { spawn } from "node:child_process";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
@@ -22,6 +21,7 @@ import {
   type PackageManager,
   type YarnKind,
 } from "../../../shared/lib/project-package-manager";
+import { startPackageManager } from "../../utils/start-package-manager";
 import { exitStopped, stopWithCommand } from "../../utils/stop-with-command";
 
 // The detection reads files only and lives in shared/lib, where a running
@@ -165,12 +165,10 @@ export function runManager(
     // In a process group of its own where there are such, so that stopping
     // it stops the scripts and downloads it started with it.
     const group = process.platform !== "win32";
-    // Through a shell on Windows, where each manager is a `.cmd` shim.
     // It is given no input: a manager or a script waiting for some reads
     // the end of it at once, rather than waiting on a run nobody can answer.
-    const child = spawn(manager, args, {
+    const child = startPackageManager(manager, args, {
       cwd,
-      shell: process.platform === "win32",
       stdio: ["ignore", "pipe", "pipe"],
       detached: group,
     });

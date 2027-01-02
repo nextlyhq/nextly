@@ -24,6 +24,7 @@ import type {
 } from "@nextlyhq/adapter-drizzle/types";
 
 import { isMissingNamedColumnError } from "../../database/missing-column";
+import { failureText } from "../../errors/failure-text";
 import {
   ExternalUrlError,
   SafeFetchError,
@@ -1227,7 +1228,7 @@ export async function deliverDueDeliveries(
     try {
       bucket = await attemptDelivery(deps, row, attemptCount, claimedAt, rule);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      const message = failureText(err);
       deps.logger?.warn(
         `webhook delivery ${row.id} threw unexpectedly; recording as a transient failure`,
         err

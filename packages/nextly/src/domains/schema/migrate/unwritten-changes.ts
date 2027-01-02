@@ -508,6 +508,7 @@ export type UnwrittenChangesArgs = Pick<
   | "logger"
   | "firstFieldGroupNaming"
   | "entityProvenance"
+  | "refuseSharedPermissionSlugs"
 > & {
   /**
    * What the database records, asked only where the newest snapshot predates
@@ -555,6 +556,9 @@ export async function unwrittenChangesOf(
     ...(args.entityProvenance === undefined
       ? {}
       : { entityProvenance: args.entityProvenance }),
+    ...(args.refuseSharedPermissionSlugs === undefined
+      ? {}
+      : { refuseSharedPermissionSlugs: args.refuseSharedPermissionSlugs }),
   });
   const entities: DeclaredEntities = {
     collections: inputs.collections,

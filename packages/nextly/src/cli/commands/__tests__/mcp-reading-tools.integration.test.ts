@@ -312,6 +312,20 @@ const COLLECTIONS = [
     fields: [text({ name: "title" })],
   }),
   defineCollection({
+    slug: "ruled",
+    dbName: "mrt_ruled",
+    fields: [
+      text({ name: "title" }),
+      text({
+        name: "notForViewers",
+        access: {
+          read: ({ req }) =>
+            (req.user as { role?: unknown } | undefined)?.role !== "viewer",
+        },
+      }),
+    ],
+  }),
+  defineCollection({
     slug: "closed",
     dbName: "mrt_closed",
     closedToSuperAdmin: true,
@@ -402,6 +416,7 @@ async function fill(t: TestNextly): Promise<Record<string, string>> {
       ["read", "thinned"],
       ["read", "slow"],
       ["read", "news"],
+      ["read", "ruled"],
       ["read", "site-settings"],
       ["read", "reviewed"],
       ["sign-off", "reviewed"],
@@ -1397,6 +1412,31 @@ describe.each(getConfiguredTestDialects())(
         expect(bearers[0]).not.toBe(`Bearer ${signInToken}`);
       }
     );
+
+    it("leave out a field whose rule shuts the person's role out, as the site's REST API does", async () => {
+      await setLevel("read-only");
+      const { item } = await t.nextly.create({
+        collection: "ruled",
+        data: { title: "Open to all", notForViewers: "kept back" },
+        overrideAccess: true,
+      } as never);
+      const id = String((item as { id: unknown }).id);
+      const run = await mcp(["--site", "live"], async tool => {
+        const asked = { collection: "ruled" };
+        for (const [name, input] of [
+          ["get_entry", { ...asked, id }],
+          ["find_entries", asked],
+          ["describe_collection", asked],
+        ] as const) {
+          const answer = JSON.stringify(await call(tool, name, input));
+          expect(answer, name).toContain(
+            name === "describe_collection" ? "title" : "Open to all"
+          );
+          expect(answer, name).not.toMatch(/notForViewers|kept back/);
+        }
+      });
+      expect(run.code, run.stderr).toBe(0);
+    });
 
     it("list the media library at the site's door for an agent's key that may read media, and for no other", async () => {
       const keys = t.getService("apiKeyService") as unknown as {

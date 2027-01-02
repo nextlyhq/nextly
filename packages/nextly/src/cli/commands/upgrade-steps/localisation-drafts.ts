@@ -353,6 +353,8 @@ function leavesItsLanguage(
   key: string,
   held: unknown
 ): boolean {
+  // A repeater or group still translated as a whole is the language's own, its whole value too.
+  if (keys.language.has(key)) return false;
   const shape = keys.structured.get(key);
   if (shape || containers.has(key)) {
     return (

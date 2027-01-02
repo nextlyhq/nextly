@@ -160,6 +160,8 @@ async function boot(
      * publish permission. Yes unless asked.
      */
     publishes?: boolean;
+    /** Whether a read rule limits everybody to the articles of their own desk. */
+    ownDesk?: boolean;
   }
 ): Promise<{ t: TestNextly; key: string }> {
   const t = await createTestNextly({
@@ -231,9 +233,13 @@ async function boot(
             status: true,
             localized: true,
             versions: { drafts: true },
+            ...(options.ownDesk === true
+              ? { access: { read: () => ({ desk: { equals: "ours" } }) } }
+              : {}),
             fields: [
               text({ name: "title", localized: true }),
               text({ name: "slug" }),
+              text({ name: "desk", localized: false }),
               meta(true),
             ],
             publicAddress: "/articles/{slug}",
@@ -856,6 +862,48 @@ describe.each(getConfiguredTestDialects())(
         (await version(t, "articles", pricing, { locale: "en", draft: true }))
           .title
       ).toBe("Pricing (new)");
+    });
+
+    it("imports into the published page alone for someone a read rule shows no waiting draft", async () => {
+      const { t, key } = await boot(dialect, {
+        languages: true,
+        ownDesk: true,
+      });
+      const pricing = await create(
+        t,
+        "articles",
+        {
+          title: "Pricing",
+          slug: "pricing",
+          desk: "ours",
+          status: "published",
+          meta: { seoTitle: "Plans" },
+        },
+        "en"
+      );
+      await save(t, "articles", pricing, { title: "Pricing (new)" }, "en");
+
+      const run = await dryRun(key);
+      expect(rowOf(run, "Pricing", "published", "en")).toMatchObject({
+        outcome: "set",
+        set: ["title"],
+      });
+      expect(rowOf(run, "Pricing (new)", "draft", "en")).toBeUndefined();
+      const applied = await apply(key, run.plan);
+      expect(applied.status, await applied.clone().text()).toBe(200);
+      expect(
+        typedTitle(await version(t, "articles", pricing, { locale: "en" }))
+      ).toBe("Plans");
+      // The draft waits as it was.
+      const draft = await version(t, "articles", pricing, {
+        locale: "en",
+        draft: true,
+      });
+      expect(draft).toMatchObject({
+        title: "Pricing (new)",
+        _isWorkingDraft: true,
+      });
+      expect(typedTitle(draft)).toBe("");
     });
 
     it("leaves a page in another language with a waiting draft as it is, and never publishes the draft", async () => {

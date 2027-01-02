@@ -7,11 +7,22 @@
 import { homedir } from "node:os";
 
 import { immediateMessage } from "../../errors/describe-error";
+import {
+  messageWithoutQueryValues,
+  withoutQueryValues,
+} from "../../errors/failure-text";
 import { NextlyError } from "../../errors/nextly-error";
 import { redactCredentialsInText } from "../../observability/mask-emails";
 
 /** How far a cause chain is followed: the database path alone nests four deep. */
 const MAX_DEPTH = 5;
+
+/** A thrown value's own message as a terminal may show it: a failed statement's without its values. */
+function ownWords(error: unknown): string {
+  return error instanceof Error
+    ? messageWithoutQueryValues(error)
+    : withoutQueryValues(immediateMessage(error));
+}
 
 /**
  * The deepest message in `cause`'s chain, or undefined when it has none.
@@ -23,7 +34,7 @@ export function deepestMessage(cause: unknown): string | undefined {
   let found: string | undefined;
   let current: unknown = cause;
   for (let depth = 0; depth < MAX_DEPTH && current != null; depth += 1) {
-    const message = immediateMessage(current).trim();
+    const message = ownWords(current).trim();
     if (message.length > 0) found = message;
     current = current instanceof Error ? current.cause : undefined;
   }
@@ -132,7 +143,7 @@ function operatorHeadline(error: unknown): string {
   ) {
     return error.logMessage;
   }
-  return immediateMessage(error);
+  return ownWords(error);
 }
 
 /**

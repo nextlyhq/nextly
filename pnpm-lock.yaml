@@ -1321,6 +1321,9 @@ importers:
       commander:
         specifier: ^14.0.2
         version: 14.0.2
+      cross-spawn:
+        specifier: ^7.1.2
+        version: 7.1.2
       dequal:
         specifier: ^2.0.3
         version: 2.0.3

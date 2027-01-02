@@ -420,6 +420,14 @@ export function pluginRegistry(
   };
 }
 
+/** Whether `version` is one, and nothing beside it: semver reads past a space around it. */
+export const isVersion = (version: string): boolean =>
+  !/\s/.test(version) && valid(version) !== null;
+
+/** The versions `found` lists that are versions. */
+const publishedVersions = (found: RegistryPackage): string[] =>
+  Object.keys(found.versions).filter(isVersion);
+
 /** An alias, which installs another package under a dependency's name: `npm:@acme/helper@^1`. */
 const ALIAS = /^npm:((?:@[^/@]+\/)?[^/@]+)(?:@.*)?$/i;
 
@@ -441,9 +449,7 @@ export function sourceAsked(name: string, spec: string): string | undefined {
 
 /** The published versions of `found`, newest first. */
 export function versionsNewestFirst(found: RegistryPackage): string[] {
-  return Object.keys(found.versions)
-    .filter(version => valid(version) !== null)
-    .sort(rcompare);
+  return publishedVersions(found).sort(rcompare);
 }
 
 /**
@@ -457,8 +463,13 @@ export function versionToInstall(
   wanted: string | undefined,
   pinned: string | undefined
 ): string | undefined {
+  // A tag or a site can name anything: only a version the registry holds is one.
   const published = (version: string | undefined) =>
-    version !== undefined && version in found.versions ? version : undefined;
+    version !== undefined &&
+    isVersion(version) &&
+    Object.hasOwn(found.versions, version)
+      ? version
+      : undefined;
   if (wanted !== undefined) {
     const tagged = found.tags[wanted];
     if (tagged !== undefined) return published(tagged);
@@ -466,7 +477,7 @@ export function versionToInstall(
     if (validRange(wanted) === null) return undefined;
     // semver's own range rule, as npm resolves one: a prerelease matches only
     // a range that names a prerelease of the same version.
-    return maxSatisfying(Object.keys(found.versions), wanted) ?? undefined;
+    return maxSatisfying(publishedVersions(found), wanted) ?? undefined;
   }
   if (pinned !== undefined) return published(pinned);
   return published(found.tags.latest) ?? versionsNewestFirst(found)[0];
@@ -481,7 +492,7 @@ export function newestInRange(
   range: string
 ): string | undefined {
   // As for a range asked for: no prerelease unless the range names one.
-  return maxSatisfying(Object.keys(found.versions), range) ?? undefined;
+  return maxSatisfying(publishedVersions(found), range) ?? undefined;
 }
 
 /** Who published `version` of `found`, as the registry records it. */

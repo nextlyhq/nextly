@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Command as CommanderCommand, type Command } from "commander";
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createContext } from "../../context";
@@ -76,6 +77,26 @@ describe("repair-columns output and exit code", () => {
         message: expect.any(String),
       }),
     ]);
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("with --json, names the statement that failed without the values it was sent with", async () => {
+    process.env.DATABASE_URL = "file:never-opened.db";
+    process.env.DB_DIALECT = "sqlite";
+    await repairColumnsAction(options => ({
+      ...createContext(options),
+      // The first thing the run asks of its context after the settings.
+      get cwd(): string {
+        throw new DrizzleQueryError(
+          "select body from notes where id = ?",
+          ["words of a note"],
+          new Error("disk I/O error")
+        );
+      },
+    }))({ json: true }, command({}));
+    expect(stdout).toHaveLength(1);
+    expect(stdout[0]).toContain("Failed query: select body from notes");
+    expect(stdout[0]).not.toContain("words of a note");
     expect(process.exitCode).toBe(1);
   });
 

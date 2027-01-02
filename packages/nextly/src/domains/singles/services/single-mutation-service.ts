@@ -27,6 +27,7 @@ import type {
 
 import {
   askEachLanguage,
+  readLanguagesFor,
   withRuleLanguage,
   writeLanguagesFor,
 } from "../../../auth/access/rule-language";
@@ -60,6 +61,7 @@ import {
   writtenByUpdate,
 } from "../../../hooks/in-transaction-call";
 import { resolveRequestFacts } from "../../../hooks/request-facts";
+import { recordOwnNotice } from "../../../hooks/side-effect-warnings";
 import { keysToSnakeCase, toSnakeCase } from "../../../lib/case-conversion";
 import {
   isStatusOnlyWrite,
@@ -347,6 +349,12 @@ import {
   columnsDeclaredBy,
   usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
+import {
+  answerAsRead,
+  madeInCallersTransaction,
+  throwIfNotAnswered,
+  waitingChangesNotShown,
+} from "../../versions/answer-as-read";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -1332,6 +1340,80 @@ export class SingleMutationService extends BaseService {
       )
     );
     return shown;
+  }
+
+  /**
+   * What a save answers in place of the Single it stored, where its caller's own read shows another
+   * document or none (`answerAsRead`); undefined where it shows that one, for trusted server code,
+   * and inside a transaction the caller opened. The route that let a request in judged its update, so
+   * nothing it attests is told to the read.
+   */
+  private answerAsReadOf(
+    slug: string,
+    keepsStatus: boolean,
+    id: unknown,
+    options: UpdateSingleOptions
+  ): Promise<Record<string, unknown> | undefined> {
+    if (options.overrideAccess && !options.routeAuthorized) {
+      return Promise.resolve(undefined);
+    }
+    const caller = {
+      user: options.user,
+      overrideAccess: false,
+      routeAuthorized: false,
+      authenticatedScope: options.authenticatedScope,
+    };
+    const inReadLanguages = <T>(ask: () => Promise<T>): Promise<T> =>
+      withRuleLanguage(
+        readLanguagesFor(this.localization, options.locale, false),
+        ask
+      );
+    return answerAsRead({
+      id,
+      inCallersTransaction: madeInCallersTransaction(this.adapter),
+      reach: async () => {
+        const denied = await inReadLanguages(() =>
+          checkSingleAccess({
+            slug,
+            operation: "read",
+            ...caller,
+            rbacAccessControlService: this.rbacAccessControlService,
+            visitor: this.fieldRuleVisitor,
+            logger: this.logger,
+          })
+        );
+        if (denied) {
+          throwIfNotAnswered(denied);
+          return "none";
+        }
+        // Anyone but staff is shown what is published alone, where that is kept.
+        return options.user === undefined && keepsStatus ? "some" : "every";
+      },
+      read: async () => {
+        const read = await inReadLanguages(() =>
+          this.queryService.get(slug, {
+            ...caller,
+            depth: 0,
+            locale: options.locale,
+            // The language written alone, as an update answers.
+            fallbackLocale: false,
+            createIfMissing: false,
+            context: options.context,
+            request: options.request,
+          })
+        );
+        if (!read.success) throwIfNotAnswered(read);
+        // A read a hook sent to another document answers nothing of this one.
+        return read.success && read.data && read.data.id === id
+          ? { ...read.data }
+          : undefined;
+      },
+      failed: error =>
+        this.logger.warn("The saved Single could not be read as its caller", {
+          slug,
+          error,
+        }),
+    });
   }
 
   /**
@@ -9254,6 +9336,34 @@ export class SingleMutationService extends BaseService {
         if (transformed.data !== undefined) {
           updatedDoc = transformed.data;
         }
+      }
+
+      // Where the caller's own read of the Single shows another document than
+      // the one stored, or none, that is the answer: already judged as a read is.
+      // Asked before the stored one is made into an answer.
+      const asRead = await this.answerAsReadOf(
+        slug,
+        (singleMeta as { status?: boolean }).status === true,
+        // As stored: a hook may have changed the one in the answer.
+        lockedDocumentId ?? updatedDoc.id,
+        options
+      );
+      if (asRead) {
+        if (singleMeta.versions?.drafts?.enabled === true) {
+          await this.afterCommit(() =>
+            recordOwnNotice(waitingChangesNotShown(`single:${slug}`, "single"))
+          );
+        }
+        this.logger.info("Single document updated", { slug, id: asRead.id });
+        setDocumentVersion(asRead, writtenVersion);
+        return {
+          success: true,
+          statusCode: 200,
+          data: asRead as SingleDocument,
+          eventRecorded,
+          revalidationIntent,
+          committed: committedWrite,
+        };
       }
 
       // A held save left the live row as it was, which its hooks were told of:

@@ -35,6 +35,8 @@
  * @module domains/data/runs/run-steps
  */
 
+import { failureText } from "../../../errors/failure-text";
+
 import { LONGEST_STEP_MS } from "./run-hold";
 import type { RunHeldEffects } from "./run-held-effects";
 import type { AnyRunKind, RunKindRegistry } from "./run-kinds";
@@ -345,7 +347,7 @@ async function takeStep(
     // A step that throws fails the run, keeping what earlier steps did; it
     // can be resumed from its position. If the run moved meanwhile, the
     // fenced write refuses and whoever moved it decides.
-    const message = error instanceof Error ? error.message : String(error);
+    const message = failureText(error);
     const failed = await deps.store.markFailed(
       run.id,
       run.step,

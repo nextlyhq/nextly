@@ -36,6 +36,7 @@ import {
   withRuleLanguage,
   writeLanguagesFor,
 } from "../../../auth/access/rule-language";
+import { toldOfUnpublishedWork } from "../../../auth/access/told-of-unpublished-work";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { currentPrincipal } from "../../../auth/principal-scope";
 import { SYSTEM_ACTOR } from "../../../auth/request-actor";
@@ -154,6 +155,7 @@ import {
   structuresBeside,
 } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
+import { EVERY_LOCALE } from "../../i18n/locale-selector";
 import {
   type LocalizationSource,
   localizationNow,
@@ -175,7 +177,10 @@ import {
   valuesBesideRow,
   withholdLanguages,
 } from "../../i18n/read-in-language";
-import { resolveLocaleChain } from "../../i18n/resolve-locale";
+import {
+  namesNoLanguageOf,
+  resolveLocaleChain,
+} from "../../i18n/resolve-locale";
 import {
   buildCompanionSchema,
   companionWriteVia,
@@ -192,6 +197,7 @@ import {
   containerShapesOf,
   withComponentShapes,
 } from "../../i18n/runtime/component-shapes";
+import { awaitsTranslations } from "../../i18n/runtime/translations-awaited";
 import {
   type SharedStructureShape,
   splitStoredValue,
@@ -835,7 +841,6 @@ export class SingleQueryService extends BaseService {
    * eligibility and trust, and returns nothing the caller has to interpret.
    */
   private async resolveWorkingDraftView(params: {
-    slug: string;
     singleMeta: DynamicSingleRecord;
     options: GetSingleOptions;
   }): Promise<{
@@ -844,7 +849,7 @@ export class SingleQueryService extends BaseService {
     /** Shown on publish alone, so only where the caller could put it live. */
     publishOnly: boolean;
   } | null> {
-    const { slug, singleMeta, options } = params;
+    const { singleMeta, options } = params;
 
     const overlayInput = {
       ...draftDocumentFacts(singleMeta),
@@ -869,7 +874,7 @@ export class SingleQueryService extends BaseService {
       return null;
     }
 
-    const viewer = await this.draftViewer(slug, options);
+    const viewer = await this.draftViewer(singleMeta, options);
     if (viewer === null) return null;
 
     const componentSchemas = await resolveComponentSchemas(singleMeta.fields);
@@ -898,33 +903,50 @@ export class SingleQueryService extends BaseService {
    * unpublished work to any authenticated reader.
    */
   private async draftViewer(
-    slug: string,
+    singleMeta: DynamicSingleRecord,
     options: GetSingleOptions
   ): Promise<"editor" | "publisher" | null> {
     if (options.overrideAccess === true) return "editor";
     if (options.user === undefined) return null;
+    if (namesNoLanguageOf(this.localization, options.locale)) return null;
+    // Its translations have no table yet: no save is taken meanwhile.
+    if (await awaitsTranslations(this.adapter, this.localization, singleMeta)) {
+      return null;
+    }
 
-    const { user } = options;
-    const denied = (operation: "update" | "publish") =>
-      checkSingleAccess({
-        slug,
-        operation,
-        user,
-        overrideAccess: false,
-        routeAuthorized: false,
-        rbacAccessControlService: this.rbacAccessControlService,
-        authenticatedScope: options.authenticatedScope,
-        visitor: this.fieldRuleVisitor,
-        logger: this.logger,
-      });
-    if (!(await denied("update"))) return "editor";
-    // Asked as the status write that would put the change live asks it: in
-    // that write's language, not every language this read involves.
-    const publishDenied = await withRuleLanguage(
-      writeLanguagesFor(this.localization, options.locale),
-      () => denied("publish")
-    );
-    return publishDenied ? null : "publisher";
+    // Asked as the write itself asks it: in the one language a save or a publish
+    // writes, not every language this read involves, so a change is shown to
+    // exactly those who may save one or put it live.
+    const asWritten = (operation: "update" | "publish") =>
+      withRuleLanguage(
+        // A read shows the default language where it is asked for every one.
+        writeLanguagesFor(
+          this.localization,
+          options.locale === EVERY_LOCALE ? undefined : options.locale
+        ),
+        () => this.writeDenied(singleMeta.slug, operation, options)
+      );
+    if (!(await asWritten("update"))) return "editor";
+    return (await asWritten("publish")) ? null : "publisher";
+  }
+
+  /** The refusal of a write of the Single by this read's caller, else null. */
+  private writeDenied(
+    slug: string,
+    operation: "update" | "publish",
+    options: GetSingleOptions
+  ): Promise<SingleResult | null> {
+    return checkSingleAccess({
+      slug,
+      operation,
+      user: options.user,
+      overrideAccess: false,
+      routeAuthorized: false,
+      rbacAccessControlService: this.rbacAccessControlService,
+      authenticatedScope: options.authenticatedScope,
+      visitor: this.fieldRuleVisitor,
+      logger: this.logger,
+    });
   }
 
   /**
@@ -997,7 +1019,6 @@ export class SingleQueryService extends BaseService {
     if (entryId === undefined) return { doc };
 
     const view = await this.resolveWorkingDraftView({
-      slug,
       singleMeta,
       options,
     });
@@ -1884,7 +1905,8 @@ export class SingleQueryService extends BaseService {
           doc,
           statusFilter,
           // As the read admitted it: a due release's languages are published.
-          new Set<unknown>(revealed)
+          new Set<unknown>(revealed),
+          await toldOfUnpublishedWork(slug, options)
         );
       }
 
@@ -2520,7 +2542,9 @@ export class SingleQueryService extends BaseService {
     doc: Record<string, unknown>,
     statusFilter: StatusFilter | null | undefined,
     /** The Single ids a due release reveals to this read (`TranslationStatusArgs.revealed`). */
-    revealed: ReadonlySet<unknown>
+    revealed: ReadonlySet<unknown>,
+    /** Whether the read is told of unpublished work (`toldOfUnpublishedWork`). */
+    told: boolean
   ): Promise<void> {
     try {
       await this.populateTranslationMeta(
@@ -2528,7 +2552,8 @@ export class SingleQueryService extends BaseService {
         singleMeta,
         doc,
         statusFilter,
-        revealed
+        revealed,
+        told
       );
     } catch (error) {
       // Same reasoning as the overlay above: a failed overview read reaches here, and is
@@ -2545,6 +2570,22 @@ export class SingleQueryService extends BaseService {
     }
   }
 
+  /**
+   * Which languages of the Single hold a pending change. One document here, but the same batched
+   * lookup the collection read uses, so both overviews answer the question the same way.
+   */
+  private async pendingChangeLocalesOf(
+    slug: string,
+    doc: Record<string, unknown>
+  ) {
+    if (typeof doc.id !== "string") return undefined;
+    return new VersionsRepository(this.adapter).findPendingChangeLocales(
+      "single",
+      slug,
+      [doc.id]
+    );
+  }
+
   private async populateTranslationMeta(
     slug: string,
     singleMeta: DynamicSingleRecord,
@@ -2552,7 +2593,9 @@ export class SingleQueryService extends BaseService {
     /** The read's lifecycle bound; a public read is told of published languages only. */
     statusFilter: StatusFilter | null | undefined,
     /** The Single ids a due release reveals to this read. */
-    revealed: ReadonlySet<unknown>
+    revealed: ReadonlySet<unknown>,
+    /** Whether the read is told of unpublished work. */
+    told: boolean
   ): Promise<void> {
     // Gate on where the Single's translatable values live, as the write and the other translation
     // paths in this file do, not on the product's own flag: a site that keeps every translatable
@@ -2567,21 +2610,13 @@ export class SingleQueryService extends BaseService {
       dialect: this.adapter.dialect,
       status: publishesPerLanguage(singleMeta),
     });
-    // Which languages hold a pending change. One document here, but the same
-    // batched lookup the collection read uses, so both overviews answer the
-    // question the same way.
-    const docId = (doc as { id?: unknown }).id;
-    // A public read is told which languages are published and nothing of the
-    // work in progress, as a collection's public overview is.
-    const publicRead = statusFilter?.isPublicRead === true;
-    const pendingChangeLocales =
-      !publicRead && typeof docId === "string"
-        ? await new VersionsRepository(this.adapter).findPendingChangeLocales(
-            "single",
-            slug,
-            [docId]
-          )
-        : undefined;
+    // A public read, and one not told of unpublished work, is told which
+    // languages are published and nothing of the work in progress, as a
+    // collection's overview is.
+    const publicRead = !told || statusFilter?.isPublicRead === true;
+    const pendingChangeLocales = publicRead
+      ? undefined
+      : await this.pendingChangeLocalesOf(slug, doc);
     if (!companion) {
       // No translation table of its own: a Single whose only translatable text is in its
       // top-level components still has an overview, read from those components alone, as on a
@@ -2635,12 +2670,12 @@ export class SingleQueryService extends BaseService {
     // with the components' stamps beside its own row's.
     const componentLanguages =
       readiness === "ready" &&
-      (typeof docId === "string" || typeof docId === "number")
+      (typeof doc.id === "string" || typeof doc.id === "number")
         ? await readComponentLanguages({
             adapter: this.adapter,
             parentTable: singleMeta.tableName,
             fields: singleMeta.fields,
-            ids: [docId],
+            ids: [doc.id],
             locales: this.localization.locales.map(l => l.code),
             stamps: !publicRead,
           })

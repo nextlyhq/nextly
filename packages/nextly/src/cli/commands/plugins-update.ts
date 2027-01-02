@@ -66,6 +66,7 @@ import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
 import { readPluginPackageDeclaration } from "../../plugins/declaration/read";
 import { DEFAULT_TIMEOUT_SECONDS } from "../../plugins/runtime/outbound-timeout";
+import { shellWord } from "../../shared/lib/shell-word";
 import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import type { CliErrorCode } from "../errors";
@@ -103,7 +104,6 @@ import {
   projectSite,
   reinstall,
   repeatedFlags,
-  shellWord,
   touchedPaths,
   type AddSources,
   type Planned,
@@ -446,7 +446,7 @@ async function checkInstalledDeclaration(
 function updateCommand(target: string, options: ResolvedUpdateOptions): string {
   return [
     "nextly plugins update",
-    shellWord(target),
+    shellWord(target, "plugin"),
     ...repeatedFlags(options),
     ...(options.json ? ["--json"] : []),
     "--yes",

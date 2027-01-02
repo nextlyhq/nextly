@@ -29,6 +29,14 @@ vi.mock("../../../auth/entity-read-access", async importOriginal => ({
     readable(slugs, caller) as unknown,
 }));
 
+// Who is told of unpublished work is its own suite's; here the reader is told of all but `untold`.
+const untold = new Set<string>();
+vi.mock("../../../auth/access/told-of-unpublished-work", () => ({
+  toldOfUnpublishedWork: (slug: string) => Promise.resolve(!untold.has(slug)),
+  toldOfWorkIn: (slugs: readonly string[]) =>
+    Promise.resolve(slugs.filter(slug => !untold.has(slug))),
+}));
+
 // A PASS-THROUGH, so the assertions below stay about what this module decides:
 // which collections are in reach, and what it answers with. The document-level
 // filter it stands in for reaches the ordinary read path, which does not exist
@@ -89,6 +97,7 @@ const row = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  untold.clear();
   has.mockReturnValue(true);
   pendingEditRows.mockResolvedValue([row]);
   readable.mockResolvedValue(new Set(["posts"]));
@@ -195,6 +204,19 @@ describe("who the numbers are for", () => {
 
     expect(pendingEditRows).toHaveBeenCalledWith(
       expect.objectContaining({ readableSlugs: [] })
+    );
+  });
+
+  it("reads no pending edit of a collection the caller only reads", async () => {
+    readable.mockResolvedValue(new Set(["posts", "secrets"]));
+    untold.add("secrets");
+    await executeWidgetQuery(
+      { source: VERSIONS_SOURCE_ID, op: "count" },
+      caller
+    );
+
+    expect(pendingEditRows).toHaveBeenCalledWith(
+      expect.objectContaining({ readableSlugs: ["posts"] })
     );
   });
 
@@ -511,6 +533,20 @@ describe("which language a Single's pending change opens in", () => {
       atLeast: false,
       anyReadable: true,
     });
+  });
+
+  it("answers as if none waited for a caller who only reads the Singles", async () => {
+    pendingEditRows.mockResolvedValue([
+      single("home", null, "2026-01-01T00:00:00Z"),
+    ]);
+    untold.add("home").add("about");
+
+    expect(await singlesWithPendingChanges(caller)).toEqual({
+      singles: [],
+      atLeast: false,
+      anyReadable: true,
+    });
+    expect(pendingEditRows).not.toHaveBeenCalled();
   });
 
   it("opens only a language the reader may see", async () => {

@@ -10,8 +10,10 @@
  *
  * "Don't allow" comes before "Approve" in the reading order, and neither is
  * focused when the page opens. No answer is offered until the request's
- * words are on screen. While an answer is sent both are disabled, and once
- * it is answered focus moves to the box that says how the request stands.
+ * words are on screen. "Approve" and "Start it now" take a press only from a
+ * person with the page in front of them (`usePersonsPress`); "Don't allow"
+ * answers at once. While an answer is sent both are disabled, and once it is
+ * answered focus moves to the box that says how the request stands.
  */
 import { Button, Skeleton } from "@nextlyhq/ui";
 import type { JSX, ReactNode } from "react";
@@ -31,8 +33,10 @@ import {
   User,
   XCircle,
 } from "@admin/components/icons";
+import { PressNoteLine } from "@admin/components/shared/PressNoteLine";
 import { ROUTES } from "@admin/constants/routes";
 import { UI } from "@admin/constants/ui";
+import { usePersonsPress } from "@admin/hooks/usePersonsPress";
 import { cn } from "@admin/lib/utils";
 import type { ApprovalPageView } from "@admin/services/approvalsApi";
 
@@ -360,33 +364,66 @@ function Answers({
   busy: ApprovalChoice | null;
   onDecide: (choice: ApprovalChoice) => void;
 }): JSX.Element {
+  const approve = usePersonsPress("Approve", () => onDecide("approve"));
   const spinner = (
     <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
   );
   return (
-    <div className="grid grid-cols-2 gap-2.5">
-      <Button
-        type="button"
-        variant="outline"
-        className="h-11 justify-center px-3"
-        disabled={busy !== null}
-        onClick={() => onDecide("refuse")}
-      >
-        {busy === "refuse" ? spinner : null}
-        Don’t allow
-      </Button>
-      {canApprove ? (
+    <>
+      <div className="grid grid-cols-2 gap-2.5">
         <Button
           type="button"
+          variant="outline"
           className="h-11 justify-center px-3"
           disabled={busy !== null}
-          onClick={() => onDecide("approve")}
+          onClick={() => onDecide("refuse")}
         >
-          {busy === "approve" ? spinner : null}
-          Approve
+          {busy === "refuse" ? spinner : null}
+          Don’t allow
         </Button>
-      ) : null}
-    </div>
+        {canApprove ? (
+          <Button
+            ref={approve.buttonRef}
+            type="button"
+            className="h-11 justify-center px-3"
+            disabled={busy !== null}
+            onClick={approve.onClick}
+          >
+            {busy === "approve" ? spinner : null}
+            Approve
+          </Button>
+        ) : null}
+      </div>
+      <PressNoteLine note={approve.note} />
+    </>
+  );
+}
+
+/** "Start it now", for an approved request whose run was never taken up. */
+function StartNow({
+  busy,
+  onStart,
+}: {
+  busy: ApprovalChoice | null;
+  onStart: () => void;
+}): JSX.Element {
+  const start = usePersonsPress("Start it now", onStart);
+  return (
+    <>
+      <Button
+        ref={start.buttonRef}
+        type="button"
+        className="h-11 justify-center px-3"
+        disabled={busy !== null}
+        onClick={start.onClick}
+      >
+        {busy === "approve" ? (
+          <Loader2 className="size-4 motion-safe:animate-spin" aria-hidden />
+        ) : null}
+        Start it now
+      </Button>
+      <PressNoteLine note={start.note} />
+    </>
   );
 }
 
@@ -591,20 +628,7 @@ function OwnRequest({
               It may not have started. Check your connection, then try again.
             </p>
           ) : null}
-          <Button
-            type="button"
-            className="h-11 justify-center px-3"
-            disabled={busy !== null}
-            onClick={() => onDecide("approve")}
-          >
-            {busy === "approve" ? (
-              <Loader2
-                className="size-4 motion-safe:animate-spin"
-                aria-hidden
-              />
-            ) : null}
-            Start it now
-          </Button>
+          <StartNow busy={busy} onStart={() => onDecide("approve")} />
         </>
       ) : null}
       {view.state === "waiting" ? (

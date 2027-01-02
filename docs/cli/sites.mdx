@@ -119,7 +119,7 @@ Approve or refuse it at https://example.com/admin/approvals/0193b1f4-…
 Request 0193b1f4-…, open until 2026-12-18T10:00:00.000Z.
 ```
 
-Nothing a terminal can send approves it: no answer, flag or command. The request waits one hour.
+Nothing a terminal can send approves it: no answer, flag or command. The request waits one hour. On the page, **Approve** answers once the page has been in front of you for a moment; a press that comes sooner sends nothing, and the page says to press it again. **Don't allow** answers at once.
 
 - **In your own terminal**, the command line also draws the page's address as a QR code, to open it on your phone, and opens the page in your browser. Then it waits. Once the request is decided it ends as the request did: 0 when it ran, 1 when its run failed, and 2 when it never ran (refused, withdrawn, expired, or out of date because what it would change changed meanwhile). Press Ctrl-C to stop waiting: the request stays open, and the command ends with 5.
 - **Anywhere else** (output that isn't a terminal, `--json` or `NEXTLY_OUTPUT=json`, `--no-wait`, CI, an agent pass, or a coding agent's run, even in a terminal) it prints the summary and the link and ends at once with 5, for you or the agent to follow. An agent is never kept waiting on a person. Under `--json` the document's `approval` carries the request's `id`, `link`, `expiresAt`, `state` and `summary`.

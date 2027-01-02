@@ -36,6 +36,7 @@ import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/in
 import { withMigrateLock } from "../../../domains/schema/pipeline/locks";
 import { assertSchemaLockHeld } from "../../../domains/schema/pipeline/schema-lock";
 import { NextlyError } from "../../../errors";
+import { failureText } from "../../../errors/failure-text";
 import type { SupportedDialect } from "../../utils/adapter";
 
 import type { MigrateCoreDeps } from "./core-contract";
@@ -430,9 +431,9 @@ export async function refuseUnwrittenChangesOnceRetired(
   } catch (refusal) {
     await finishRetirements(deps).catch((error: unknown) => {
       deps.logger.warn(
-        `What a deleted entity left was not finished before the refusal below: ${
-          error instanceof Error ? error.message : String(error)
-        }.`
+        `What a deleted entity left was not finished before the refusal below: ${failureText(
+          error
+        )}.`
       );
     });
     throw refusal;

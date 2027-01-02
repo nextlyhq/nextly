@@ -165,7 +165,7 @@ beforeAll(async () => {
       format: "esm",
       outfile: join(bundles, `${name}.mjs`),
       banner: {
-        js: 'import { createRequire as __require } from "node:module"; const require = __require(import.meta.url);',
+        js: 'import { createRequire as requireFrom } from "node:module"; const require = requireFrom(import.meta.url);',
       },
       logLevel: "silent",
     });

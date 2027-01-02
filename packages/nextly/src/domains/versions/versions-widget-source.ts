@@ -38,6 +38,10 @@
  * nothing, instead of the three-way `undefined | [] | list` whose collapse hands
  * every document to a caller granted none.
  *
+ * Of those, only the ones whose unpublished work the caller is told of
+ * (`toldOfWorkIn`): somebody who only reads a collection is told of no pending
+ * edit in it, by this card as by the collection's list.
+ *
  * **Which documents.** `readableEntities` is coarse BY CONTRACT — it says
  * whether an entity is in reach at all, and leaves the query that follows to
  * decide what comes back. A collection therefore admits an editor at that check
@@ -51,6 +55,7 @@
  * @module domains/versions/versions-widget-source
  */
 
+import { toldOfWorkIn } from "../../auth/access/told-of-unpublished-work";
 import {
   readAccessCaller,
   readableEntities,
@@ -406,7 +411,7 @@ async function readableScope(caller: ReadCaller) {
   // Single kept off the dashboard has no edits counted or listed here, for any caller. Narrowed
   // AFTER the shared snapshot rather than inside it, because that snapshot also decides
   // visibility outside the dashboard.
-  const readableSlugs = [
+  const readable = [
     ...(await readableEntities(
       [...scope.kinds.keys()],
       readAccessCaller(caller)
@@ -415,8 +420,11 @@ async function readableScope(caller: ReadCaller) {
     const kind = scope.kinds.get(slug);
     return kind === undefined || !isKeptOffDashboard(kind, slug);
   });
+  // Only those whose unpublished work they are told of are looked at: a pending edit is such work,
+  // which whoever only reads a collection or Single is not told of, here as in its list.
+  const readableSlugs = await toldOfWorkIn(readable, caller);
 
-  return { scope, readableSlugs };
+  return { scope, readable, readableSlugs };
 }
 
 /** The snapshot through the batch's scope when the host hands one, so its cards share it. */
@@ -500,7 +508,8 @@ async function resolveVersions(
  * `atLeast` says the walk stopped at its budget, so more Singles may hold
  * changes than the slugs returned. `anyReadable` says whether the caller may
  * read any Single at all, so a reader can tell "none waiting" from "none this
- * caller could be shown".
+ * caller could be shown". One who reads a Single and is not told of its
+ * unpublished work is answered as if none waited.
  *
  * @experimental
  */
@@ -512,12 +521,18 @@ export async function singlesWithPendingChanges(
   atLeast: boolean;
   anyReadable: boolean;
 }> {
-  const { scope, readableSlugs } = await sharedReadableScope(caller, opts);
-  const singles = readableSlugs.filter(
-    slug => scope.kinds.get(slug) === "single"
+  const { scope, readable, readableSlugs } = await sharedReadableScope(
+    caller,
+    opts
   );
+  const isSingle = (slug: string) => scope.kinds.get(slug) === "single";
+  const singles = readableSlugs.filter(isSingle);
   if (singles.length === 0) {
-    return { singles: [], atLeast: false, anyReadable: false };
+    return {
+      singles: [],
+      atLeast: false,
+      anyReadable: readable.some(isSingle),
+    };
   }
   // Every visible language row, not only the one each document kept: the walk
   // pages by row id, so the row a document keeps is an arbitrary one of its

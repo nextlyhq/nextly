@@ -5,6 +5,7 @@
 
 import { resolve } from "node:path";
 
+import { shellWord } from "../../../shared/lib/shell-word";
 import { findNextlyConfig } from "../../utils/config-loader";
 
 export interface AddCommandOptions {
@@ -40,9 +41,12 @@ export function configFileOf(cwd: string, options: ResolvedAddOptions) {
     : resolve(cwd, options.config);
 }
 
-/** Quotes a value for the shell where it needs it. */
-export const shellWord = (value: string): string =>
-  /^[\w@./:=+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
+/** `--option name=value` as typed again, its name kept where its value can't be printed. */
+export function optionWords(option: string): string {
+  const name = /^[\w-]+=/.exec(option)?.[0] ?? "";
+  const word = shellWord(option);
+  return `--option ${word === "<value>" ? `${name}${word}` : word}`;
+}
 
 /**
  * The flags a command that applies a plan repeats from the run that made it:
@@ -52,17 +56,13 @@ export const shellWord = (value: string): string =>
 export function repeatedFlags(options: ResolvedAddOptions): string[] {
   const cwd =
     options.cwd !== undefined && resolve(options.cwd) !== process.cwd()
-      ? [`--cwd ${shellWord(options.cwd)}`]
+      ? [`--cwd ${shellWord(options.cwd, "folder")}`]
       : [];
   const config =
     options.config === undefined
       ? []
-      : [`--config ${shellWord(options.config)}`];
-  return [
-    ...cwd,
-    ...config,
-    ...(options.option ?? []).map(value => `--option ${shellWord(value)}`),
-  ];
+      : [`--config ${shellWord(options.config, "file")}`];
+  return [...cwd, ...config, ...(options.option ?? []).map(optionWords)];
 }
 
 /** The command that applies the plan without a question, as the person ran it plus `--yes`. */
@@ -72,7 +72,7 @@ export function applyCommand(
 ): string {
   return [
     "nextly plugins add",
-    shellWord(given),
+    shellWord(given, "plugin"),
     ...repeatedFlags(options),
     ...(options.dev ? ["-D"] : []),
     ...(options.skipInstall ? ["--skip-install"] : []),

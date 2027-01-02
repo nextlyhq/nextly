@@ -47,6 +47,7 @@ import {
   NO_PLUGIN_CONSENT,
   type PluginConsent,
 } from "../../../plugins/plugin-consent";
+import { placeholderNote } from "../../../shared/lib/shell-word";
 
 import {
   accessWords,
@@ -62,6 +63,10 @@ import {
   type PlannedEnvVar,
 } from "./env-vars";
 import type { PlannedFile } from "./project-files";
+
+/** The line that gives a coding tool the command that applies the plan. */
+const agentsLine = (command: string): string =>
+  `Agents: ${command} applies exactly this plan.${placeholderNote(command)}`;
 
 /** The line every plan ends with. */
 const PLAN_CLOSING_LINE = "--plan shows this plan and changes nothing.";
@@ -840,9 +845,7 @@ export function pluginAddPlanText(plan: PluginAddPlan): string[] {
     ...consentPlanLines(plan.consent),
     buildLine(plan.build),
     ...plan.notes,
-    ...(plan.applyCommand === null
-      ? []
-      : [`Agents: ${plan.applyCommand} applies exactly this plan.`]),
+    ...(plan.applyCommand === null ? [] : [agentsLine(plan.applyCommand)]),
     PLAN_CLOSING_LINE,
   ];
 }
@@ -1283,9 +1286,7 @@ export function pluginUpdatePlanText(plan: PluginUpdatePlan): string[] {
       : planLine(" ", "access", "nothing new"),
     ...(plan.build.change === "present" ? [] : [buildLine(plan.build)]),
     ...plan.notes,
-    ...(plan.applyCommand === null
-      ? []
-      : [`Agents: ${plan.applyCommand} applies exactly this plan.`]),
+    ...(plan.applyCommand === null ? [] : [agentsLine(plan.applyCommand)]),
     PLAN_CLOSING_LINE,
   ];
 }

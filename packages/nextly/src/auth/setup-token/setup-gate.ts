@@ -9,6 +9,8 @@ import { randomUUID } from "node:crypto";
 
 import { isNextBuildPhase } from "@nextlyhq/adapter-drizzle/build-phase";
 
+import { failureText } from "../../errors/failure-text";
+
 import {
   OPERATOR_TOKEN_MIN_DISTINCT,
   OPERATOR_TOKEN_MIN_LENGTH,
@@ -190,7 +192,7 @@ export async function issueSetupTokenAtBoot(input: {
     }
   } catch (error) {
     logger.warn?.(
-      `${SETUP_TOKEN_LOG_PREFIX}: could not be issued (${error instanceof Error ? error.message : String(error)}). ` +
+      `${SETUP_TOKEN_LOG_PREFIX}: could not be issued (${failureText(error)}). ` +
         "Setup stays closed until a start issues one, or run `nextly setup token --reveal` against this database."
     );
   }

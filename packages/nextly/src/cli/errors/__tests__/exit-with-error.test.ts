@@ -2,10 +2,11 @@
  * `exitWithError` prints the error shape and then ends the process with the status a command
  * gives, 1 unless it names its own: the one place a command ends on a failure.
  */
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { databaseSettingsDisagree } from "../areas/database";
-import { endingStatusOf, exitWithError } from "../report";
+import { endingStatusOf, exitWithError, exitWithJsonError } from "../report";
 import { recordRunRefusal, startRunWithoutRefusal } from "../run-refusal";
 
 /** What `process.exit` was called with, and the order the print and the exit came in. */
@@ -54,6 +55,27 @@ describe("exitWithError", () => {
     );
     expect(events.indexOf("print")).toBeGreaterThanOrEqual(0);
     expect(events.indexOf("print")).toBeLessThan(events.indexOf("exit 2"));
+  });
+});
+
+describe("exitWithJsonError", () => {
+  it("prints a failed statement in its document without the values it was sent with", () => {
+    const { exit } = capture();
+    const print = vi.spyOn(console, "log").mockImplementation(() => {});
+    const failed = new DrizzleQueryError(
+      "select body from notes where id = ?",
+      ["words of a note"]
+    );
+    expect(() =>
+      exitWithJsonError({ error: { code: "X", message: failed.message } })
+    ).toThrow("exited");
+    expect(JSON.parse(String(print.mock.calls[0]?.[0]))).toEqual({
+      error: {
+        code: "X",
+        message: "Failed query: select body from notes where id = ?",
+      },
+    });
+    expect(exit).toHaveBeenCalledWith(1);
   });
 });
 

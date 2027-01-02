@@ -14,6 +14,7 @@ import { createHmac, createHash } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { withoutQueryValues } from "../../errors/failure-text";
 import { env } from "../../lib/env";
 import type { PrincipalRef } from "../../plugins/principals/types";
 import {
@@ -174,14 +175,15 @@ export const EMAIL_RETENTION_CLASS = "email";
 export const MAX_ERROR_LENGTH = 2000;
 
 /**
- * Prepare a failure message for storage: addresses removed, length bounded.
+ * Prepare a failure message for storage: a failed statement's values and addresses
+ * removed, length bounded.
  *
  * Bounded because a provider that returns a full HTML error page would
  * otherwise put it in every row of a failing batch, and because an unbounded
  * text column is how a log table becomes the largest thing in the database.
  */
 export function storableError(message: string): string {
-  const redacted = redactAddresses(message);
+  const redacted = redactAddresses(withoutQueryValues(message));
   // The ellipsis is part of the budget, not an addition to it. Slicing to the
   // full limit and then appending would return one character MORE than the
   // exported bound, for every truncated error -- and the bound is what a

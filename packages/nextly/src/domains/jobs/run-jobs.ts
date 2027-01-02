@@ -71,6 +71,7 @@
  */
 
 import { container } from "../../di/container";
+import { failureText } from "../../errors/failure-text";
 import type { Logger } from "../../services/shared";
 import { failureCode } from "../audit/failure-code";
 import {
@@ -664,7 +665,7 @@ async function runOne(
    */
   const failed = (error: unknown): AttemptEnd => ({
     ...decide(job, attempt, policy, {
-      lastError: error instanceof Error ? error.message : String(error),
+      lastError: failureText(error),
       code: failureCode(error),
       runnerId,
       now,

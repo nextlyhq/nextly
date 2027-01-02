@@ -209,7 +209,7 @@ if (post) {
 | `select`         | `Record<string, boolean>`                    | —           | Whitelist or blacklist fields.                                                                                                                                            |
 | `populate`       | `Record<string, boolean \| PopulateOptions>` | —           | Per-field population control.                                                                                                                                             |
 | `status`         | `"published" \| "draft" \| "all"`            | —           | As on `find`. An untrusted read that states none answers `NOT_FOUND` for a row that was never published, whatever `draft` says.                                           |
-| `draft`          | `boolean`                                    | `false`     | Overlay the pending working draft on a drafts-enabled collection. Granted outright to a trusted read; for an untrusted one, only when the caller may update the document. |
+| `draft`          | `boolean`                                    | `false`     | Overlay the pending working draft on a drafts-enabled collection. Granted to a trusted read; for any untrusted one, only if the caller may save or publish that language. |
 | `richTextFormat` | `"json" \| "html" \| "both"`                 | `"json"`    | Output format for rich text fields.                                                                                                                                       |
 | `richTextStyles` | `"default" \| "none"`                        | `"default"` | How rich text HTML is styled: `"none"` gives classes only (see [Rich text format](#rich-text-format)).                                                                    |
 | `disableErrors`  | `boolean`                                    | `false`     | Return `null` instead of throwing.                                                                                                                                        |
@@ -643,10 +643,16 @@ if (warnings) {
 
 **Returns:** `MutationResult<T>` — `{ message, item, warnings? }`.
 
-`warnings` is present only when a post-commit hook failed. The write itself
-succeeded: an `afterChange` hook cannot un-save the document, so the operation
-reports success and the failed side effect is reported beside it rather than
-being turned into an error that would invite a retry.
+`warnings` is present when a post-commit hook failed, or when there is something
+to know about the save (`severity: "notice"`). The write itself succeeded: an
+`afterChange` hook cannot un-save the document, so the operation reports success
+and the failed side effect is reported beside it rather than being turned into
+an error that would invite a retry.
+
+Called as a person (`overrideAccess: false`), a save made outside a transaction of
+your own code answers with what that person may read of the document, and with
+its `id` and `_rev` where they may not read it. See
+[Sending it back](/docs/api-reference/rest-api#sending-it-back).
 
 ### findSingles
 

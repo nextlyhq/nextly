@@ -26,6 +26,7 @@ import type { Command } from "commander";
 
 import type { ListedOperation } from "../../operations/list";
 import type { PackageManager } from "../../shared/lib/project-package-manager";
+import { shellWord } from "../../shared/lib/shell-word";
 import type { EntryChange } from "../agents/mcp-files/file-edit";
 import {
   applySetup,
@@ -76,8 +77,6 @@ import { outputModeOf, type OutputMode } from "../render/output-mode";
 import { runRendered, type RunOutcome } from "../render/run-rendered";
 import { agentIn } from "../render/terminal";
 import { exitRun } from "../usage-data/exit";
-
-import { shellWord } from "./add/options";
 
 /** The command's words after `nextly`. */
 const COMMAND = ["agents", "setup"] as const;
@@ -490,8 +489,8 @@ function retypedWithYes(
   { cwd, config }: Pick<AgentsSetupDeps, "cwd" | "config">
 ): string {
   const project = [
-    ...flagWords("--cwd", cwd),
-    ...flagWords("--config", config),
+    ...flagWords("--cwd", cwd, "folder"),
+    ...flagWords("--config", config, "file"),
   ];
   if (refresh) {
     return ["nextly agents setup --refresh", ...project, "--yes"].join(" ");
@@ -507,8 +506,12 @@ function retypedWithYes(
 }
 
 /** `flag` and its value as one shell word, which a shell reads back exactly; none without a value. */
-function flagWords(flag: string, value: string | undefined): string[] {
-  return value === undefined ? [] : [flag, shellWord(value)];
+function flagWords(
+  flag: string,
+  value: string | undefined,
+  name: string
+): string[] {
+  return value === undefined ? [] : [flag, shellWord(value, name)];
 }
 
 /** A dry run's closing lines: each file it would write, and the package it would add first. */

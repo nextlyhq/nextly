@@ -25,6 +25,7 @@ import type { Command } from "commander";
 
 import { abandonDurableDeliveries } from "../../domains/plugin-events/abandon";
 import { reportStuckDeliveries } from "../../domains/plugin-events/report";
+import { withoutQueryValues } from "../../errors/failure-text";
 import { createContext, type CommandContext } from "../context";
 import { reportDryRun } from "../dry-run";
 import { CliError, exitWithError } from "../errors";
@@ -126,7 +127,7 @@ export async function runEventsReportCommand(
         printable(row.subscriber),
         printable(row.status),
         row.attemptCount,
-        printable(row.lastError ?? ""),
+        printable(withoutQueryValues(row.lastError ?? "")),
       ])
     );
     logger.info(

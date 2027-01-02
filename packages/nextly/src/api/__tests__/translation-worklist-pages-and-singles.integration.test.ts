@@ -44,7 +44,10 @@ vi.mock(
   }
 );
 
-import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../config";
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
@@ -95,7 +98,9 @@ async function boot(): Promise<TestNextly> {
     ],
     localization: { locales: ["en", "de"], defaultLocale: "en" },
   });
+  // A translator: they may save here, so they are told what is out of date.
   await userWhoMay(current, "u1", "read", ["pages", "banner"]);
+  await grantTo(current, "u1", "update", ["pages", "banner"]);
   return current;
 }
 

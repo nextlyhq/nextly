@@ -19,6 +19,10 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import { defineCollection, defineSingle, text } from "../../../config";
 import { Nextly } from "../../../direct-api/nextly";
 import {
@@ -216,7 +220,9 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
-    const read = (slugs: readonly string[]) => slugs.map(s => `read-${s}`);
+    /** To read `slugs` and work on them, which is who is told of their unpublished work. */
+    const work = (slugs: readonly string[]) =>
+      slugs.flatMap(slug => [`read-${slug}`, `update-${slug}`]);
     const first20 = COLLECTIONS.slice(0, ATTENTION_MAX_COLLECTIONS);
 
     it("counts each kind as the caller reads it, and stops at the collection bound with a floor", async () => {
@@ -232,8 +238,7 @@ describe.each(getConfiguredTestDialects())(
         ids.get(COLLECTIONS[1])!
       );
       const everything = scoped([
-        ...read(COLLECTIONS),
-        `read-${HOME}`,
+        ...work([...COLLECTIONS, HOME]),
         "read-content-releases",
       ]);
       const buckets = await bucketsFor(everything);
@@ -271,7 +276,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("counts exactly twenty readable collections whole, an unreadable one adding nothing to the bound", async () => {
       await boot();
-      const twenty = scoped([...read(first20), `read-${HOME}`]);
+      const twenty = scoped(work([...first20, HOME]));
       const buckets = await bucketsFor(twenty);
       // Twenty collections and the Single, every one whole: the twenty-first
       // collection and the secret one exist, but this caller may read neither.
@@ -283,7 +288,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("answers a caller who may not read releases exactly as a site with nothing due answers", async () => {
       const { t, ids } = await boot();
-      const readsReleases = scoped([...read(first20), "read-content-releases"]);
+      const readsReleases = scoped([...work(first20), "read-content-releases"]);
       const before = JSON.stringify(
         withoutInstant(await attention(readsReleases))
       );
@@ -294,7 +299,7 @@ describe.each(getConfiguredTestDialects())(
         new Date(Date.now() - 60 * MINUTE),
         ids.get(COLLECTIONS[1])!
       );
-      const barred = scoped(read(first20));
+      const barred = scoped(work(first20));
       // The control: releases are now due, and a reader who may see them does.
       expect(
         JSON.stringify(withoutInstant(await attention(readsReleases)))
@@ -306,6 +311,21 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("counts what a release publishes for whoever may read releases, and no change they are not told of", async () => {
+      const { t, ids } = await boot();
+      await release(t, new Date(Date.now() + DAY), ids.get(COLLECTIONS[0])!);
+      const reads = first20.map(slug => `read-${slug}`);
+      const buckets = await bucketsFor(
+        scoped([...reads, "read-content-releases"])
+      );
+      expect([...buckets.keys()].sort()).toEqual([
+        "scheduled",
+        `scheduled:collection:${COLLECTIONS[0]}`,
+      ]);
+      // The control: without the right to read releases there is nothing.
+      expect([...(await bucketsFor(scoped(reads))).keys()]).toEqual([]);
+    });
+
     it("never reads unread lists as clear: nothing in the twenty counted, more left unread, is a floor of zero", async () => {
       const { t } = await boot();
       // Nothing pending in the first twenty collections; the twenty-first,
@@ -315,7 +335,7 @@ describe.each(getConfiguredTestDialects())(
           and: [{ column: "scopeSlug", op: "=", value: slug }],
         });
       }
-      const buckets = await bucketsFor(scoped(read(COLLECTIONS)));
+      const buckets = await bucketsFor(scoped(work(COLLECTIONS)));
       // The kind stays, as a zero floor, so the card cannot call it clear.
       expect(buckets.get("unpublished")).toEqual({ count: 0, atLeast: true });
       expect(
@@ -329,7 +349,7 @@ describe.each(getConfiguredTestDialects())(
       if (!resolve) throw new Error("system:attention is not registered");
       const result = await resolve(
         { ...QUERY, limit: 3 },
-        scoped([...read(COLLECTIONS), `read-${HOME}`])
+        scoped(work([...COLLECTIONS, HOME]))
       );
       if (result.op !== "groupBy") throw new Error(result.op);
       // The kind, then the parts with most waiting, up to the limit.
@@ -346,6 +366,42 @@ describe.each(getConfiguredTestDialects())(
       expect("atLeast" in result).toBe(false);
       // The instant the answer was computed at, which a card links from.
       expect(new Date(result.asOf ?? "").toISOString()).toBe(result.asOf);
+    });
+
+    it("counts nothing for somebody whose own role only reads, and everything for one whose role updates", async () => {
+      const { ids } = await boot();
+      const t = current!;
+      const posts = COLLECTIONS[0]!;
+      expect(ids.has(posts)).toBe(true);
+      const reader = await userWhoMay(t, "att-reader", "read", [posts, HOME]);
+      const editor = await userWhoMay(t, "att-editor", "read", [posts, HOME]);
+      await grantTo(t, editor, "update", [posts, HOME]);
+      const keysOf = async (id: string) =>
+        [...(await bucketsFor({ user: { id } })).keys()].sort();
+
+      expect(await keysOf(reader)).toEqual([]);
+      expect(await keysOf(editor)).toEqual([
+        "unpublished",
+        `unpublished:collection:${posts}`,
+        `unpublished:single:${HOME}`,
+      ]);
+
+      // Asked beside a filter rather than in it, the condition is judged alike.
+      const counted = async (id: string) => {
+        const { success, data, statusCode } = await (
+          t.getService("collectionsHandler") as CollectionsHandler
+        ).countEntriesUpTo({
+          collectionName: posts,
+          overrideAccess: false,
+          user: { id },
+          status: "all",
+          workflowFilter: { pendingChange: true, inRelease: null },
+          cap: ATTENTION_COUNT_CAP,
+        });
+        return success ? data?.count : statusCode;
+      };
+      expect(await counted(reader)).toBe(400);
+      expect(await counted(editor)).toBe(1);
     });
 
     it("is not available, never all clear, to a caller who may read none of what it counts", async () => {

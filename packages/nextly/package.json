@@ -429,6 +429,7 @@
     "@sanity/diff-match-patch": "^3.2.1",
     "bcryptjs": "^3.0.3",
     "commander": "^14.0.2",
+    "cross-spawn": "^7.1.2",
     "dequal": "^2.0.3",
     "dotenv": "^17.2.2",
     "drizzle-kit": "1.0.0-rc.4",

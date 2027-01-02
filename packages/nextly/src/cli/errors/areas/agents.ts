@@ -11,6 +11,7 @@
  * @experimental
  */
 
+import { placeholderNote } from "../../../shared/lib/shell-word";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 
@@ -55,7 +56,7 @@ export function agentsSetupNeedsApproval(
         ? "With `--json` the command asks nothing."
         : "There is no terminal to ask at, or a coding tool is running the command."
     } Setting up coding tools writes their files and adds a package, so it needs \`--yes\` to go on without a question.`,
-    next: `Read the plan, then run \`${command}\` to apply it.`,
+    next: `Read the plan, then run \`${command}\` to apply it.${placeholderNote(command)}`,
     context: { reason },
   });
 }

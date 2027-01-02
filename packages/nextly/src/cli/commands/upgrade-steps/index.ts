@@ -15,6 +15,7 @@
  * @module cli/commands/upgrade-steps
  */
 
+import type { StepThatLeaves } from "../data-steps";
 import type { UpgradeStep } from "../upgrade-step";
 
 /**
@@ -132,7 +133,7 @@ const localisationValuesStep: UpgradeStep = {
  * Bringing repeaters and groups translated whole into one structure across languages, refusing
  * documents whose languages differ.
  */
-const localisationStructuresStep: UpgradeStep = {
+const localisationStructuresStep: StepThatLeaves = {
   group: ONE_STRUCTURE,
   reads: [LOCALISATION_CODES, VALUES_PER_LANGUAGE, ONE_STRUCTURE],
   title: "keep one structure for repeaters and groups translated whole",
@@ -142,6 +143,8 @@ const localisationStructuresStep: UpgradeStep = {
     (await import("./localisation-structures")).convertStructures(context),
   report: async context =>
     (await import("./localisation-structures")).structuresReport(context),
+  leaves: async context =>
+    (await import("./localisation-structures")).structuresLeft(context),
 };
 
 /** Keeping every pending change by part, split against what is live. */

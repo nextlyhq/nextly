@@ -224,7 +224,10 @@ describe.each(getConfiguredTestDialects())(
 
     it("considers only the parts a read in a language may see", async () => {
       await boot(dialect);
-      await person(app(), "sam", [["read", "posts"]]);
+      await person(app(), "sam", [
+        ["read", "posts"],
+        ["update", "posts"],
+      ]);
       // Its Spanish part alone in Legal check; the rest live with nothing unpublished.
       const spanish = await livePost();
       await seedState(app(), partOf("posts", spanish, "es"), "legal", {
@@ -240,6 +243,31 @@ describe.each(getConfiguredTestDialects())(
         ids: [],
         total: 0,
       });
+    });
+
+    it("refuses somebody who only reads the collection as for a field it does not have", async () => {
+      await boot(dialect);
+      await person(app(), "ori", [["read", "posts"]]);
+      const waiting = await entry(app(), "posts");
+      await seedState(app(), partOf("posts", waiting, "en"), "legal", {
+        definitionHash: HASH,
+      });
+
+      // The control: trusted code is told of it.
+      expect((await kept("legal")).ids).toEqual([waiting]);
+      const refusalOf = (stage: string) =>
+        kept(stage, { userId: "ori", locale: "en" }).then(
+          () => {
+            throw new Error("the filter was answered");
+          },
+          (error: unknown) => (error as { publicData?: unknown }).publicData
+        );
+      const refused = await refusalOf("legal");
+      expect(refused).toMatchObject({
+        errors: [expect.objectContaining({ code: "FILTER_UNKNOWN_FIELD" })],
+      });
+      // The same for a stage holding nothing, so the refusal says nothing of what is under way.
+      expect(await refusalOf("hold")).toEqual(refused);
     });
   }
 );

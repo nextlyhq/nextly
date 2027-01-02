@@ -501,6 +501,8 @@ const result = await submitForm(
       // thing not to do.
       userAgent: request.headers.get("user-agent") || undefined,
     },
+    // The visitor's request, so the submission is judged as theirs.
+    request,
   },
   { pluginContext, pluginConfig }
 );
@@ -670,7 +672,7 @@ The file is stored as a [private file](/docs/guides/private-files) in the plugin
 
 The plugin records each upload, and a submission's file answer may only name uploads made through this route for the same form and field that no other submission has claimed. Anything else, such as another form's upload, an upload already part of another submission, or the id of a file the site uses, refuses the submission with a validation error on that field ("This file was not uploaded for this field. Please upload it again."). This holds for a visitor submitting and for staff writing through the API. An edit keeps the files a submission already holds: an update may send a field's stored ids back unchanged. A submission flagged as spam is stored without the refusal, as it is stored without validation.
 
-A write no request produced (the Direct API from your own server code, an import, a job) is trusted, as it was before uploads were recorded: nothing it names is refused, and an upload it names for the same form and field that no submission has claimed is claimed for it, so the file stays with that submission. An upload it names that another submission already holds is recorded as this submission's too, so the file stays while either of them names it.
+A write no request produced (the Direct API from your own server code, an import, a job) is trusted, as it was before uploads were recorded: nothing it names is refused, and an upload it names for the same form and field that no submission has claimed is claimed for it, so the file stays with that submission. An upload it names that another submission already holds is recorded as this submission's too, so the file stays while either of them names it. `submitForm` and `nextly.forms.submit()` store a visitor's answers, whether or not you pass them the request: pass it, so a file that is not theirs is refused.
 
 Deleting a submission deletes the files it holds, whichever way it is deleted: one at a time, in bulk, by the nightly pass, or with its form. The file is deleted once the deletion has committed, and only if no other submission holds it, its stored bytes with it. A file sent before visitors' files were private and not moved yet is in the media library, and is deleted only if nothing else uses it (a document's field, an avatar, a logo); a file in use is kept, and checked again each night. Its stored bytes are removed durably: a storage error is retried by the jobs queue until they are gone. An upload no submission claims within a day is deleted by the nightly pass. A file the submission names without holding it (one a trusted write named that was not uploaded through the route, and any file a submission stored before uploads were recorded names) is not deleted with it.
 
@@ -765,7 +767,7 @@ A custom role needs `read-form-files` granted beside its submissions permission;
 
 **Add to media library…**, in a file's menu, puts a copy in the media library, for a person who may download the file and add media. The copy can be reached at a public address there, as every media file can; the original stays private with the submission.
 
-Notifications that attach a file field attach these files as they are, read from private storage when each email is sent: see [Attaching a file to an email](/docs/guides/private-files#attaching-a-file-to-an-email).
+Notifications that attach a file field attach the files uploaded with that submission, in a file field the form has when the email is sent or sent again, as they are, read from private storage when each email is sent: see [Attaching a file to an email](/docs/guides/private-files#attaching-a-file-to-an-email).
 
 ### Files sent before files were private
 

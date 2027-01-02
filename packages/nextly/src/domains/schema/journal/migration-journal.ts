@@ -12,6 +12,12 @@
 // surrounding pipeline call continues.
 
 import { currentRequestCaller } from "../../../auth/caller-scope";
+import {
+  failureText,
+  jsonWithoutQueryValues,
+  stackWithoutQueryValues,
+  storableErrorOf,
+} from "../../../errors/failure-text";
 import type {
   SchemaEventScopeKind,
   SchemaEventSource,
@@ -55,15 +61,15 @@ const FAILED_INSERT_PREFIX = "journal-failed-";
 // Safe stringification for the recorded error column. Avoids
 // "[object Object]" output (lint rule no-base-to-string flags raw String()).
 function stringifyError(err: unknown): string {
-  if (err instanceof Error) return err.message;
+  if (err instanceof Error) return failureText(err);
   if (typeof err === "string") return err;
   if (typeof err === "number" || typeof err === "boolean") return String(err);
   if (err === null) return "null";
   try {
-    // JSON.stringify returns undefined for undefined, functions and symbols,
-    // so it cannot be returned directly from a function declared to yield a
-    // string — `args.error` is optional and reaches here as undefined.
-    return JSON.stringify(err) ?? "unknown error";
+    // JSON has no form of undefined, functions and symbols, so it cannot be
+    // returned directly from a function declared to yield a string —
+    // `args.error` is optional and reaches here as undefined.
+    return jsonWithoutQueryValues(err) ?? "unknown error";
   } catch {
     return "[unstringifiable error]";
   }
@@ -178,10 +184,10 @@ export class DrizzleMigrationJournal implements MigrationJournal {
             args.error instanceof Error
               ? {
                   name: args.error.name,
-                  message: args.error.message,
-                  stack: args.error.stack,
+                  message: failureText(args.error),
+                  stack: stackWithoutQueryValues(args.error),
                 }
-              : args.error,
+              : storableErrorOf(args.error),
         });
       }
     } catch (err) {

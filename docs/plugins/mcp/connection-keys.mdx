@@ -21,9 +21,11 @@ For a coding tool that works in your project on your own machine, you need no ke
 
 | Token type      | The agent may                                                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------------- |
-| **Read-only**   | Read what you may read, and see where documents stand in review. It can't submit.                        |
+| **Read-only**   | Read what you may read. It isn't told where documents stand in review, and can't submit.                 |
 | **Role-based**  | Do what one role may do. Best for an agent that submits: make a role with only the permissions it needs. |
 | **Full access** | Do all that your own roles may do. Rarely the right choice for an agent.                                 |
+
+With a read-only key, `get_review_state` answers as for a document without a workflow. To let an agent follow reviews without editing, use a role-based key whose role may read and take a review step, such as `approve`. The agent then sees where documents stand, and still can't approve.
 
 4. Turn on **Agent's key**. The Activity log then records its calls as an agent's, and turning AI access Off shuts it out.
 5. Copy the key. It is shown once.
