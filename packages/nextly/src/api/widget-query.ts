@@ -239,11 +239,11 @@ function parseReadAhead(body: unknown): ReadAheadSide | undefined {
  */
 async function assertSourceReadable(
   executable: ExecutableSource,
-  mayRead: (slug: string) => Promise<boolean>
+  mayRead: MayRead
 ): Promise<void> {
   const slug = entityRead(executable);
   if (slug === undefined) return;
-  if (!(await mayRead(slug))) {
+  if (!(await mayRead(slug, entityKindOf(executable)))) {
     failUnavailableSourceOrOp(
       `caller may not read "${slug}" behind source "${executable.source.id}"`
     );
@@ -274,19 +274,40 @@ async function assertSourceReadable(
  * once; started on arrival, a cold session fanned out up to a batch's worth of
  * permission reads together, around the bound the warm-up below exists to keep.
  */
-function readDecisionsFor(
-  caller: ReadCaller
-): (slug: string) => Promise<boolean> {
+function readDecisionsFor(caller: ReadCaller): MayRead {
   const accessCaller = readAccessCaller(caller);
   const verdicts = new Map<string, Promise<boolean>>();
   const scheduled = authorizationScheduler();
-  return slug => {
-    const pending = verdicts.get(slug);
+  return (slug, kind) => {
+    // Kept per kind as well as slug: a collection and a Single may share a
+    // slug, and a source of one kind is answered for that kind alone.
+    const key = `${kind ?? ""}:${slug}`;
+    const pending = verdicts.get(key);
     if (pending) return pending;
-    const verdict = scheduled(() => canReadEntity(slug, accessCaller));
-    verdicts.set(slug, verdict);
+    const verdict = scheduled(() => canReadEntity(slug, accessCaller, kind));
+    verdicts.set(key, verdict);
     return verdict;
   };
+}
+
+/**
+ * Whether the caller may read the entity `slug` names, of `kind` where the
+ * asker knows it: a collection source's or a Single source's, read as that
+ * kind, so a departed plugin's entity is refused even where a live one of the
+ * other kind holds its slug.
+ */
+type MayRead = (
+  slug: string,
+  kind?: "collection" | "single"
+) => Promise<boolean>;
+
+/** The kind of entity a source reads, where it reads one. */
+function entityKindOf(
+  executable: ExecutableSource
+): "collection" | "single" | undefined {
+  return executable.kind === "collection" || executable.kind === "single"
+    ? executable.kind
+    : undefined;
 }
 
 /** One query, read once and resolved to its source, or the slot it failed into. */
@@ -394,14 +415,26 @@ function resolvedEntry(parsed: ReturnType<typeof readWidgetQuery>): {
  * collections alone, so a batch of singles would have started every one of
  * its cold decisions at once from the slots, around the bound.
  */
-function batchSlugs(prepared: readonly PreparedQuery[]): string[] {
-  const slugs = new Set<string>();
+function batchSlugs(
+  prepared: readonly PreparedQuery[]
+): { slug: string; kind?: "collection" | "single" }[] {
+  const asked = new Map<
+    string,
+    { slug: string; kind?: "collection" | "single" }
+  >();
   for (const entry of prepared) {
     // A source that failed to resolve is asked about as well, so it costs what a real one does.
     const slug = entry.ok ? entityRead(entry.executable) : entry.decoy;
-    if (slug !== undefined) slugs.add(slug);
+    if (slug === undefined) continue;
+    // Of the kind the slot will ask it as, so the warm-up fills the decision
+    // the slot reads.
+    const kind = entry.ok ? entityKindOf(entry.executable) : undefined;
+    asked.set(
+      `${kind ?? ""}:${slug}`,
+      kind === undefined ? { slug } : { slug, kind }
+    );
   }
-  return [...slugs];
+  return [...asked.values()];
 }
 
 /**
@@ -428,17 +461,17 @@ function batchSlugs(prepared: readonly PreparedQuery[]): string[] {
  * its own slots.
  */
 async function warmReadDecisions(
-  slugs: readonly string[],
-  mayRead: (slug: string) => Promise<boolean>
+  asked: readonly { slug: string; kind?: "collection" | "single" }[],
+  mayRead: MayRead
 ): Promise<void> {
-  await Promise.allSettled(slugs.map(mayRead));
+  await Promise.allSettled(asked.map(({ slug, kind }) => mayRead(slug, kind)));
 }
 
 /** Runs one prepared query's preconditions: the caller may read its source, and it is valid. */
 async function checkPrepared(
   entry: Extract<PreparedQuery, { ok: true }>,
   index: number,
-  mayRead: (slug: string) => Promise<boolean>
+  mayRead: MayRead
 ): Promise<ReadyEntry | QuerySlot> {
   try {
     const query = await checkedAgainst(entry, mayRead);
@@ -460,7 +493,7 @@ async function checkedAgainst(
     parsed: ReturnType<typeof readWidgetQuery>;
     executable: ExecutableSource;
   },
-  mayRead: (slug: string) => Promise<boolean>
+  mayRead: MayRead
 ): Promise<WidgetQuery> {
   await assertSourceReadable(entry.executable, mayRead);
   return validateReadWidgetQuery(entry.parsed, entry.executable.source);
@@ -476,7 +509,7 @@ async function checkedAgainst(
 export function cardBatchFor(
   auth: AuthContext,
   caller: ReadCaller,
-  mayRead: (slug: string) => Promise<boolean> = readDecisionsFor(caller)
+  mayRead: MayRead = readDecisionsFor(caller)
 ): CardBatch {
   return {
     auth,
@@ -492,10 +525,7 @@ export function cardBatchFor(
  * A query a declared widget's card or data function asks, checked exactly as a
  * batch entry is, throwing the refusal that entry's slot would carry.
  */
-function checkedQuery(
-  raw: unknown,
-  mayRead: (slug: string) => Promise<boolean>
-): Promise<WidgetQuery> {
+function checkedQuery(raw: unknown, mayRead: MayRead): Promise<WidgetQuery> {
   return checkedAgainst(resolvedEntry(readWidgetQuery(raw)), mayRead);
 }
 

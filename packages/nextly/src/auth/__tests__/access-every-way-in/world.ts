@@ -32,6 +32,11 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { clearRegistryRowCache } from "../../../domains/dynamic-collections/services/collection-row-cache";
+import {
+  publishDeclaredEntities,
+  restoreDeclaredEntities,
+} from "../../../domains/dynamic-collections/services/removed-from-code-writes";
 import { ServiceContainer } from "../../../services/index";
 import type { AuthenticatedScope } from "../../authenticated-scope";
 import { apiKeyScopeFrom } from "../../authenticated-scope";
@@ -62,7 +67,7 @@ export const ORIGIN = "http://localhost";
  * `PUBLIC_HOLDS`, so that grant never reaches the targets every other setup
  * asks; `no-service` and `bound` ask `service`'s.
  */
-const TARGET_SETS = ["service", "public", "closed"] as const;
+const TARGET_SETS = ["service", "public", "closed", "departed"] as const;
 type TargetSet = (typeof TARGET_SETS)[number];
 
 /**
@@ -70,11 +75,13 @@ type TargetSet = (typeof TARGET_SETS)[number];
  * so the mark never reaches the targets every other setup asks.
  */
 const setOf = (setup: Setup): TargetSet =>
-  setup === "public" ? "public" : setup === "closed" ? "closed" : "service";
+  setup === "public" || setup === "closed" || setup === "departed"
+    ? setup
+    : "service";
 
 /** What a set's slugs start with, so no slug names a target of two sets. */
 const prefixOf = (setup: Setup) =>
-  ({ service: "", public: "p", closed: "x" })[setOf(setup)];
+  ({ service: "", public: "p", closed: "x", departed: "o" })[setOf(setup)];
 
 /** The sets with Singles: a Single cannot be closed, so `closed` has none. */
 const SINGLE_SETS: readonly TargetSet[] = TARGET_SETS.filter(
@@ -619,14 +626,16 @@ async function permissionIds(t: TestNextly, keep: (slug: string) => boolean) {
 /**
  * Every permission `user-with` and `custom-role` hold: all but users'. They
  * read email templates, so the `sample` door's answer is the target's read.
+ * A departed plugin's targets among them, so a role holding their read is
+ * refused by the departure alone.
  */
 function heldByStaff(slug: string): boolean {
   return (
-    /^(create|read|update|delete|publish|unpublish)-(x?c|s)_/.test(slug) ||
+    /^(create|read|update|delete|publish|unpublish)-(x?c|oc|o?s)_/.test(slug) ||
     /^(create|read|update|delete)-(roles|email-providers)$/.test(slug) ||
     slug === "read-email-deliveries" ||
     slug === "read-email-templates" ||
-    /^read-(x_)?refs$/.test(slug) ||
+    /^read-(x_|o_)?refs$/.test(slug) ||
     slug === "read-media"
   );
 }
@@ -634,11 +643,11 @@ function heldByStaff(slug: string): boolean {
 /** What `user-partial` holds: read, update and publish, and nothing else. */
 function heldByPartial(slug: string): boolean {
   return (
-    /^(read|update|publish)-(x?c|s)_/.test(slug) ||
+    /^(read|update|publish)-(x?c|oc|o?s)_/.test(slug) ||
     /^(read|update)-(roles|email-providers)$/.test(slug) ||
     slug === "read-email-deliveries" ||
     slug === "read-email-templates" ||
-    /^read-(x_)?refs$/.test(slug) ||
+    /^read-(x_|o_)?refs$/.test(slug) ||
     slug === "read-media"
   );
 }
@@ -724,6 +733,7 @@ const CALLERS_OF: Record<TargetSet, readonly Caller[]> = {
   service: CALLERS,
   public: ["visitor"],
   closed: CALLERS,
+  departed: CALLERS,
 };
 
 async function seedCollections(
@@ -837,7 +847,7 @@ async function seedUsers(t: TestNextly) {
   const chiefRole = await makeRole(
     t,
     "chief",
-    await permissionIds(t, slug => /^read-(x_)?refs$/.test(slug)),
+    await permissionIds(t, slug => /^read-(x_|o_)?refs$/.test(slug)),
     [superAdminRole]
   );
   // `user-without` holds nothing on any target the table judges, but may read
@@ -847,7 +857,7 @@ async function seedUsers(t: TestNextly) {
   const refsReaderRole = await makeRole(
     t,
     "refs-reader",
-    await permissionIds(t, slug => /^read-(x_)?refs$/.test(slug))
+    await permissionIds(t, slug => /^read-(x_|o_)?refs$/.test(slug))
   );
 
   const users: Record<string, SeededUser> = {
@@ -935,7 +945,12 @@ async function grantPublic(t: TestNextly): Promise<void> {
   const roleId = String(role.id);
   const holding = async () =>
     await t.nextly.roles.getPermissions({ id: roleId });
-  const wanted = publicPermissions("public");
+  // What boot seeding does not grant: `public`'s targets' permissions, and the
+  // read of a departed plugin's targets, which its site published.
+  const wanted = new Set([
+    ...publicPermissions("public"),
+    ...publicPermissions("departed"),
+  ]);
   const ids = await permissionIds(t, slug => wanted.has(slug));
   if (ids.length !== wanted.size) {
     throw new Error(
@@ -1261,8 +1276,8 @@ function sampleTemplate(collection: string): PluginEmailTemplate {
 async function seedSampleTemplates(
   t: TestNextly
 ): Promise<Map<string, string>> {
-  const collections = (["service", "closed"] as const).flatMap(setup =>
-    RULES.map(rule => collectionOf(rule, setup))
+  const collections = (["service", "closed", "departed"] as const).flatMap(
+    setup => RULES.map(rule => collectionOf(rule, setup))
   );
   const templates = t.getService(
     "emailTemplateService"
@@ -1284,6 +1299,44 @@ async function seedSampleTemplates(
     ids.set(target, String(found.id));
   }
   return ids;
+}
+
+/** The plugin a `departed` set's targets name as their source. */
+const DEPARTED_PLUGIN = "@test/departed-records";
+
+/**
+ * Leaves the `departed` set's collections and Singles as a plugin taken out of
+ * the configuration leaves its own: the registry names the plugin as their
+ * source, and the configuration no longer declares them, their tables and
+ * rows kept. The published declared slugs lose theirs alone, so every other
+ * collection and Single, a plugin's included, stays declared. Its `refs`
+ * collection stays the app's, so population reads departed rows through it.
+ */
+async function departSet(t: TestNextly): Promise<void> {
+  const collections = ruleCollections("departed").map(c => c.slug);
+  const singles = ruleSingles("departed").map(s => s.slug);
+  const source = `plugin:${DEPARTED_PLUGIN}`;
+  await t.adapter.update(
+    "dynamic_collections",
+    { source },
+    { and: [{ column: "slug", op: "IN", value: collections }] }
+  );
+  await t.adapter.update(
+    "dynamic_singles",
+    { source },
+    { and: [{ column: "slug", op: "IN", value: singles }] }
+  );
+  const declared = publishDeclaredEntities(undefined);
+  if (declared === undefined) throw new Error("no declared entities published");
+  restoreDeclaredEntities({
+    collections: new Set(
+      [...declared.collections].filter(slug => !collections.includes(slug))
+    ),
+    singles: new Set(
+      [...declared.singles].filter(slug => !singles.includes(slug))
+    ),
+  });
+  clearRegistryRowCache();
 }
 
 export async function boot(dialect: TestDialect): Promise<World> {
@@ -1321,6 +1374,8 @@ export async function boot(dialect: TestDialect): Promise<World> {
       refIds.set(refsOf(set), await seedRefs(t, seeded, set, owner));
     }
     const sampleTemplates = await seedSampleTemplates(t);
+    // Seeded while declared, as a plugin's data is written while it runs.
+    await departSet(t);
     return { t, callers, seeded, refIds, sampleTemplates };
   } catch (error) {
     await t.destroy();

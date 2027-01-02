@@ -402,9 +402,11 @@ describe("POST /api/dashboard/query", () => {
       );
 
       expect(canReadEntity).toHaveBeenCalledTimes(1);
+      // Read as the kind of entity the source reads.
       expect(canReadEntity).toHaveBeenCalledWith(
         "salaries",
-        expect.objectContaining({ userId: "user-1" })
+        expect.objectContaining({ userId: "user-1" }),
+        "collection"
       );
     });
 
@@ -706,9 +708,11 @@ describe("POST /api/dashboard/query", () => {
       expect(unknown.ok).toBe(false);
       expect(forbidden.error).toBe(unknown.error);
       expect(forbidden.error).not.toContain("settings");
+      // A Single's source is read as a Single.
       expect(canReadEntity).toHaveBeenCalledWith(
         "settings",
-        expect.objectContaining({ userId: "user-1" })
+        expect.objectContaining({ userId: "user-1" }),
+        "single"
       );
       expect(executeWidgetQuery).not.toHaveBeenCalled();
     });

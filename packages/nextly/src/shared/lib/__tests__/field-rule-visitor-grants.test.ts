@@ -87,6 +87,7 @@ describe("a visitor's field rule", () => {
     const row = await visitorReads();
     const collection = await decide(await actorForVisitor(), "read", {
       kind: "collection",
+      departedPlugin: null,
       slug: "notes",
       access: { read: holdsIt },
     });

@@ -36,7 +36,7 @@ import {
   decideHolderPermission,
   decidePermission,
   judge,
-  type AccessTarget,
+  type JudgedTarget,
 } from "./decide";
 
 const ACTIONS: AccessAction[] = [
@@ -122,13 +122,14 @@ const RULES = {
 type RuleName = keyof typeof RULES;
 
 /** A collection whose every action declares the same rule. */
-function postsWith(rule: RuleName): AccessTarget {
+function postsWith(rule: RuleName): JudgedTarget {
   const body = RULES[rule];
-  if (body === undefined) return { kind: "collection", slug: "posts" };
+  if (body === undefined)
+    return { kind: "collection", departedPlugin: null, slug: "posts" };
   const access = Object.fromEntries(
     ACTIONS.map(action => [action, body])
   ) as CollectionAccessControl;
-  return { kind: "collection", slug: "posts", access };
+  return { kind: "collection", departedPlugin: null, slug: "posts", access };
 }
 
 async function allowed(
@@ -233,8 +234,9 @@ describe("a visitor", () => {
   it("asks its rule with the Public role's permissions", async () => {
     // A rule that reads the permissions admits the visitor where Public holds
     // the one it names, as it admits a user holding it.
-    const readersOnly: AccessTarget = {
+    const readersOnly: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: {
         read: ({ permissions }) => permissions.includes("read-posts"),
@@ -244,8 +246,9 @@ describe("a visitor", () => {
       await decide(callers["visitor-public-read"], "read", readersOnly)
     ).toEqual({ allowed: true });
     // The control: a rule naming a permission Public does not hold refuses.
-    const editorsOnly: AccessTarget = {
+    const editorsOnly: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: {
         read: ({ permissions }) => permissions.includes("delete-posts"),
@@ -266,8 +269,9 @@ describe("a visitor", () => {
 });
 
 describe("a Single", () => {
-  const settings: AccessTarget = {
+  const settings: JudgedTarget = {
     kind: "single",
+    departedPlugin: null,
     slug: "settings",
     access: { read: true, update: () => false },
   };
@@ -314,8 +318,9 @@ describe("a plugin's person", () => {
     expect(principalActor(MEMBER).principal).toBe(MEMBER);
   });
 
-  const forMembers: AccessTarget = {
+  const forMembers: JudgedTarget = {
     kind: "collection",
+    departedPlugin: null,
     slug: "posts",
     access: {
       read: ({ principal }) => principal?.kind === "members:member",
@@ -352,8 +357,9 @@ describe("a plugin's person", () => {
 });
 
 describe("a publish or an unpublish", () => {
-  const updateRefuses: AccessTarget = {
+  const updateRefuses: JudgedTarget = {
     kind: "collection",
+    departedPlugin: null,
     slug: "posts",
     access: { update: () => false },
   };
@@ -383,8 +389,9 @@ describe("a publish or an unpublish", () => {
 
   it("is refused by its own rule even where the update rule allows", async () => {
     // A decision that judged a publish by the update rule alone would allow.
-    const lifecycleRefuses: AccessTarget = {
+    const lifecycleRefuses: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: {
         update: () => true,
@@ -404,8 +411,9 @@ describe("a publish or an unpublish", () => {
 
   it("is not refused by an update rule that fails", async () => {
     for (const rule of ["throws", "async-rejects"] as const) {
-      const updateFails: AccessTarget = {
+      const updateFails: JudgedTarget = {
         kind: "collection",
+        departedPlugin: null,
         slug: "posts",
         access: { update: RULES[rule] },
       };
@@ -433,8 +441,9 @@ describe("a publish or an unpublish", () => {
 describe("trusted server work", () => {
   it("is allowed every action without asking any rule", async () => {
     const rule = vi.fn(() => false);
-    const target: AccessTarget = {
+    const target: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: Object.fromEntries(ACTIONS.map(action => [action, rule])),
     };
@@ -454,6 +463,7 @@ describe("what a rule is handed", () => {
     const rule = vi.fn((_ctx: AccessControlContext) => true);
     await decide(actor, action, {
       kind: "collection",
+      departedPlugin: null,
       slug,
       access: { [action]: rule },
     });
@@ -599,8 +609,9 @@ describe("the judge seam", () => {
 
   it("asks no rule where the answer is reached without one", async () => {
     const rule = vi.fn(() => true);
-    const target: AccessTarget = {
+    const target: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: { read: rule, publish: rule, update: rule },
     };
@@ -614,8 +625,9 @@ describe("the judge seam", () => {
   it("asks a publish's own rule once, and never the update rule", async () => {
     const publish = vi.fn(() => true);
     const update = vi.fn(() => false);
-    const target: AccessTarget = {
+    const target: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: { publish, update },
     };
@@ -727,8 +739,9 @@ describe("something no rule can name", () => {
         superAdmin,
         permissions: [],
       });
-    const refusing: AccessTarget = {
+    const refusing: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: { read: () => false },
     };
@@ -888,8 +901,9 @@ describe("a rule that answers with a filter", () => {
   const OWN = { author: { equals: "u1" } };
   const TEAM = { team: { equals: "t1" } };
   /** `posts` declaring `rule` for every action. */
-  const postsAnswering = (rule: unknown): AccessTarget => ({
+  const postsAnswering = (rule: unknown): JudgedTarget => ({
     kind: "collection",
+    departedPlugin: null,
     slug: "posts",
     access: Object.fromEntries(
       ACTIONS.map(action => [action, () => rule])
@@ -916,8 +930,9 @@ describe("a rule that answers with a filter", () => {
   );
 
   it("answers the same from a promise, for a key as for a user", async () => {
-    const target: AccessTarget = {
+    const target: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: { read: untypedRule(async () => OWN) },
     };
@@ -929,8 +944,9 @@ describe("a rule that answers with a filter", () => {
   });
 
   it("limits a publish by its own rule's filter, not the update rule's", async () => {
-    const target: AccessTarget = {
+    const target: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: {
         publish: untypedRule(() => OWN),
@@ -973,8 +989,9 @@ describe("a rule that answers with a filter", () => {
   });
 
   it("is refused from a Single's rule, which is one entry", async () => {
-    const settings: AccessTarget = {
+    const settings: JudgedTarget = {
       kind: "single",
+      departedPlugin: null,
       slug: "settings",
       access: { read: untypedRule(() => OWN) },
     };
@@ -1004,8 +1021,9 @@ describe("a rule that answers with a filter", () => {
     // A publish is judged by its own rule alone, so the update rule's answer,
     // however malformed, does not reach it.
     const update = vi.fn(() => ({ and: "x" }));
-    const target: AccessTarget = {
+    const target: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: { publish: () => true, update: untypedRule(update) },
     };
@@ -1035,8 +1053,9 @@ describe("a rule that answers with a filter", () => {
   it("keeps each caller's filter apart when a rule answers with one shared object", async () => {
     // A rule that writes the caller into one object it keeps, and answers it.
     const shared: Record<string, unknown> = {};
-    const posts: AccessTarget = {
+    const posts: JudgedTarget = {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: {
         read: untypedRule(({ user }) => {
@@ -1067,8 +1086,9 @@ describe("a rule that answers with a filter", () => {
 
   it("is refused from a Single's publish rule, the update rule never asked", async () => {
     const update = vi.fn(() => true);
-    const settings: AccessTarget = {
+    const settings: JudgedTarget = {
       kind: "single",
+      departedPlugin: null,
       slug: "settings",
       access: { publish: untypedRule(() => OWN), update: untypedRule(update) },
     };

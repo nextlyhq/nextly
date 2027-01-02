@@ -20,6 +20,7 @@ import { isSuperAdminOrRefuse } from "../services/lib/permissions";
 
 import { isSuperAdmin } from "./access/actor";
 import { readsEntity } from "./access/entity-read";
+import type { EntityKindRead } from "./access/removed-with-plugin";
 import { rememberRouteVerdict } from "./access/request-memo";
 import { actorForKey, userIsSuperAdmin } from "./access/resolve-actor";
 import { holdsPermissionAnswer } from "./access/route-gate-adapters";
@@ -111,9 +112,11 @@ export function readAccessCaller(caller: ReadCaller): ReadAccessCaller {
  */
 export async function canReadEntity(
   slug: string,
-  caller: ReadAccessCaller
+  caller: ReadAccessCaller,
+  /** The kind the read is of, where the caller knows it ({@link entityReadFor}). */
+  kind?: EntityKindRead
 ): Promise<boolean> {
-  const read = await entityReadFor(slug, caller);
+  const read = await entityReadFor(slug, caller, kind);
   return read.allowed || read.filter !== undefined;
 }
 
@@ -129,12 +132,20 @@ export async function canReadEntity(
  */
 export async function entityReadFor(
   slug: string,
-  caller: ReadAccessCaller
+  caller: ReadAccessCaller,
+  /**
+   * The kind of entity the read is of, where the caller knows it: a
+   * collection and a Single may share a slug, and a departed plugin's entity
+   * of this kind is refused even where a live one of the other kind holds the
+   * slug. Unsaid, the slug is read as whatever it names now. `"both"`, for
+   * an answer keyed by slug alone, refuses a slug either kind departed.
+   */
+  kind?: EntityKindRead
 ): Promise<FilteredRead> {
   if (!caller.userId || !slug) return readOf(false);
   // Before the container is up there is no service to read rules from; the
   // reader answers as it does without one, which refuses a signed-in user.
-  const read = await readsEntity(slug, caller, getRBACService());
+  const read = await readsEntity(slug, caller, getRBACService(), kind);
   if (read.filter === undefined) return read;
   const kept = rememberRouteVerdict(
     {
@@ -355,15 +366,34 @@ const READABLE: EntityReadVerdict = { kind: "readable" };
 const REFUSED: EntityReadVerdict = { kind: "refused" };
 
 /**
+ * The kind of entity a batch read is of, where its caller knows it: one kind
+ * for every slug of a list that holds one kind, or each slug's own where the
+ * list mixes them. A slug it names no kind for is read as whatever it names
+ * now, as {@link entityReadFor} reads an unsaid kind.
+ */
+export type EntityKindsRead =
+  | "collection"
+  | "single"
+  | ((slug: string) => EntityKindRead | undefined);
+
+function kindRead(
+  kinds: EntityKindsRead | undefined,
+  slug: string
+): EntityKindRead | undefined {
+  return typeof kinds === "function" ? kinds(slug) : kinds;
+}
+
+/**
  * Each of `slugs`' verdict, decided one entity at a time by
- * {@link canReadEntity}, in {@link authorizationGroups}. With
- * `untilRuleCouldNotRun`, no group after one where a rule could not run is
- * asked: the caller ends the request with that rule.
+ * {@link canReadEntity}, in {@link authorizationGroups}, each of the kind
+ * `kinds` names for it. With `untilRuleCouldNotRun`, no group after one where
+ * a rule could not run is asked: the caller ends the request with that rule.
  */
 async function settleEntityReads(
   slugs: readonly string[],
   caller: ReadAccessCaller,
-  untilRuleCouldNotRun: boolean
+  untilRuleCouldNotRun: boolean,
+  kinds: EntityKindsRead | undefined
 ): Promise<Map<string, EntityReadVerdict>> {
   // DEDUPLICATED, because several callers name one entity more than once — a
   // dashboard offering two cards per collection asks about each twice — and a
@@ -388,7 +418,7 @@ async function settleEntityReads(
     // answers. That is the direction `canReadEntity` itself takes when RBAC is
     // unreachable.
     const settled = await Promise.allSettled(
-      group.map(slug => canReadEntity(slug, caller))
+      group.map(slug => canReadEntity(slug, caller, kindRead(kinds, slug)))
     );
     let couldNotRun = false;
     group.forEach((slug, index) => {
@@ -419,9 +449,10 @@ async function settleEntityReads(
  */
 export function entityReadVerdicts(
   slugs: readonly string[],
-  caller: ReadAccessCaller
+  caller: ReadAccessCaller,
+  kinds?: EntityKindsRead
 ): Promise<ReadonlyMap<string, EntityReadVerdict>> {
-  return settleEntityReads(slugs, caller, false);
+  return settleEntityReads(slugs, caller, false, kinds);
 }
 
 /**
@@ -436,14 +467,18 @@ export function entityReadVerdicts(
  *
  * Coarse only in WHAT it decides — whether an entity is in reach at all. The
  * per-row rules of whatever query follows still decide which documents come
- * back.
+ * back. `kinds` names the kind each slug is read as, where the caller knows
+ * it, so a departed plugin's entity of that kind is refused even where a live
+ * one of the other kind holds its slug.
  */
 export async function readableEntities(
   slugs: readonly string[],
-  caller: ReadAccessCaller
+  caller: ReadAccessCaller,
+  kinds?: EntityKindsRead
 ): Promise<Set<string>> {
   const allowed = new Set<string>();
-  for (const [slug, verdict] of await settleEntityReads(slugs, caller, true)) {
+  const settled = await settleEntityReads(slugs, caller, true, kinds);
+  for (const [slug, verdict] of settled) {
     // A rule that could not run never answered: the request ends with that,
     // not with its entity left out of the set as though refused.
     if (verdict.kind === "rule-could-not-run") throw verdict.error;

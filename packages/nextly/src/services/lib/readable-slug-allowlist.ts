@@ -83,7 +83,9 @@ export async function readableSlugsOfKind(
   const registry = await registeredSlugsOfKind(kind);
   if (!registry.reachable) return { slugs: [], reachable: false };
 
-  const readable = await readableEntities(registry.slugs, caller);
+  // Each slug is read as the kind listed, so a departed plugin's entity of
+  // that kind stays out even where a live one of the other kind holds its slug.
+  const readable = await readableEntities(registry.slugs, caller, kind);
   return {
     slugs: registry.slugs.filter(slug => readable.has(slug)),
     reachable: true,

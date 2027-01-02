@@ -12,7 +12,7 @@
  * (`gate-adapters`); every way in still answers from its own service, or its
  * absence, as it always has.
  */
-import type { AccessTarget } from "./decide";
+import type { AccessTarget, JudgedTarget } from "./decide";
 
 const declared = new Map<string, AccessTarget>();
 
@@ -36,10 +36,25 @@ export function declaredTarget(slug: string): AccessTarget | undefined {
  * The target as its app declared it: with the rules declared for its slug when
  * any were, else as given. What a way in hands the decision when it compares
  * today's answer with the decision's, whatever the access-control service's
- * state.
+ * state. A target already looked up keeps what was read of it
+ * (`departedPlugin`): the declared rules replace only its rules.
  */
+export function targetAsDeclared(target: JudgedTarget): JudgedTarget;
+export function targetAsDeclared(target: AccessTarget): AccessTarget;
 export function targetAsDeclared(target: AccessTarget): AccessTarget {
-  return declaredTarget(target.slug) ?? target;
+  const declaredOne = declaredTarget(target.slug);
+  if (declaredOne === undefined) return target;
+  if (!isJudged(target)) return declaredOne;
+  const judged: JudgedTarget = {
+    ...declaredOne,
+    departedPlugin: target.departedPlugin,
+  };
+  return judged;
+}
+
+/** Whether `target` was looked up for the decision (`withDepartedPlugin`). */
+function isJudged(target: AccessTarget): target is JudgedTarget {
+  return "departedPlugin" in target;
 }
 
 /** Forgets every declared rule, as a re-sync does before registering again. */

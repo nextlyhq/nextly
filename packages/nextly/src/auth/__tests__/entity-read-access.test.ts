@@ -11,13 +11,36 @@ const {
   registeredAccessSpy,
   actorForUserSpy,
   throwingActorSpy,
+  departures,
+  unreadable,
 } = vi.hoisted(() => ({
   hasSpy: vi.fn(),
   checkAccessSpy: vi.fn(),
   registeredAccessSpy: vi.fn(),
   actorForUserSpy: vi.fn(),
   throwingActorSpy: vi.fn(),
+  // Which plugin left each kind's entity of a slug; none unless a case says.
+  departures: {} as Partial<Record<"collection" | "single", string>>,
+  // Each kind whose registry cannot be read; none unless a case says.
+  unreadable: new Set<"collection" | "single">(),
 }));
+
+vi.mock(
+  "../../domains/dynamic-collections/services/removed-from-code-writes",
+  async importOriginal => ({
+    ...(await importOriginal<object>()),
+    departureOf: (kind: "collection" | "single") =>
+      unreadable.has(kind)
+        ? Promise.reject(new Error("registry unreadable"))
+        : Promise.resolve(
+            departures[kind] === undefined
+              ? "kept"
+              : { plugin: departures[kind] }
+          ),
+    departedPluginOf: (kind: "collection" | "single") =>
+      Promise.resolve(departures[kind] ?? null),
+  })
+);
 
 // A signed-in user's actor: their roles and grants, each lookup that fails
 // counted as holding nothing. Mocked so each case names the grants the
@@ -46,6 +69,7 @@ vi.mock("../../di/container", () => ({
 }));
 
 import { userActor } from "../access/actor";
+import { withLookupsThatFail } from "../access/lookup-failures";
 import { clearDeclaredTargets, declareTarget } from "../access/declared-rules";
 import {
   JUDGED_OTHERWISE,
@@ -57,6 +81,7 @@ import { apiKeyScope } from "../authenticated-scope";
 import {
   authorizationScheduler,
   canReadEntity,
+  entityReadVerdicts,
   readAccessCaller,
   readableEntities,
   type ReadAccessCaller,
@@ -102,6 +127,9 @@ beforeEach(() => {
 
 afterEach(() => {
   clearDeclaredTargets();
+  delete departures.collection;
+  delete departures.single;
+  unreadable.clear();
 });
 
 describe("canReadEntity — API key callers", () => {
@@ -509,4 +537,138 @@ describe("authorizationScheduler", () => {
   it("refuses a bound that would never let a decision start", () => {
     expect(() => authorizationScheduler(0)).toThrow();
   });
+});
+
+describe("canReadEntity — the kind the caller reads", () => {
+  // A live collection `settings` is registered; a departed plugin's Single
+  // shares its slug, which registers nothing.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hasSpy.mockReturnValue(true);
+    registeredAccessSpy.mockImplementation((slug: string) =>
+      slug === "settings" ? {} : undefined
+    );
+    departures.single = "@acme/shop";
+  });
+
+  it("refuses a departed plugin's Single, though a live collection holds its slug", async () => {
+    await expect(
+      canReadEntity("settings", apiKey(["read-settings"]), "single")
+    ).resolves.toBe(false);
+  });
+
+  it("reads the live collection where the read is of the collection", async () => {
+    await expect(
+      canReadEntity("settings", apiKey(["read-settings"]), "collection")
+    ).resolves.toBe(true);
+  });
+
+  it("reads the live entity the slug names where the caller does not say", async () => {
+    await expect(
+      canReadEntity("settings", apiKey(["read-settings"]))
+    ).resolves.toBe(true);
+  });
+});
+
+describe("readableEntities — the kind each slug is read as", () => {
+  // A live collection `settings` is registered, a departed plugin's Single
+  // shares its slug, and `posts` is a plain live collection.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hasSpy.mockReturnValue(true);
+    registeredAccessSpy.mockImplementation((slug: string) =>
+      slug === "settings" || slug === "posts" ? {} : undefined
+    );
+    departures.single = "@acme/shop";
+  });
+
+  const key = () => apiKey(["read-settings", "read-posts"]);
+
+  it("leaves out a departed plugin's Single where the list is of Singles", async () => {
+    const readable = await readableEntities(["settings"], key(), "single");
+    expect([...readable]).toEqual([]);
+  });
+
+  it("keeps the live collection where the list is of collections", async () => {
+    const readable = await readableEntities(["settings"], key(), "collection");
+    expect([...readable]).toEqual(["settings"]);
+  });
+
+  it("reads each slug as the kind its caller names for it", async () => {
+    const kinds = (slug: string) =>
+      slug === "settings" ? ("single" as const) : ("collection" as const);
+    const verdicts = await entityReadVerdicts(
+      ["settings", "posts"],
+      key(),
+      kinds
+    );
+    expect(verdicts.get("settings")).toEqual({ kind: "refused" });
+    expect(verdicts.get("posts")).toEqual({ kind: "readable" });
+  });
+
+  it("leaves out a slug both kinds hold where either departed, for an answer kept by slug", async () => {
+    const readable = await readableEntities(
+      ["settings", "posts"],
+      key(),
+      slug => (slug === "settings" ? "both" : "collection")
+    );
+    expect([...readable]).toEqual(["posts"]);
+  });
+
+  it("keeps a slug both kinds hold where neither departed", async () => {
+    delete departures.single;
+    const readable = await readableEntities(["settings"], key(), () => "both");
+    expect([...readable]).toEqual(["settings"]);
+  });
+});
+
+describe("entityReadVerdicts — a registry that cannot be read", () => {
+  // A live collection `settings` shares its slug with a Single whose registry
+  // cannot be read, and `posts` is a plain live collection, each read as the
+  // answers kept by slug alone read them.
+  beforeEach(() => {
+    vi.clearAllMocks();
+    hasSpy.mockReturnValue(true);
+    registeredAccessSpy.mockImplementation((slug: string) =>
+      slug === "settings" || slug === "posts" ? {} : undefined
+    );
+    unreadable.add("single");
+  });
+
+  const key = () => apiKey(["read-settings", "read-posts"]);
+  const kinds = (slug: string) =>
+    slug === "settings" ? ("both" as const) : ("collection" as const);
+
+  it("refuses the entity for a reader that refuses rather than fails", async () => {
+    const verdicts = await entityReadVerdicts(
+      ["settings", "posts"],
+      key(),
+      kinds
+    );
+    expect(verdicts.get("settings")).toEqual({ kind: "refused" });
+    expect(verdicts.get("posts")).toEqual({ kind: "readable" });
+    const readable = await readableEntities(
+      ["settings", "posts"],
+      key(),
+      kinds
+    );
+    expect([...readable]).toEqual(["posts"]);
+  });
+
+  it.each(["every", "roles"] as const)(
+    "leaves the entity unanswered, never readable, for a reader that hears of failures (%s)",
+    async which => {
+      const verdicts = await withLookupsThatFail(
+        () => entityReadVerdicts(["settings", "posts"], key(), kinds),
+        which
+      );
+      expect(verdicts.get("settings")).toMatchObject({ kind: "unanswered" });
+      expect(verdicts.get("posts")).toEqual({ kind: "readable" });
+      const readable = await withLookupsThatFail(
+        () => readableEntities(["settings", "posts"], key(), kinds),
+        which
+      );
+      expect([...readable]).toEqual(["posts"]);
+    }
+  );
 });

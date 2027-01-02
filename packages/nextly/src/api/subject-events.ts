@@ -551,7 +551,7 @@ async function authorizeLiveDocument(
 ): Promise<readonly string[]> {
   const { user } = caller;
   if (user === undefined) throw refused(subject, "anonymous");
-  if (!(await canReadEntity(subject.slug, readerOf(caller)))) {
+  if (!(await canReadEntity(subject.slug, readerOf(caller), subject.kind))) {
     throw refused(subject, "document-type-not-readable");
   }
   // The hooks see what they would on the caller's own read of the document.

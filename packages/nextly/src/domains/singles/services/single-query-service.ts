@@ -510,6 +510,18 @@ export async function checkSingleAccess(params: {
       ...errorEnvelopeFields(error),
     };
   }
+  if (answer.answer === "explained") {
+    // A refusal the caller is told the reason for (a departed plugin's
+    // Single, to a caller holding the permission): its own code, status and
+    // words.
+    return {
+      success: false,
+      statusCode: answer.error.statusCode,
+      message: answer.error.publicMessage,
+      refusalReason: `${operation} on single "${slug}": ${answer.error.code}`,
+      ...errorEnvelopeFields(answer.error),
+    };
+  }
   if (answer.answer === "missing") {
     // The missing Single's own answer, data and all, so nothing in it tells
     // the two apart; only the server's reason is added.

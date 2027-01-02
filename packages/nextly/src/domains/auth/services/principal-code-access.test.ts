@@ -145,6 +145,7 @@ describe("a call made by anyone else", () => {
     });
     await decide(staff, "read", {
       kind: "collection",
+      departedPlugin: null,
       slug: "orders",
       access: {
         read: ctx => {

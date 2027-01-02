@@ -275,9 +275,11 @@ class DashboardPinsService {
   ): Promise<Map<string, DocumentHeading>> {
     const headings = new Map<string, DocumentHeading>();
     if (slugs.length === 0) return headings;
+    // Collection pins only, so each is read as a collection.
     const readable = await readableEntities(
       [...new Set(slugs)],
-      readAccessCaller(caller)
+      readAccessCaller(caller),
+      "collection"
     );
     await Promise.all(
       [...new Set(slugs)]

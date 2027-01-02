@@ -17,6 +17,10 @@
  * adapter: the two have always run the same steps for a session and a key.
  * A plugin's person never reaches a route gate, so none is asked here.
  */
+import {
+  registryRowsInHand,
+  type RegistryLookup,
+} from "../../domains/dynamic-collections/services/removed-from-code-writes";
 import { parsePermissionSlug } from "../../plugins/routes/permission-slug";
 import { permissionSlug } from "../../schemas/_zod/rbac";
 import {
@@ -37,14 +41,21 @@ import { getRBACService, type ReadAccessCaller } from "../code-access";
 import type { AuthContext } from "../middleware";
 
 import { isSuperAdmin, type Actor, type KeyActor } from "./actor";
-import { decide, decidePermission, type AccessTarget } from "./decide";
+import {
+  decide,
+  decidePermission,
+  targetRefusal,
+  type AccessTarget,
+  type JudgedTarget,
+} from "./decide";
 import { declaredTarget } from "./declared-rules";
 import { aboutSubject, deviate } from "./deviations";
 import {
-  collectionGateVerdict,
+  routeEntityGateVerdict,
   type CollectionQuestion,
   type GateVerdict,
 } from "./gate-adapters";
+import { withDepartedPluginOfSlug } from "./removed-with-plugin";
 import {
   actorForKey,
   actorForUser,
@@ -215,7 +226,7 @@ const UNAUTHENTICATED: GateVerdict = Object.freeze({
  * The verdict for a visitor, a request carrying no credential, on an action
  * of the collection or Single a route names: the one decision with the
  * Public role's grants, exactly as a checked call with no user is judged
- * (`collectionGateVerdict` with no user). Anything that is not an entity's
+ * (`routeEntityGateVerdict` with no user). Anything that is not an entity's
  * operation needs a signed-in caller: a visitor holds no permission but what
  * the Public role grants on entities.
  */
@@ -232,7 +243,7 @@ export function routeVisitorVerdict(
   if (!asksTheEntity(action, resource, registered)) {
     return Promise.resolve(UNAUTHENTICATED);
   }
-  return collectionGateVerdict({
+  return routeEntityGateVerdict({
     slug: resource,
     action: action as AccessOperation,
     principal: null,
@@ -712,7 +723,7 @@ function gateVerdict(
   if (!asksTheEntity(action, resource, registered)) {
     return permissionVerdict(caller, action, resource, rules, executor);
   }
-  return collectionGateVerdict({
+  return routeEntityGateVerdict({
     slug: resource,
     action: action as AccessOperation,
     // A key's rule falls back to the user's roles without its own; a
@@ -805,9 +816,13 @@ export function anyPermissionVerdict(
 /** {@link anyPermissionVerdict}, for the caller a gate judges. */
 async function anyPermissionVerdictOf(
   caller: GateCaller,
-  permissions: readonly RoutePermission[],
+  asked: readonly RoutePermission[],
   rules: RouteRules
 ): Promise<GateVerdict> {
+  // A permission on a departed plugin's entity, refused to this caller, is
+  // left out before any one of them is held.
+  const permissions = await withoutDeparted(caller, asked, rules);
+  if (permissions.length === 0) return verdictOf(false);
   // A retired `manage-` permission in the list is asked as the single gate
   // asks it, held only by the four plain permissions it stood for, never by
   // its own stored row; the rest are asked together, any one of them doing.
@@ -874,29 +889,131 @@ async function anyDecided(
   return false;
 }
 
+/** The target `resource` declares rules for, with or without the service; none for no resource. */
+function declaredOf(
+  resource: string,
+  rules: RouteRules
+): AccessTarget | undefined {
+  return resource === ""
+    ? undefined
+    : (declaredTarget(resource) ?? rules?.getRegisteredTarget(resource));
+}
+
+/**
+ * Whether one permission is an entity's operation on a collection or Single
+ * whose plugin left the configuration, refused to `actor` (`targetRefusal`).
+ * Asked ahead of every answer here that is given without the decision (a
+ * permission held, a schema list, any one of several permissions), so none
+ * passes a caller the decision refuses. `asked.kind`, where the asker knows
+ * it, reads that kind's departure past a live entity of the other kind under
+ * the same slug; a permission alone names no kind, and goes by the live
+ * entity. `asked.lookup` answers from registry rows the asker already read.
+ */
+async function departedRefuses(
+  actor: Actor,
+  action: string,
+  resource: string,
+  rules: RouteRules,
+  asked: LookupAsked = {}
+): Promise<boolean> {
+  const declared = declaredOf(resource, rules);
+  if (!asksTheEntity(action, resource, declared)) return false;
+  let target: JudgedTarget;
+  try {
+    target = await withDepartedPluginOfSlug(
+      resource,
+      declared,
+      lookupOptions(asked)
+    );
+  } catch {
+    // A registry that cannot be read refuses rather than lets through.
+    return true;
+  }
+  return targetRefusal(actor, target) !== null;
+}
+
+/**
+ * The permissions of `permissions` that a departed plugin's entity does not
+ * refuse the caller: one that does counts for nothing, as the decision
+ * refuses it. The caller is looked up only where one names such an entity.
+ */
+async function withoutDeparted(
+  caller: GateCaller,
+  permissions: readonly RoutePermission[],
+  rules: RouteRules
+): Promise<readonly RoutePermission[]> {
+  let actor: Promise<Actor> | undefined;
+  const kept: RoutePermission[] = [];
+  for (const permission of permissions) {
+    const declared = declaredOf(permission.resource, rules);
+    if (asksTheEntity(permission.action, permission.resource, declared)) {
+      let target: JudgedTarget;
+      try {
+        target = await withDepartedPluginOfSlug(permission.resource, declared);
+      } catch {
+        // A registry that cannot be read counts the permission for nothing.
+        continue;
+      }
+      if (
+        target.departedPlugin !== null &&
+        targetRefusal(await (actor ??= actorOf(caller)), target) !== null
+      ) {
+        continue;
+      }
+    }
+    kept.push(permission);
+  }
+  return kept;
+}
+
+/** What an asker that knows more than the slug hands the departure lookup. */
+interface LookupAsked {
+  /** The kind it reads, where it knows it. */
+  readonly kind?: "collection" | "single";
+  /** Registry rows it already read, answered without reading them again. */
+  readonly lookup?: RegistryLookup;
+}
+
+/**
+ * The departure lookup's options for `asked`: the kind's departure, read past
+ * a live entity of the other kind, where the asker knows the kind, and none
+ * where it does not, so the live entity the slug names is judged; its rows
+ * in hand, where it has them.
+ */
+function lookupOptions(asked: LookupAsked): {
+  kind?: "collection" | "single";
+  fallback?: boolean;
+  lookup?: RegistryLookup;
+} {
+  return {
+    ...(asked.kind === undefined ? {} : { kind: asked.kind, fallback: false }),
+    ...(asked.lookup === undefined ? {} : { lookup: asked.lookup }),
+  };
+}
+
 /**
  * The decision's answer for one permission: an entity's operation asked of
  * the target with the rules it declares, whether or not the access-control
  * service is there to read them, and anything else of the permission alone,
- * as {@link gateVerdict} routes them.
+ * as {@link gateVerdict} routes them. `asked` as {@link departedRefuses}
+ * reads it.
  */
 async function decidedOne(
   actor: Actor,
   action: string,
   resource: string,
-  rules: RouteRules
+  rules: RouteRules,
+  asked: LookupAsked = {}
 ): Promise<boolean> {
-  const declared =
-    resource === ""
-      ? undefined
-      : (declaredTarget(resource) ?? rules?.getRegisteredTarget(resource));
+  const declared = declaredOf(resource, rules);
   if (!asksTheEntity(action, resource, declared)) {
     return decidePermission(actor, action, resource).allowed;
   }
-  const target: AccessTarget = declared ?? {
-    kind: "collection",
-    slug: resource,
-  };
+  const target = await withDepartedPluginOfSlug(
+    resource,
+    declared,
+    lookupOptions(asked)
+  );
   return allowsSome(
     await decide(actor, action as AccessOperation, target),
     action
@@ -1049,6 +1166,7 @@ async function heldPermission(
     // A key carrying its maker's super-admin authority holds every
     // permission, as a super-admin's session does.
     if (isSuperAdmin(actor)) return true;
+    if (await departedRefuses(actor, action, resource, rules)) return false;
     // A retired `manage-` permission is held as the route gate holds it: by
     // all four plain permissions it stood for, which the decision asks.
     const byPermission = decidePermission(actor, action, resource).allowed;
@@ -1154,6 +1272,11 @@ function refusedWithoutService(
 /** A collection the schema list may show, by its slug. */
 export interface ListedCollection {
   readonly slug: string;
+  /**
+   * The registry row's source, where the list read it: the departure check
+   * answers from it rather than reading each row again.
+   */
+  readonly source?: string | null;
 }
 
 /**
@@ -1171,13 +1294,18 @@ export async function schemaListed<T extends ListedCollection>(
   rules: RouteRules
 ): Promise<T[]> {
   const caller = callerOf(auth);
+  // The registry rows the list read answer each collection's departure, so
+  // judging the list reads no row a second time.
+  const inHand = registryRowsInHand("collection", collections);
   if (caller.key) {
     const key = caller.key;
     const actor = keyActorOf(caller, key);
     // A key carrying its maker's super-admin authority is shown every one,
     // as a super-admin's session is.
     if (isSuperAdmin(actor)) return [...collections];
-    return keptWhere(collections, slug => readByPermission(actor, slug, rules));
+    return keptWhere(collections, slug =>
+      readByPermission(actor, slug, rules, inHand)
+    );
   }
   if (await userIsSuperAdmin(caller.userId)) return [...collections];
   // A lookup that fails counts as holding nothing of its kind, so a failed
@@ -1187,7 +1315,9 @@ export async function schemaListed<T extends ListedCollection>(
   // The super-admin authority the actor's roles carry counts too: it is what
   // each collection's permission check passed first, and it holds when the
   // cached check above failed but the roles were read.
-  return keptWhere(collections, slug => readByPermission(actor, slug, rules));
+  return keptWhere(collections, slug =>
+    readByPermission(actor, slug, rules, inHand)
+  );
 }
 
 async function keptWhere<T extends ListedCollection>(
@@ -1211,10 +1341,18 @@ async function keptWhere<T extends ListedCollection>(
 async function readByPermission(
   actor: Actor,
   slug: string,
-  rules: RouteRules
+  rules: RouteRules,
+  lookup: RegistryLookup
 ): Promise<boolean> {
+  // A departed plugin's collection is listed to a super-admin alone, who alone
+  // may read it. The list holds collections, so a collection's departure is
+  // read even where a live Single holds its slug, from the row the list read.
+  const asked: LookupAsked = { kind: "collection", lookup };
+  if (await departedRefuses(actor, "read", slug, rules, asked)) {
+    return false;
+  }
   const byPermission = decidePermission(actor, "read", slug).allowed;
   return deviate("schema-list-ignores-rules", byPermission, () =>
-    decidedOne(actor, "read", slug, rules)
+    decidedOne(actor, "read", slug, rules, asked)
   );
 }

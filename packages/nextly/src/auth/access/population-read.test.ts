@@ -14,11 +14,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
 import { apiKeyScope } from "../authenticated-scope";
 
-const { failingClosedSpy, throwingSpy, visitorSpy } = vi.hoisted(() => ({
-  failingClosedSpy: vi.fn(),
-  throwingSpy: vi.fn(),
-  visitorSpy: vi.fn(),
-}));
+const { failingClosedSpy, throwingSpy, visitorSpy, departures } = vi.hoisted(
+  () => ({
+    failingClosedSpy: vi.fn(),
+    throwingSpy: vi.fn(),
+    visitorSpy: vi.fn(),
+    // Which plugin left each kind's entity of the slug read; none, as no
+    // configuration is published, unless a case says otherwise.
+    departures: {} as Partial<Record<"collection" | "single", string>>,
+  })
+);
+
+vi.mock(
+  "../../domains/dynamic-collections/services/removed-from-code-writes",
+  async importOriginal => ({
+    ...(await importOriginal<object>()),
+    departureOf: (kind: "collection" | "single") =>
+      Promise.resolve(
+        departures[kind] === undefined ? "kept" : { plugin: departures[kind] }
+      ),
+    departedPluginOf: (kind: "collection" | "single") =>
+      Promise.resolve(departures[kind] ?? null),
+  })
+);
 
 // The user's actor, each lookup that fails counted as holding nothing. The
 // resolver that throws on a failed lookup throws here, so a reader that
@@ -67,6 +85,8 @@ beforeEach(() => {
 
 afterEach(() => {
   clearDeclaredTargets();
+  delete departures.collection;
+  delete departures.single;
 });
 
 describe("an API key", () => {
@@ -352,5 +372,30 @@ describe("a user handed in naming the super-admin role", () => {
     await expect(
       relatedRowReads("posts", { user: named, principal: null }, service())
     ).resolves.toEqual({ allowed: true });
+  });
+});
+
+describe("a departed plugin's collection", () => {
+  it("is withheld, though a live Single of its slug is what the service registers", async () => {
+    departures.collection = "@acme/shop";
+    const scope = apiKeyScope(
+      [{ slug: "read-posts", action: "read", resource: "posts" }],
+      ["editor"]
+    );
+    const liveSingle = {
+      getRegisteredTarget: (slug: string) =>
+        slug === "posts"
+          ? { kind: "single", slug, access: { read: () => true } }
+          : undefined,
+      checkAccessApplyingFilter,
+    } as unknown as RBACAccessControlService;
+
+    await expect(
+      relatedRowReads(
+        "posts",
+        { user: owner, scope, principal: null },
+        liveSingle
+      )
+    ).resolves.toEqual({ allowed: false });
   });
 });

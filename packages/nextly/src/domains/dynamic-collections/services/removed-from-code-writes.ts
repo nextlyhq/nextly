@@ -81,7 +81,7 @@ export function restoreDeclaredEntities(
 }
 
 /** The registry row's identity, or null when the registry holds none. */
-type RegistryLookup = (
+export type RegistryLookup = (
   kind: RemovableEntityKind,
   slug: string,
   executor?: unknown
@@ -139,6 +139,95 @@ export async function entityRemovedFromCode(
   options: { executor?: unknown; lookup?: RegistryLookup } = {}
 ): Promise<boolean> {
   return (await removedRow(kind, slug, options)) !== undefined;
+}
+
+/**
+ * Read for a decision about reading: through the registry row cache outside a
+ * transaction, which follows the registry's own count of writes, and on the
+ * caller's transaction within one. A Single's lookup reads through the cache
+ * already.
+ */
+const readRegistryRowForRead: RegistryLookup = async (kind, slug, executor) =>
+  kind === "single" || executor !== undefined
+    ? readRegistryRow(kind, slug, executor)
+    : getService("collectionRegistryService").getCollectionBySlugForRead(slug);
+
+/**
+ * A lookup answering from registry rows a caller already read, for a list
+ * that judges each row it read: a row of `kind` it holds is answered as read,
+ * and anything else is read by `otherwise`, the registry row cache unless
+ * said. A row that does not carry its `source` is read again, so it never
+ * reads as kept.
+ */
+export function registryRowsInHand(
+  kind: RemovableEntityKind,
+  rows: readonly { slug?: string | null; source?: string | null }[],
+  otherwise: RegistryLookup = readRegistryRowForRead
+): RegistryLookup {
+  const bySlug = new Map<
+    string,
+    { slug?: string | null; source?: string | null }
+  >();
+  for (const row of rows) {
+    if (typeof row.slug === "string" && row.source !== undefined) {
+      bySlug.set(row.slug, row);
+    }
+  }
+  return (asked, slug, executor) => {
+    const row = asked === kind ? bySlug.get(slug) : undefined;
+    return row === undefined
+      ? otherwise(asked, slug, executor)
+      : Promise.resolve(row);
+  };
+}
+
+/**
+ * The plugin whose departure left `slug`'s entity removed from code, or
+ * `null`: the entity is declared, is no plugin's, or is not removed. The one
+ * decision {@link refuseWriteIfRemovedFromCode} makes, narrowed to an entity a
+ * plugin contributed, for the access decision about reading it
+ * (`withDepartedPlugin`). An entity the app's own code stopped declaring is
+ * not among them: the next migration retires it with its data.
+ *
+ * A declared slug, or a process that published no configuration, reads
+ * nothing. Another slug reads its registry row through the registry row
+ * cache, so a change made elsewhere is seen within
+ * `REGISTRY_ROW_STALENESS_MS`.
+ */
+export async function departedPluginOf(
+  kind: RemovableEntityKind,
+  slug: string,
+  options: { executor?: unknown; lookup?: RegistryLookup } = {}
+): Promise<string | null> {
+  const departure = await departureOf(kind, slug, options);
+  return typeof departure === "object" ? departure.plugin : null;
+}
+
+/**
+ * What the registry says of `slug`'s entity of `kind`, for a read: its plugin
+ * left the configuration (`{ plugin }`), it is kept by this configuration or
+ * cannot be told apart from one that is (`"kept"`), or the registry holds no
+ * entity of that kind under the slug (`"absent"`). A collection and a Single
+ * may share a slug, so a way in that does not know the kind it reads asks the
+ * other kind only where the first is absent, never past a live entity.
+ */
+export async function departureOf(
+  kind: RemovableEntityKind,
+  slug: string,
+  options: { executor?: unknown; lookup?: RegistryLookup } = {}
+): Promise<{ readonly plugin: string } | "kept" | "absent"> {
+  const slugs = declaredOfKind(kind);
+  if (slugs === undefined || slugs.has(slug)) return "kept";
+  const row = await (options.lookup ?? readRegistryRowForRead)(
+    kind,
+    slug,
+    options.executor
+  );
+  if (row === null) return "absent";
+  const plugin = registryRowRemovedFromCode(kind, row)
+    ? pluginOfSource(row.source)
+    : undefined;
+  return plugin === undefined ? "kept" : { plugin };
 }
 
 /** The registry row of the entity `slug` names, where that is removed from code. */

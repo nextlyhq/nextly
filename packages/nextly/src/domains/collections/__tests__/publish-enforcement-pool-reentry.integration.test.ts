@@ -309,6 +309,7 @@ describePg(
             });
             const decision = await decide(actor, "publish", {
               kind: "collection",
+              departedPlugin: null,
               slug: RBAC_SLUG,
             });
             return decision.allowed;

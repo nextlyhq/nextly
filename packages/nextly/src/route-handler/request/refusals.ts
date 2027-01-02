@@ -15,6 +15,7 @@ import { readOrGenerateRequestId } from "../../api/request-id";
 // hand-rolled `{ data: <payload> }` envelope.
 import { withSessionCacheHeaders } from "../../api/response-shapes";
 import { crossSiteSessionWrite } from "../../auth/csrf/cross-site-session-write";
+import { NextlyError } from "../../errors/nextly-error";
 import { ruleCouldNotRunIn } from "../../errors/rule-could-not-run";
 
 /**
@@ -23,22 +24,37 @@ import { ruleCouldNotRunIn } from "../../errors/rule-could-not-run";
  * person's 401 or 403 to another hides from them what they may read.
  */
 /**
- * The answer for a route whose gate asked a rule that could not run, its own
- * query having waited out the bound for a database connection: 503 with the
- * rule's subject and the retry hint, built and RETURNED as the refusals beside
- * it are, since the gate runs outside the dispatcher's error mapping and a
- * throw would surface as the framework's bare 500. Anything else the gate
- * throws is rethrown as before.
+ * The answer for a route whose gate threw an answer meant for its caller,
+ * built and RETURNED as the refusals beside it are, since the gate runs
+ * outside the dispatcher's error mapping and a throw would surface as the
+ * framework's bare 500:
+ *
+ * - a rule that could not run, its own query having waited out the bound for
+ *   a database connection: 503 with the rule's subject and the retry hint;
+ * - a departed plugin's collection or Single refused to a caller holding the
+ *   permission: 409 `ENTITY_REMOVED_FROM_CODE`, its sentence and its
+ *   `{ kind, slug }`, as the write guard answers a write, which the admin's
+ *   write hooks read.
+ *
+ * Anything else the gate throws is rethrown.
  */
 export function gateRuleCouldNotRun(req: Request, error: unknown): Response {
-  const couldNotRun = ruleCouldNotRunIn(error);
-  if (!couldNotRun) throw error;
-  // Who asked decides which rule ran, so no shared cache may replay it.
+  const answer = ruleCouldNotRunIn(error) ?? removedWithPluginIn(error);
+  if (!answer) throw error;
+  // Who asked decides which rule ran, and whether the refusal names its
+  // plugin, so no shared cache may replay it.
   return withSessionCacheHeaders(
-    buildErrorResponse(couldNotRun, {
+    buildErrorResponse(answer, {
       requestId: readOrGenerateRequestId(req),
     })
   );
+}
+
+/** The departed plugin's refusal `error` is, where it is that refusal. */
+function removedWithPluginIn(error: unknown): NextlyError | undefined {
+  return NextlyError.is(error) && error.code === "ENTITY_REMOVED_FROM_CODE"
+    ? error
+    : undefined;
 }
 
 /**

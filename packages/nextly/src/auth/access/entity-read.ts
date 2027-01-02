@@ -25,10 +25,21 @@ import type { ReadAccessCaller } from "../code-access";
 
 import { holdsPermission, isSuperAdmin, type Actor } from "./actor";
 import { superAdminRefusedOn } from "./closed-to-super-admin-refusal";
-import { declaresRule, type AccessTarget } from "./decide";
+import {
+  declaresRule,
+  targetRefusal,
+  type AccessTarget,
+  type JudgedTarget,
+} from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
+import { failedChecksAreHeard } from "./lookup-failures";
 import { decidedRead as decided, filteredRead } from "./read-decision";
+import {
+  withDepartedPluginOfEitherKind,
+  withDepartedPluginOfSlug,
+  type EntityKindRead,
+} from "./removed-with-plugin";
 import { actorForKey, actorForUserFailingClosed } from "./resolve-actor";
 import { readOf, type FilteredRead } from "./rule-answer";
 
@@ -56,7 +67,7 @@ async function keyReads(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<FilteredRead> {
   const actor = keyActorOf(caller);
   // A key carrying its maker's super-admin authority reads every entity a
@@ -78,7 +89,7 @@ async function userReads(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<FilteredRead> {
   // A lookup that fails counts as holding nothing of its kind, so the read
   // is refused rather than failed.
@@ -122,8 +133,8 @@ async function namesASingle(
 
 /**
  * The target a read of `slug` by `caller` is judged against, and whether a
- * collection's closure mark refuses it to them: the one answer every way in
- * that asks the mark takes.
+ * collection's closure mark, or its plugin having left the configuration,
+ * refuses it to them: the one answer every way in that asks the mark takes.
  *
  * A mark on `slug` refuses a super-admin, or a key with super-admin
  * authority, before the shortcuts that pass them, and only on a collection:
@@ -139,13 +150,81 @@ async function namesASingle(
  * (a deleted document states the kind it belonged to). A read of a
  * collection's content keeps the mark whatever the slug names now; only a
  * read of a Single's, or of whatever the slug is now, can lift it.
+ *
+ * `kind` is the kind of entity the read is of, where the caller knows it but
+ * asks the mark as for whatever the slug is now: it decides only which kind's
+ * departure is read, so a live entity of the other kind holding the slug
+ * never stands in for a departed one. `reading`, where given, decides both.
+ * `"both"`, for an answer keyed by slug alone, reads either kind's departure
+ * (`withDepartedPluginOfEitherKind`).
  */
 export async function closureVerdict(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined,
   reading?: "collection" | "single",
-  snapshot?: ContentRegistrySnapshot
+  snapshot?: ContentRegistrySnapshot,
+  kind?: EntityKindRead
+): Promise<{ target: JudgedTarget; refused: false } | { refused: true }> {
+  const marked = await closureMark(slug, caller, rbac, reading, snapshot);
+  if (marked.refused) return { refused: true };
+  let target: JudgedTarget;
+  try {
+    // The slug is read as the kind the read is of, where the caller knows
+    // it, even where a live entity of the other kind holds the slug; where it
+    // does not, the Single the registry names, or either kind: a departed
+    // plugin registers nothing.
+    const registered =
+      marked.target.kind === "single"
+        ? marked.target
+        : rbac?.getRegisteredTarget(slug);
+    const asked = reading ?? kind;
+    target =
+      asked === "both"
+        ? await withDepartedPluginOfEitherKind(slug, registered)
+        : await withDepartedPluginOfSlug(slug, registered, {
+            kind: asked ?? "collection",
+            fallback: asked === undefined,
+          });
+  } catch (error) {
+    // A registry that cannot be read leaves unknown whether the entity left
+    // with its plugin, which is a check that could not be answered, as a
+    // caller's lookup that cannot be read is. A reader that says when its
+    // answer is incomplete (`withLookupsThatFail`) hears of it, so the entity
+    // is left unanswered; every other reader refuses the read. Either way the
+    // entity is not read.
+    if (failedChecksAreHeard()) throw error;
+    return { refused: true };
+  }
+  if (await departedRefuses(caller, target)) return { refused: true };
+  return { target, refused: false };
+}
+
+/**
+ * Whether `target`'s plugin left the configuration and `caller` is not a
+ * super-admin (`targetRefusal`), so the read is refused before the shortcuts
+ * that answer without the decision. The caller is looked up only for a
+ * departed plugin's target.
+ */
+async function departedRefuses(
+  caller: ReadAccessCaller,
+  target: JudgedTarget
+): Promise<boolean> {
+  if (target.departedPlugin === null) return false;
+  const actor =
+    caller.authMethod === "api-key"
+      ? keyActorOf(caller)
+      : await actorForUserFailingClosed(caller.userId);
+  return targetRefusal(actor, target) !== null;
+}
+
+/** The registered target, and whether a collection's closure mark refuses it to `caller`. */
+async function closureMark(
+  slug: string,
+  caller: ReadAccessCaller,
+  rbac: RBACAccessControlService | undefined,
+  reading: "collection" | "single" | undefined,
+  snapshot: ContentRegistrySnapshot | undefined
 ): Promise<{ target: AccessTarget; refused: boolean }> {
   const target = targetOf(slug, rbac);
   const marked = await superAdminRefusedOn(slug, {
@@ -169,10 +248,20 @@ export async function closureVerdict(
 export async function readsEntity(
   slug: string,
   caller: ReadAccessCaller,
-  rbac: RBACAccessControlService | undefined
+  rbac: RBACAccessControlService | undefined,
+  /** The kind the read is of, where the caller knows it (`closureVerdict`). */
+  kind?: EntityKindRead
 ): Promise<FilteredRead> {
-  const { target, refused } = await closureVerdict(slug, caller, rbac);
-  if (refused) return readOf(false);
+  const closure = await closureVerdict(
+    slug,
+    caller,
+    rbac,
+    undefined,
+    undefined,
+    kind
+  );
+  if (closure.refused) return readOf(false);
+  const { target } = closure;
   return caller.authMethod === "api-key"
     ? keyReads(slug, caller, rbac, target)
     : userReads(slug, caller, rbac, target);

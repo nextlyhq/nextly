@@ -11,13 +11,13 @@
  * @module auth/access/read-decision
  */
 import type { Actor } from "./actor";
-import { decide, type AccessTarget } from "./decide";
+import { decide, type JudgedTarget } from "./decide";
 import { allowsSome, filteredReadOf, type FilteredRead } from "./rule-answer";
 
 /** The decision about reading `target`, for a deviation to compare with. */
 export async function decidedRead(
   actor: Actor,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<boolean> {
   return allowsSome(await decide(actor, "read", target), "read");
 }
@@ -25,7 +25,7 @@ export async function decidedRead(
 /** The decision about reading `target`, as a reader that applies a read rule's filter answers it. */
 export async function filteredRead(
   actor: Actor,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<FilteredRead> {
   return filteredReadOf(await decide(actor, "read", target), "read");
 }

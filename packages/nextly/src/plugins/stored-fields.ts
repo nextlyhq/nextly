@@ -766,7 +766,7 @@ async function assertMayRead(
   // update as an update in that language. A rule answering by language then
   // answers here as it does there.
   const read = await withRuleLanguage(language, () =>
-    entityReadFor(document.slug, readAccessCaller(identity))
+    entityReadFor(document.slug, readAccessCaller(identity), document.kind)
   );
   const refuse = (reason: string) =>
     NextlyError.forbidden({

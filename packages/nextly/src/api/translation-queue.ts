@@ -1148,7 +1148,10 @@ async function singleWork(args: {
       hasStatus: single.status === true,
       tableName: single.tableName ?? single.slug,
     })),
-    false
+    false,
+    // Read as Singles, so a departed plugin's Single is refused even where a
+    // live collection holds its slug.
+    "single"
   );
   const failed: string[] = [];
   const unanswerable: string[] = [];

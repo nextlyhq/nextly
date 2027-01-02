@@ -58,6 +58,7 @@ import {
 import { container } from "../../di/container";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import { kindsReadOf } from "../../services/lib/registered-content-slugs";
 import { isKeptOffDashboard } from "../widgets/kept-off-dashboard";
 import { WINDOW_KEYS_REFUSED, type WidgetQuery } from "../widgets/query";
 import type { ResolverOptions } from "../widgets/resolved-sources";
@@ -406,10 +407,14 @@ async function readableScope(caller: ReadCaller) {
   // Single kept off the dashboard has no edits counted or listed here, for any caller. Narrowed
   // AFTER the shared snapshot rather than inside it, because that snapshot also decides
   // visibility outside the dashboard.
+  // Each slug read as its registry names it, and one a collection and a
+  // Single both hold as both, so a departed entity of either kind keeps the
+  // slug out of a set that names it once (`kindsReadOf`).
   const readableSlugs = [
     ...(await readableEntities(
       [...scope.kinds.keys()],
-      readAccessCaller(caller)
+      readAccessCaller(caller),
+      kindsReadOf(scope)
     )),
   ].filter(slug => {
     const kind = scope.kinds.get(slug);

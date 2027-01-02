@@ -11,6 +11,7 @@
  * The gate presents the answer: a refusal here says only which kind it is,
  * and the gate words it.
  */
+import { NextlyError } from "../../errors/nextly-error";
 import type { Principal } from "../../plugins/principals/types";
 import type { AccessOperation } from "../../services/access/types";
 import { canonicalJson } from "../../shared/lib/canonical-json";
@@ -34,12 +35,15 @@ import {
   judge,
   outcomeAnswer,
   plainRule,
+  targetRefusal,
   type AccessTarget,
   type Decision,
+  type JudgedTarget,
   type RuleOutcome,
 } from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
+import { withDepartedPluginOfSlug } from "./removed-with-plugin";
 import {
   JUDGED_OTHERWISE,
   rememberRuleOutcome,
@@ -86,6 +90,16 @@ export type GateVerdict =
        */
       readonly refusal: "insufficient" | "unauthenticated" | "failed";
       readonly error?: unknown;
+    }
+  | {
+      readonly allowed: false;
+      /**
+       * The collection's or Single's plugin left the configuration, and the
+       * caller holds the permission it asked with, so it is told why
+       * (`error`): only a super-admin reads a departed plugin's data.
+       */
+      readonly refusal: "removed-with-plugin";
+      readonly error: NextlyError;
     };
 
 /**
@@ -95,6 +109,9 @@ export type GateVerdict =
  */
 export type RefusalAnswer =
   | { readonly answer: "failed"; readonly error: unknown }
+  // A refusal the caller is told the reason for, in the error's own words,
+  // code and status.
+  | { readonly answer: "explained"; readonly error: NextlyError }
   | { readonly answer: "missing" }
   | { readonly answer: "refused" };
 
@@ -113,6 +130,9 @@ export async function answerForRefusal(
 ): Promise<RefusalAnswer> {
   if (refused.refusal === "failed") {
     return { answer: "failed", error: refused.error };
+  }
+  if (refused.refusal === "removed-with-plugin") {
+    return { answer: "explained", error: refused.error };
   }
   if (!namesOne || refused.refusal !== "insufficient") {
     return { answer: "refused" };
@@ -159,7 +179,7 @@ const FILTER_APPLIED: ReadonlySet<AccessOperation> = new Set<AccessOperation>([
  * for any other answer, action or target.
  */
 function appliedFilterOf(
-  target: AccessTarget,
+  target: JudgedTarget,
   action: AccessOperation,
   outcome: RuleOutcome
 ): RuleFilter | undefined {
@@ -177,7 +197,7 @@ function appliedFilterOf(
  * are not judged by a filter yet.
  */
 function readFilterOf(
-  target: AccessTarget,
+  target: JudgedTarget,
   action: AccessOperation,
   outcome: RuleOutcome
 ): RuleFilter | undefined {
@@ -277,7 +297,7 @@ export type SingleQuestion = Omit<GateQuestion, "permissionWithoutService">;
 const decided = async (
   actor: Actor | Promise<Actor>,
   action: AccessOperation,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<boolean> =>
   allowsSome(
     await decide(await actor, action, targetAsDeclared(target)),
@@ -287,7 +307,22 @@ const decided = async (
 export function collectionGateVerdict(
   q: CollectionQuestion
 ): Promise<GateVerdict> {
-  return gateVerdict("collection", q);
+  return gateVerdict("collection", q, "known");
+}
+
+/**
+ * The collection gate's answer to a route, which names an entity by its slug
+ * alone: one `read-<slug>` covers a collection and a Single of that slug, so
+ * the route cannot say which kind it means. The entity the rules register
+ * under the slug is judged, and only where none is does the gate read which
+ * kind a departed plugin left. Every other asker knows the kind it reads and
+ * asks {@link collectionGateVerdict} or {@link singleGateVerdict}, whose
+ * departure is always the kind's own: only the route gate asks this one.
+ */
+export function routeEntityGateVerdict(
+  q: CollectionQuestion
+): Promise<GateVerdict> {
+  return gateVerdict("collection", q, "unknown");
 }
 
 /**
@@ -298,30 +333,97 @@ export function collectionGateVerdict(
 export async function singleGateVerdict(
   q: SingleQuestion
 ): Promise<GateVerdict> {
-  return gateVerdict("single", {
-    ...q,
-    scope: effectiveCallerScope(q.scope, q.user?.id),
-    // Without the service a signed-in user is allowed, the permission unread.
-    permissionWithoutService: () => Promise.resolve(true),
-  });
+  return gateVerdict(
+    "single",
+    {
+      ...q,
+      scope: effectiveCallerScope(q.scope, q.user?.id),
+      // Without the service a signed-in user is allowed, the permission unread.
+      permissionWithoutService: () => Promise.resolve(true),
+    },
+    "known"
+  );
 }
 
 /**
- * The registered target, as the access-control service resolves it; one with
- * no rules where nothing is registered, as without the service.
+ * The actor a gate question names, as the gate judges it: a plugin's person,
+ * a visitor, a key's scope, or a signed-in user by the roles their lookup
+ * finds.
  */
-function registeredTarget(
-  kind: "collection" | "single",
-  q: GateQuestion
-): AccessTarget {
-  return q.rules?.getRegisteredTarget(q.slug) ?? { kind, slug: q.slug };
+function actorOfQuestion(q: GateQuestion): Promise<Actor> | Actor {
+  if (q.principal !== null) return actorForPrincipal(q.principal);
+  if (!q.user) return visitorOf(q);
+  if (q.scope?.actorType === "apiKey") return actorForScope(q.scope, q.user);
+  return actorForUser(q.user.id, { executor: q.executor });
+}
+
+/**
+ * The refusal of a departed plugin's collection or Single (`targetRefusal`),
+ * asked before every other answer, since several pass a caller without
+ * asking the decision (a route's allow, a grant read without the service);
+ * `null` where the target is not departed, or the caller is a super-admin.
+ *
+ * A caller holding the permission it asked with is told the plugin left and
+ * how to bring it back, naming the kind the lookup found (a route asks the
+ * collection gate of a Single's slug too). Anyone else is refused as for any
+ * entity they may not act on, so the refusal names no plugin to them: a
+ * visitor is asked to sign in, as for any collection or Single the Public role
+ * does not open.
+ */
+async function departedVerdict(
+  q: GateQuestion,
+  target: JudgedTarget
+): Promise<GateVerdict | null> {
+  if (target.departedPlugin === null) return null;
+  // A visitor is never a super-admin: refused as for an entity the Public
+  // role does not open, asked to sign in, so a departed slug answers as any
+  // other does.
+  if (q.principal === null && !q.user) return UNAUTHENTICATED;
+  let actor: Actor;
+  try {
+    actor = await actorOfQuestion(q);
+  } catch (error) {
+    return { allowed: false, refusal: "failed", error };
+  }
+  if (targetRefusal(actor, target) === null) return null;
+  if (!holdsPermission(actor, q.action, q.slug)) return INSUFFICIENT;
+  return {
+    allowed: false,
+    refusal: "removed-with-plugin",
+    error: NextlyError.removedFromCode({
+      kind: target.kind,
+      slug: q.slug,
+      plugin: target.departedPlugin,
+      refused: q.action === "read" ? "read" : "change",
+    }),
+  };
 }
 
 async function gateVerdict(
   kind: "collection" | "single",
-  q: GateQuestion
+  q: GateQuestion,
+  /**
+   * Whether the asker knows the kind it reads (`known`: a service of that
+   * kind), whose departure is then read even where a live entity of the
+   * other kind holds the slug, or names the slug alone (`unknown`: the route
+   * gate, {@link routeEntityGateVerdict}).
+   */
+  kindOfSlug: "known" | "unknown"
 ): Promise<GateVerdict> {
-  const target = registeredTarget(kind, q);
+  // A registry that cannot be read answers as a caller's access that cannot
+  // be read: refused, not guessed.
+  let target: JudgedTarget;
+  try {
+    target = await withDepartedPluginOfSlug(
+      q.slug,
+      q.rules?.getRegisteredTarget(q.slug),
+      { executor: q.executor, kind, fallback: kindOfSlug === "unknown" }
+    );
+  } catch (error) {
+    return { allowed: false, refusal: "failed", error };
+  }
+  const departed = await departedVerdict(q, target);
+  if (departed) return departed;
   // A plugin's person is judged by the rule alone, and a target that declares
   // none, as every target does without the service, refuses them.
   if (q.principal !== null) {
@@ -355,7 +457,7 @@ async function gateVerdict(
 async function staffOrVisitorVerdict(
   kind: "collection" | "single",
   q: GateQuestion,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<GateVerdict> {
   const keyScope = q.scope?.actorType === "apiKey" ? q.scope : undefined;
   if (q.routeAuthorized) return routeAuthorizedVerdict(kind, q, target);
@@ -372,7 +474,7 @@ async function staffOrVisitorVerdict(
 async function routeAuthorizedVerdict(
   kind: "collection" | "single",
   q: GateQuestion,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<GateVerdict> {
   if (q.user && readsRouteFilter(kind, q, target)) {
     // The route's allow said only that the caller may act; the route kept
@@ -417,7 +519,7 @@ async function routeAuthorizedVerdict(
 function readsRouteFilter(
   kind: "collection" | "single",
   q: GateQuestion,
-  target: AccessTarget
+  target: JudgedTarget
 ): boolean {
   if (!FILTER_APPLIED.has(q.action) || kind !== "collection") return false;
   if (q.action === "read" && !q.appliesFilter) return false;
@@ -473,7 +575,7 @@ function ruleContextKeyOf(
 function askedOnce<T>(
   q: GateQuestion,
   actor: Exclude<Actor, { kind: "system" }>,
-  target: AccessTarget,
+  target: JudgedTarget,
   ask: () => Promise<T>,
   asked: "rule" | "rules"
 ): Promise<T> {
@@ -508,7 +610,7 @@ function answerOf(q: GateQuestion, decision: Decision): Promise<GateVerdict> {
 async function visitorVerdict(
   kind: "collection" | "single",
   q: GateQuestion,
-  target: AccessTarget
+  target: JudgedTarget
 ): Promise<GateVerdict> {
   // A Single refuses a visitor's publish before asking its rule.
   if (kind === "single" && isLifecycle(q.action)) return UNAUTHENTICATED;
@@ -542,7 +644,7 @@ async function visitorVerdict(
 function visitorRuleVerdict(
   visitor: VisitorActor,
   q: GateQuestion,
-  target: AccessTarget,
+  target: JudgedTarget,
   outcome: RuleOutcome
 ): GateVerdict | Promise<GateVerdict> {
   // A rule that answers `false` or fails refuses a visitor outright.
@@ -603,7 +705,7 @@ function visitorFilterVerdict(
 function visitorPassVerdict(
   visitor: VisitorActor,
   q: GateQuestion,
-  target: AccessTarget,
+  target: JudgedTarget,
   outcome: RuleOutcome
 ): GateVerdict {
   const decision = judge(visitor, q.action, target, { action: outcome });
@@ -613,7 +715,7 @@ function visitorPassVerdict(
 
 async function keyVerdict(
   q: GateQuestion,
-  target: AccessTarget,
+  target: JudgedTarget,
   scope: AuthenticatedScope,
   user: { id: string; roles?: string[] }
 ): Promise<GateVerdict> {
@@ -632,7 +734,7 @@ async function keyVerdict(
 /** A key's answer, `holds` saying whether it holds the permission. */
 async function grantJudgedVerdict(
   q: GateQuestion,
-  target: AccessTarget,
+  target: JudgedTarget,
   actor: KeyActor,
   holds: boolean
 ): Promise<GateVerdict> {
@@ -710,7 +812,7 @@ const allowedUserBefore = (value: unknown): boolean => Boolean(value);
 /** How a signed-in user's verdict is asked, by what the target declares. */
 interface UserAsk {
   readonly q: CollectionQuestion;
-  readonly target: AccessTarget;
+  readonly target: JudgedTarget;
   readonly userId: string;
   /** The user's whole actor, resolved only where a rule needs its context. */
   readonly looked: () => Promise<UserActor>;
@@ -718,7 +820,7 @@ interface UserAsk {
 
 async function userVerdict(
   q: GateQuestion,
-  target: AccessTarget,
+  target: JudgedTarget,
   user: { id: string }
 ): Promise<GateVerdict> {
   const ask: UserAsk = {

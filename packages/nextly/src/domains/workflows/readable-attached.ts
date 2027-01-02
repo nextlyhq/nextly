@@ -11,10 +11,12 @@
  * @module domains/workflows/readable-attached
  */
 
+import type { EntityKindRead } from "../../auth/access/removed-with-plugin";
 import {
   readableEntities,
   type ReadAccessCaller,
 } from "../../auth/entity-read-access";
+import { registeredContentSnapshot } from "../../services/lib/registered-content-slugs";
 
 import { registeredWorkflows } from "./registry";
 
@@ -28,11 +30,34 @@ export function attachedEntitySlugs(): string[] {
   return [...slugs];
 }
 
+/**
+ * The kind each attached slug is read as: the kind its workflow attaches it
+ * as, or both where a collection and a Single hold it, attached or registered,
+ * since the answer is kept by slug and must not read a departed entity of
+ * either kind as its live namesake.
+ */
+async function attachedKinds(): Promise<
+  (slug: string) => EntityKindRead | undefined
+> {
+  const collections = new Set<string>();
+  const singles = new Set<string>();
+  for (const registered of registeredWorkflows()) {
+    for (const slug of registered.collections) collections.add(slug);
+    for (const slug of registered.singles) singles.add(slug);
+  }
+  const { shared } = await registeredContentSnapshot();
+  return slug => {
+    if (shared?.has(slug) === true) return "both";
+    if (collections.has(slug)) return singles.has(slug) ? "both" : "collection";
+    return singles.has(slug) ? "single" : undefined;
+  };
+}
+
 /** The attached collections and Singles `caller` may read, by slug. */
 export async function readableAttachedEntities(
   caller: ReadAccessCaller
 ): Promise<Set<string>> {
   const attached = attachedEntitySlugs();
   if (attached.length === 0) return new Set();
-  return readableEntities(attached, caller);
+  return readableEntities(attached, caller, await attachedKinds());
 }

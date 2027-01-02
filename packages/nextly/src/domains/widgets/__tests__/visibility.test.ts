@@ -171,9 +171,11 @@ describe("widgetAudience", () => {
     // 🔴 Asked of the collections themselves: only those with a source, and
     // only those the reader may read.
     expect([...audience.readableCollections]).toEqual(["posts"]);
+    // Offered collections only, each read as a collection.
     expect(readableEntities).toHaveBeenCalledWith(
       expect.arrayContaining(["posts", "pages"]),
-      CALLER
+      CALLER,
+      "collection"
     );
   });
 

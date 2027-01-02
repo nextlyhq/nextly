@@ -19,7 +19,10 @@
  * @module auth/readable-content
  */
 
-import { registeredContentSnapshot } from "../services/lib/registered-content-slugs";
+import {
+  kindsReadOf,
+  registeredContentSnapshot,
+} from "../services/lib/registered-content-slugs";
 
 import { withLookupsThatFail } from "./access/lookup-failures";
 import type { AuthenticatedScope } from "./authenticated-scope";
@@ -87,10 +90,14 @@ export interface ReadableContent {
 export async function readableContent(
   caller: ReadableContentCaller
 ): Promise<ReadableContent> {
-  const { kinds, degraded } = await registeredContentSnapshot();
+  const snapshot = await registeredContentSnapshot();
+  const { kinds, degraded } = snapshot;
   // A lookup that fails throws in here, and leaves its entity unanswered:
   // elsewhere it counts as holding nothing, which would say of a caller whose
-  // roles could not be read that they may read nothing.
+  // roles could not be read that they may read nothing. Each slug is read as
+  // its registry names it, and one a collection and a Single both hold as
+  // both, so a departed entity of either kind keeps the slug out of an answer
+  // that names it once (`kindsReadOf`).
   const verdicts = await withLookupsThatFail(() =>
     entityReadVerdicts(
       [...kinds.keys()],
@@ -99,7 +106,8 @@ export async function readableContent(
         ...(caller.authenticatedScope
           ? { authenticatedScope: caller.authenticatedScope }
           : {}),
-      })
+      }),
+      kindsReadOf(snapshot)
     )
   );
   const entities: ReadableContentEntity[] = [];

@@ -113,6 +113,7 @@ describe("a collection or Single rule", () => {
     });
     const decision = await decide(actor, "read", {
       kind: "collection",
+      departedPlugin: null,
       slug: "posts",
       access: { read: rule },
     });
@@ -188,6 +189,7 @@ describe("a collection or Single rule", () => {
     await expect(
       decide(actorForScope(keyScope(), { id: "owner-1" }), "update", {
         kind: "collection",
+        departedPlugin: null,
         slug: "posts",
         access: { update: rule },
       })

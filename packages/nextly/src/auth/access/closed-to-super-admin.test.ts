@@ -223,18 +223,33 @@ describe("the access decision", () => {
       permissions: [],
     });
     expect(
-      await decide(root, "read", { kind: "collection", slug: "pay" })
+      await decide(root, "read", {
+        kind: "collection",
+        departedPlugin: null,
+        slug: "pay",
+      })
     ).toEqual({
       allowed: false,
       reason: "closed-to-super-admin",
     });
     expect(
-      (await decide(root, "read", { kind: "collection", slug: "posts" }))
-        .allowed
+      (
+        await decide(root, "read", {
+          kind: "collection",
+          departedPlugin: null,
+          slug: "posts",
+        })
+      ).allowed
     ).toBe(true);
     // A Single cannot be closed: a slug a collection closes does not close it.
     expect(
-      (await decide(root, "read", { kind: "single", slug: "pay" })).allowed
+      (
+        await decide(root, "read", {
+          kind: "single",
+          departedPlugin: null,
+          slug: "pay",
+        })
+      ).allowed
     ).toBe(true);
   });
 });

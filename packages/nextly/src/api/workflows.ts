@@ -452,7 +452,8 @@ async function assertEntityReadable(
     readAccessCaller({
       user: asker.user,
       ...(asker.scope === undefined ? {} : { authenticatedScope: asker.scope }),
-    })
+    }),
+    scopeKind
   );
   if (!readsEntity) {
     throw NextlyError.notFound({

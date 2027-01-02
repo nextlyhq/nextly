@@ -9,6 +9,7 @@ const readable = vi.fn();
 const registeredSlugs = vi.fn();
 const scopeDegraded = vi.fn();
 const singleSlugs = vi.fn();
+const sharedSlugs = vi.fn();
 const visible = vi.fn();
 
 vi.mock("../../../di/container", () => ({
@@ -25,8 +26,11 @@ vi.mock("../../../auth/entity-read-access", async importOriginal => ({
   ...(await importOriginal<
     typeof import("../../../auth/entity-read-access")
   >()),
-  readableEntities: (slugs: readonly string[], caller: unknown) =>
-    readable(slugs, caller) as unknown,
+  readableEntities: (
+    slugs: readonly string[],
+    caller: unknown,
+    kinds: unknown
+  ) => readable(slugs, caller, kinds) as unknown,
 }));
 
 // A PASS-THROUGH, so the assertions below stay about what this module decides:
@@ -55,6 +59,7 @@ vi.mock("../pending-edit-visibility", async importOriginal => ({
     ),
     locales: null,
     degraded: (scopeDegraded() as boolean) ?? false,
+    shared: new Set((sharedSlugs() as string[] | undefined) ?? []),
   }),
 }));
 
@@ -95,6 +100,7 @@ beforeEach(() => {
   registeredSlugs.mockResolvedValue(["posts", "secrets"]);
   scopeDegraded.mockReturnValue(false);
   singleSlugs.mockReturnValue([]);
+  sharedSlugs.mockReturnValue([]);
   visible.mockImplementation((rows: unknown) => Promise.resolve(rows));
   clearSources();
   clearSystemResolvers();
@@ -127,6 +133,19 @@ describe("what the dashboard leaves out", () => {
 });
 
 describe("who the numbers are for", () => {
+  it("reads a slug a collection and a Single both hold as both, and any other as its kind", async () => {
+    // The readable set is kept by slug, so a departed entity of either kind
+    // under a shared slug must keep the slug out (`kindsReadOf`).
+    sharedSlugs.mockReturnValue(["posts"]);
+    await executeWidgetQuery(
+      { source: VERSIONS_SOURCE_ID, op: "count" },
+      caller
+    );
+    const kinds = readable.mock.calls[0]?.[2] as (slug: string) => unknown;
+    expect(kinds("posts")).toBe("both");
+    expect(kinds("secrets")).toBe("collection");
+  });
+
   it("bounds the COUNT to the entities this caller may read", async () => {
     // 🔴 The access decision lives here, unlike `system:releases`, because
     // `VersionsService` has no authorization of its own -- none of its methods
@@ -139,7 +158,8 @@ describe("who the numbers are for", () => {
 
     expect(readable).toHaveBeenCalledWith(
       ["posts", "secrets"],
-      expect.objectContaining({ userId: "user-1" })
+      expect.objectContaining({ userId: "user-1" }),
+      expect.any(Function)
     );
     expect(pendingEditRows).toHaveBeenCalledWith(
       expect.objectContaining({ readableSlugs: ["posts"] })
@@ -174,13 +194,17 @@ describe("who the numbers are for", () => {
       }
     );
 
-    expect(readable).toHaveBeenCalledWith(["posts", "secrets"], {
-      userId: "owner-1",
-      authMethod: "api-key",
-      permissions: ["read-posts"],
-      grants: grantsNamed(["read-posts"]),
-      roles: ["super-admin"],
-    });
+    expect(readable).toHaveBeenCalledWith(
+      ["posts", "secrets"],
+      {
+        userId: "owner-1",
+        authMethod: "api-key",
+        permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
+        roles: ["super-admin"],
+      },
+      expect.any(Function)
+    );
   });
 
   it("answers a caller who may read nothing with an EMPTY list, not everything", async () => {
